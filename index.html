@@ -321,7 +321,8 @@ footer a{color:#fff}
         </label>
         <label>Your message<textarea id="fm" name="message" required></textarea></label>
         <button class="btn red" type="submit">Write to us</button>
-        <p class="note" id="fnote">This opens your email app with your message ready to send to info@imengineering.net.</p>
+        <input type="text" name="_honey" id="fh" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+        <p class="note" id="fnote">Your message goes straight to info@imengineering.net, and we'll get back to you by email or phone.</p>
       </form>
     </div>
   </div>
@@ -386,10 +387,30 @@ footer a{color:#fff}
       note.textContent = 'Please add your name, a valid email, a phone number and a short message, so we can get back to you.';
       return;
     }
+    if (v('fh')) return;
     const subject = `Project enquiry: ${v('fs')}`;
     const body = `Name: ${v('fn')}\nCompany: ${v('fc') || '-'}\nEmail: ${v('fe')}\nPhone: ${v('fp')}\nService: ${v('fs')}\n\n${v('fm')}`;
-    window.location.href = `mailto:info@imengineering.net?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    note.textContent = 'Your email app should open now. If it does not, write to info@imengineering.net.';
+    const viaMailApp = () => {
+      window.location.href = `mailto:info@imengineering.net?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      note.textContent = 'We could not send it from here, so your email app should open with your message ready. If it does not, write to info@imengineering.net.';
+    };
+    const btn = f.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    note.textContent = 'Sending your message...';
+    fetch('https://formsubmit.co/ajax/info@imengineering.net', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+      body: JSON.stringify({
+        name: v('fn'), company: v('fc') || '-', email: v('fe'), phone: v('fp'),
+        service: v('fs'), message: v('fm'),
+        _subject: subject, _replyto: v('fe'), _template: 'table', _captcha: 'false'
+      })
+    }).then(r => r.json()).then(d => {
+      if (d && String(d.success) === 'true') {
+        f.reset();
+        note.textContent = 'Thank you. Your message has been sent to IM Engineering, and we will get back to you soon.';
+      } else { viaMailApp(); }
+    }).catch(viaMailApp).finally(() => { btn.disabled = false; });
   });
 }
 </script>
