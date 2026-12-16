@@ -310,6 +310,10 @@ footer a{color:#fff}
           <label>Your name<input id="fn" name="name" autocomplete="name" required></label>
           <label>Company<input id="fc" name="company" autocomplete="organization"></label>
         </div>
+        <div class="row2">
+          <label>Your email<input id="fe" name="email" type="email" autocomplete="email" required></label>
+          <label>Your phone<input id="fp" name="phone" type="tel" autocomplete="tel" inputmode="tel" required></label>
+        </div>
         <label>Service
           <select id="fs" name="service">
             <option>Planning and scheduling</option><option>Shop drawings</option><option>Quantity surveying</option><option>Contract administration</option><option>Not sure yet</option>
@@ -376,9 +380,14 @@ footer a{color:#fff}
     e.preventDefault();
     const v = id => document.getElementById(id).value.trim();
     const note = document.getElementById('fnote');
-    if (!v('fn') || !v('fm')) { note.textContent = 'Please add your name and a short message.'; return; }
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('fe'));
+    const phoneOk = v('fp').replace(/[^0-9]/g,'').length >= 8;
+    if (!v('fn') || !v('fm') || !emailOk || !phoneOk) {
+      note.textContent = 'Please add your name, a valid email, a phone number and a short message, so we can get back to you.';
+      return;
+    }
     const subject = `Project enquiry: ${v('fs')}`;
-    const body = `Name: ${v('fn')}\nCompany: ${v('fc') || '-'}\nService: ${v('fs')}\n\n${v('fm')}`;
+    const body = `Name: ${v('fn')}\nCompany: ${v('fc') || '-'}\nEmail: ${v('fe')}\nPhone: ${v('fp')}\nService: ${v('fs')}\n\n${v('fm')}`;
     window.location.href = `mailto:info@imengineering.net?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     note.textContent = 'Your email app should open now. If it does not, write to info@imengineering.net.';
   });
