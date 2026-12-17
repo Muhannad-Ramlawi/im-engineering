@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js';
+import { STR } from './strings.js?v=2';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -69,6 +69,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   };
   const section = (title, ...kids) => h('section', { class: 'psec' }, h('h2', { text: title }), kids);
   const pill = (kind, text) => h('span', { class: `pill ${kind}`, text });
+  const pct = n => Math.min(100, Math.max(0, Math.round(Number(n) || 0)));
+  const barLine = (n, big) => h('div', { class: 'pbarline' + (big ? ' big' : ''), role: 'progressbar',
+    'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct(n)) }, h('i', { style: `width:${pct(n)}%` }));
+  const firstName = me => {
+    const n = String(me.full_name || '').trim().split(/\s+/)[0];
+    if (n) return n;
+    const e = String(me.email || '').split('@')[0].split(/[._-]/)[0];
+    return e.charAt(0).toUpperCase() + e.slice(1);
+  };
+  const greeting = me => h('h2', { class: 'phi', text: `${T.hi} ${firstName(me)}` });
+  // the IM Engineering logo already in the page header, for printouts
+  const siteLogo = () => { const i = doc.querySelector('header .brand img'); return i ? i.getAttribute('src') : null; };
 
   const invoiceState = (inv, paid) => {
     if (inv.cancelled) return 'cancelled';
@@ -217,6 +229,52 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     btn.disabled = false;
     if (error || !data) return win.alert(T.failed);
     win.location.assign(data.signedUrl);
+  }
+
+  // company logos live in the private bucket, so each one is shown through a short-lived link
+  const logoLinks = new Map();
+  function logoImg(path, alt) {
+    if (!path) return null;
+    const img = h('img', { class: 'plogo', alt: alt || '', hidden: true });
+    if (!logoLinks.has(path)) logoLinks.set(path, sb.storage.from(BUCKET).createSignedUrl(path, 3600).then(r => (r.data && r.data.signedUrl) || null, () => null));
+    logoLinks.get(path).then(u => { if (u) { img.src = u; img.hidden = false; } });
+    return img;
+  }
+
+  // a heading that only shows on paper, and the button that prints
+  const printHead = (company, logoPath) => h('div', { class: 'pprinthead' },
+    h('div', { class: 'pplogos' }, siteLogo() ? h('img', { src: siteLogo(), alt: 'IM Engineering' }) : null, logoImg(logoPath, company)),
+    h('div', null, h('b', { text: T.summaryTitle }), company ? h('span', { text: company }) : null,
+      h('small', { text: `${T.printedOn} ${fmtDate(new Date().toISOString())}` })));
+  const printBtn = () => h('button', { class: 'btn line small pnoprint', type: 'button', text: T.printSummary, onclick: () => win.print() });
+
+  // progress for a set of work items: average of everything that is not on hold
+  function progressOf(work) {
+    const live = work.filter(w => w.status !== 'on_hold');
+    const avg = live.length ? live.reduce((a, w) => a + (w.status === 'approved' ? 100 : pct(w.progress)), 0) / live.length : 0;
+    const count = s => work.filter(w => w.status === s).length;
+    return { avg: Math.round(avg), total: work.length, active: work.filter(w => w.status !== 'approved').length,
+      byStatus: STATUSES.map(s => [s, count(s)]).filter(([, n]) => n) };
+  }
+
+  // the work dashboard: overall progress, how many items are where, and each open item with its bar
+  function workDashboard(work, opts = {}) {
+    const p = progressOf(work);
+    if (!work.length) return h('p', { class: 'pempty', text: T.workEmpty });
+    const open = work.filter(w => w.status !== 'approved')
+      .sort((a, b) => (a.status === 'on_hold') - (b.status === 'on_hold') || pct(b.progress) - pct(a.progress));
+    const items = (opts.limit ? open.slice(0, opts.limit) : open).map(w => h('li', null,
+      h('div', { class: 'pdline' }, h('b', { text: w.title }), pill(w.status, T.status[w.status] || w.status)),
+      h('div', { class: 'pdline' }, barLine(w.progress), h('span', { class: 'pdpct', dir: 'ltr', text: `${pct(w.progress)}%` }))));
+    return h('div', { class: 'pdash' },
+      h('div', { class: 'pdprog' },
+        h('span', { class: 'plabel', text: T.overallProgress }),
+        h('b', { class: 'pbig', dir: 'ltr', text: `${p.avg}%` }), barLine(p.avg, true),
+        h('p', { class: 'pdcounts' }, p.byStatus.map(([s, n]) => pill(s, `${T.status[s]}: ${n}`)))),
+      h('div', { class: 'pdlist' },
+        h('span', { class: 'plabel', text: `${T.activeWork} (${open.length})` }),
+        items.length ? h('ul', null, items) : h('p', { class: 'pempty', text: T.allDone }),
+        opts.limit && open.length > opts.limit ? h('small', { class: 'pmore', text: T.moreItems.replace('{n}', open.length - opts.limit) }) : null));
   }
 
   // the parts a client sees, also used read-only by the team
@@ -407,16 +465,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const reloadClient = () => viewClient(me);
     const company = (AR && me.client_name_ar) || me.client_name || '';
     const body = h('div');
+    const co = await sb.from('clients').select('logo_path').eq('id', me.client_id).maybeSingle();
+    const logoPath = co && co.data ? co.data.logo_path : null;
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' },
-      bar(me),
-      h('div', { class: 'phead' }, h('span', { class: 'kicker', text: T.yourCompany }), h('h2', { text: company }),
-        me.full_name ? h('p', { class: 'lead', text: `${T.welcome}, ${me.full_name}` }) : null),
+      bar(me), printHead(company, logoPath),
+      h('div', { class: 'phead pnoprint' }, greeting(me),
+        h('div', { class: 'pco' }, logoImg(logoPath, company), h('div', null, h('span', { class: 'kicker', text: T.yourCompany }), h('b', { text: company })))),
       body)));
     body.append(h('p', { class: 'pempty', text: T.loading }));
     let data;
     try { data = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
     clear(body).append(
-      summary(data),
+      h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
+        workDashboard(data.work), summary(data)),
       section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
       section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
       section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty)),
@@ -428,12 +489,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- team view -------------------------------------------------------------
   async function viewStaff(me) {
     const isAdmin = me.role === 'admin';
-    const tabs = [['clients', T.tabClients]];
+    const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
     const panel = h('div', { class: 'ppanel' });
-    let current = sessionStorageGet('pt') || 'clients';
-    if (!tabs.some(t => t[0] === current)) current = 'clients';
+    let current = sessionStorageGet('pt') || 'dash';
+    if (!tabs.some(t => t[0] === current)) current = 'dash';
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const drawTabs = () => {
       clear(tabBar).append(...tabs.map(([k, t]) => h('button', {
@@ -441,9 +502,46 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         onclick: () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }
       })));
     };
-    const show = () => (current === 'clients' ? tabClients(panel, me) : current === 'internal' ? tabInternal(panel) : tabAccounts(panel));
-    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me), tabBar, panel)));
+    const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
+    const show = () => (current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
+      : current === 'internal' ? tabInternal(panel) : tabAccounts(panel));
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
+      h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();
+  }
+
+  // the team's dashboard: every company this person works on, with the progress of its work
+  async function tabDash(panel, me, goTab) {
+    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    let clients, work, reqs;
+    try {
+      const [c, w, r] = await Promise.all([getClients(),
+        sb.from('work_items').select('*').order('created_at', { ascending: true }),
+        sb.from('client_requests').select('id, client_id, status')]);
+      if (w.error || r.error) throw w.error || r.error;
+      clients = c; work = w.data || []; reqs = r.data || [];
+    } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    if (!clients.length) return clear(panel).append(h('p', { class: 'pempty', text: T.noCompanies }));
+    const all = progressOf(work);
+    const newReqs = reqs.filter(r => r.status === 'new').length;
+    const cards = clients.map(c => {
+      const name = (AR && c.name_ar) || c.name;
+      const cw = work.filter(w => w.client_id === c.id);
+      const cr = reqs.filter(r => r.client_id === c.id && r.status === 'new').length;
+      return h('section', { class: 'pdcard' },
+        h('div', { class: 'pdhead' }, logoImg(c.logo_path, name), h('h3', { text: name }),
+          cr ? pill('r-new', `${T.newRequests}: ${cr}`) : null,
+          h('button', { class: 'linkbtn pnoprint', type: 'button', text: T.openCompany, onclick: () => { sessionStorageSet('pc', c.id); goTab('clients'); } })),
+        workDashboard(cw, { limit: 6 }));
+    });
+    clear(panel).append(
+      printHead(me.role === 'admin' || me.all_clients ? T.allClients : T.yourCompanies, null),
+      h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
+      h('div', { class: 'pstats' },
+        [[T.companiesCount, String(clients.length)], [T.activeWork, String(all.active)], [T.overallProgress, `${all.avg}%`],
+          [T.newRequests, String(newReqs), newReqs > 0]]
+          .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v })))),
+      ...cards);
   }
 
   function sessionStorageGet(k) { try { return win.sessionStorage.getItem(k); } catch (e) { return null; } }
@@ -499,7 +597,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(body).append(h('p', { class: 'pempty', text: T.loading }));
       let data;
       try { data = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      const c = clients.find(x => x.id === cid) || {};
+      const name = (AR && c.name_ar) || c.name || '';
       clear(body).append(
+        printHead(name, c.logo_path),
+        h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name), h('h2', { text: name })), printBtn()),
+        workDashboard(data.work),
         summary(data),
         section(T.reqTitle, h('div', { class: 'pgrid' },
           table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty),
@@ -722,9 +825,43 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             load();
           } }))));
 
+      const logoRows = clients.map(c => {
+        const name = (AR && c.name_ar) || c.name;
+        const note = h('small', { class: 'pmsg' });
+        const pickFile = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/svg+xml', hidden: true });
+        pickFile.addEventListener('change', async () => {
+          const f = pickFile.files[0];
+          if (!f) return;
+          const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' }[f.type];
+          if (!ext || f.size > 2 * 1024 * 1024) return msg(note, T.logoBad);
+          msg(note, T.uploading, true);
+          const path = `clients/${c.id}/logo-${Date.now()}.${ext}`;
+          const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type, upsert: false });
+          if (up.error) return msg(note, T.failed);
+          const { error } = await sb.from('clients').update({ logo_path: path }).eq('id', c.id);
+          if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+          if (c.logo_path) await sb.storage.from(BUCKET).remove([c.logo_path]);
+          load();
+        });
+        return h('tr', null,
+          h('td', null, logoImg(c.logo_path, name) || h('span', { class: 'pnologo', text: '-' })),
+          h('td', null, h('b', { text: c.name }), c.name_ar ? h('small', { dir: 'rtl', lang: 'ar', text: c.name_ar }) : null),
+          h('td', { class: 'acts' }, pickFile,
+            h('button', { class: 'btn line small', type: 'button', text: c.logo_path ? T.changeLogo : T.uploadLogo, onclick: () => pickFile.click() }),
+            c.logo_path ? h('button', { class: 'linkbtn danger', type: 'button', text: T.removeLogo, onclick: async () => {
+              if (!win.confirm(T.confirmRemove)) return;
+              const { error } = await sb.from('clients').update({ logo_path: null }).eq('id', c.id);
+              if (error) return win.alert(T.failed);
+              await sb.storage.from(BUCKET).remove([c.logo_path]);
+              load();
+            } }) : null, note));
+      });
+
       clear(panel).append(
         h('p', { class: 'note pnote', text: T.accountsNote }),
         section(T.tabAccounts, table([T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows, '-')),
+        section(T.companiesTitle, h('p', { class: 'note', text: T.logoHint }),
+          table([T.colLogo, T.company, ''], logoRows, T.noCompanies)),
         h('div', { class: 'pforms' }, personForm, companyForm));
     };
     load();

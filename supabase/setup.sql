@@ -22,6 +22,8 @@ create table if not exists public.clients (
   name_ar    text,
   created_at timestamptz not null default now()
 );
+-- Company logo, uploaded by the admin into clients/<company id>/ in the portal bucket.
+alter table public.clients add column if not exists logo_path text;
 
 create table if not exists public.portal_access (
   email        text primary key check (email = lower(trim(email)) and email like '%_@_%._%'),

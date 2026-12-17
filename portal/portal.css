@@ -98,3 +98,56 @@
 
 #portal [hidden]{display:none!important}
 .ptable td{overflow-wrap:anywhere}
+
+/* Greeting, dashboards and company logos */
+.phi{font-size:clamp(28px,3.4vw,40px)!important;margin-bottom:10px}
+.pco{display:flex;align-items:center;gap:14px}
+.pco b{display:block;font-size:20px}
+.pco h2{margin:0}
+.plogo{max-height:56px;max-width:140px;width:auto;height:auto;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:4px;padding:4px}
+.ptable .plogo{max-height:44px;max-width:110px}
+.ptitlebar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding-bottom:10px;border-bottom:3px solid var(--red);margin-bottom:18px}
+.psec>.ptitlebar h2{border:0;padding:0;margin:0}
+.plabel{display:block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);font-weight:700;margin-bottom:10px}
+[dir=rtl] .plabel{letter-spacing:0;font-size:13px}
+.pdash{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,2fr);gap:16px;margin-bottom:16px}
+@media(max-width:760px){.pdash{grid-template-columns:1fr}}
+.pdprog,.pdlist{background:var(--mist);border-radius:4px;padding:18px 20px}
+.pbig{display:block;font-size:clamp(34px,4vw,48px);font-weight:800;letter-spacing:-.02em;line-height:1;margin-bottom:12px}
+.pbarline.big{height:12px;border-radius:6px}
+.pdcounts{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.pdlist ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.pdlist li{background:#fff;border-radius:4px;padding:10px 14px;display:grid;gap:8px}
+.pdline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pdline .pbarline{flex:1}
+.pdpct{font-size:13px;font-weight:700;min-width:40px;text-align:end;font-variant-numeric:tabular-nums}
+.pmore{display:block;margin-top:10px;color:var(--soft)}
+.pdcard{border:1px solid var(--line);border-top:4px solid var(--char);border-radius:4px;padding:18px 20px;margin-top:24px}
+.pdhead{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:14px}
+.pdhead h3{margin:0;font-size:20px!important;flex:1}
+.pnologo{color:var(--mute)}
+.pprinthead{display:none}
+
+/* Printing: only the summary, with the logos on top */
+@media print{
+  header,footer,.pagehead,.pbar,.ptabs,.ppick,.pnoprint,.pform,.pforms,.pcomrow,.acts,button,.linkbtn,.btn,#portal .note{display:none!important}
+  body{background:#fff}
+  #portal .band{padding:0}
+  .pprinthead{display:flex;justify-content:space-between;align-items:center;gap:20px;border-bottom:3px solid #D62027;padding-bottom:12px;margin-bottom:18px}
+  .pprinthead .pplogos{display:flex;align-items:center;gap:16px}
+  .pprinthead .pplogos img{max-height:48px;max-width:180px;width:auto;height:auto}
+  .pprinthead .pplogos .plogo{border:0;padding:0}
+  .pprinthead b{display:block;font-size:20px;text-align:end}
+  .pprinthead span,.pprinthead small{display:block;text-align:end}
+  .pgrid{grid-template-columns:1fr}
+  .pstats div{background:#fff!important;color:#000!important;border:1px solid #bbb}
+  .pstats span{color:#555!important}
+  .pstats div.due b{color:#b0141a!important}
+  .pdprog,.pdlist,.pdlist li{background:#fff;border:1px solid #ddd}
+  .pdash,.pdcard,.psec,tr{break-inside:avoid}
+  .pbarline{-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#ddd}
+  .pbarline i{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ptable{min-width:0;font-size:12px}
+  .tablewrap{overflow:visible}
+  .ptable thead{display:table-header-group}
+}
