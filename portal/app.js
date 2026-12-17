@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=17';
+import { STR } from './strings.js?v=18';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -374,6 +374,72 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v }))));
   }
 
+  // Edit a saved row in place: the row turns into a small form with Save and Cancel.
+  function inlineEdit(row, colspan, fields, onsave) {
+    const before = [...row.childNodes];
+    const restore = () => clear(row).append(...before);
+    const note = h('small', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn small', type: 'submit', text: T.save });
+    const f = h('form', { class: 'pform pinline', novalidate: true }, h('div', { class: 'pinlinegrid' }, fields),
+      h('div', { class: 'pcrow acts' }, btn, h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: restore }), note));
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      btn.disabled = true;
+      await onsave(f, note);
+      btn.disabled = false;
+    });
+    clear(row).append(h('td', { colspan: String(colspan), class: 'pinlinecell' }, f));
+    const first = f.querySelector('input,select,textarea');
+    if (first) first.focus();
+  }
+  const editBtn = onclick => h('button', { class: 'btn line small pedit', type: 'button', text: T.edit, onclick });
+
+  const workFields = (w, hideFee) => [
+    field(T.workName, h('input', { name: 'title', required: true, value: w.title || '' })),
+    field(T.workDetails, h('input', { name: 'details', value: w.details || '' })),
+    hideFee ? null : h('div', { class: 'row2' },
+      field(T.fee, h('input', { name: 'fee', inputmode: 'decimal', dir: 'ltr', value: w.fee != null ? String(w.fee) : '' })),
+      field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), w.currency || 'EGP'))),
+    field(T.startDate, h('input', { name: 'start_date', type: 'date', value: w.start_date || '' }))
+  ];
+  const workRecord = (f, hideFee) => {
+    const rec = { title: val(f, 'title'), details: val(f, 'details') || null, start_date: val(f, 'start_date') || null };
+    if (!hideFee) { rec.fee = val(f, 'fee') ? num(val(f, 'fee')) : null; rec.currency = val(f, 'currency'); }
+    return rec;
+  };
+  const invoiceFields = (i, data) => [
+    h('div', { class: 'row2' },
+      field(T.invNo, h('input', { name: 'invoice_no', required: true, dir: 'ltr', value: i.invoice_no || '' })),
+      field(T.forWork, select('work_item_id', [['', T.none], ...data.work.map(w => [w.id, w.title])], i.work_item_id || ''))),
+    field(T.colDesc, h('input', { name: 'description', value: i.description || '' })),
+    h('div', { class: 'row2' },
+      field(T.issueDate, h('input', { name: 'issue_date', type: 'date', value: i.issue_date || today() })),
+      field(T.dueDate, h('input', { name: 'due_date', type: 'date', value: i.due_date || '' }))),
+    h('div', { class: 'row2' },
+      field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr', value: i.amount != null ? String(i.amount) : '' })),
+      field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), i.currency || 'EGP')))
+  ];
+  const invoiceRecord = f => ({ invoice_no: val(f, 'invoice_no'), work_item_id: val(f, 'work_item_id') || null,
+    description: val(f, 'description') || null, issue_date: val(f, 'issue_date') || today(),
+    due_date: val(f, 'due_date') || null, amount: num(val(f, 'amount')), currency: val(f, 'currency') });
+  const paymentFields = (p, data) => [
+    field(T.forInvoice, select('invoice_id', data.invoices.filter(i => !i.cancelled || i.id === p.invoice_id)
+      .map(i => [i.id, `${i.invoice_no} · ${money(i.amount, i.currency)}`]), p.invoice_id || '')),
+    h('div', { class: 'row2' },
+      field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr', value: p.amount != null ? String(p.amount) : '' })),
+      field(T.paidOn, h('input', { name: 'paid_on', type: 'date', value: p.paid_on || today() }))),
+    h('div', { class: 'row2' },
+      field(T.method, h('input', { name: 'method', placeholder: AR ? 'تحويل بنكي' : 'Bank transfer', value: p.method || '' })),
+      field(T.reference, h('input', { name: 'reference', dir: 'ltr', value: p.reference || '' })))
+  ];
+  const paymentRecord = f => ({ invoice_id: val(f, 'invoice_id'), amount: num(val(f, 'amount')),
+    paid_on: val(f, 'paid_on') || today(), method: val(f, 'method') || null, reference: val(f, 'reference') || null });
+  const saveEdit = async (table, id, rec, note, reload) => {
+    const { error } = await sb.from(table).update(rec).eq('id', id);
+    if (error) return msg(note, T.failed);
+    reload();
+  };
+
   function workRows(data, editable, reload, hideFee) {
     return data.work.map(w => {
       const cells = [
@@ -384,6 +450,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', { text: fmtDate(w.submitted_on) }),
         h('td', { text: fmtDate(w.approved_on) })
       ];
+      let row = null;
       if (editable) {
         const st = select('status', STATUSES.map(s => [s, T.status[s]]), w.status);
         const pr = h('input', { type: 'number', min: '0', max: '100', step: '5', value: String(w.progress || 0), class: 'pnum' });
@@ -398,6 +465,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             if (error) return win.alert(T.failed);
             reload();
           } }),
+          editBtn(() => inlineEdit(row, cells.filter(Boolean).length, workFields(w, hideFee), async (f, note) => {
+            const rec = workRecord(f, hideFee);
+            if (!rec.title || Number.isNaN(rec.fee)) return msg(note, T.required);
+            await saveEdit('work_items', w.id, Object.assign(rec, { updated_at: new Date().toISOString() }), note, reload);
+          })),
           h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
             if (!win.confirm(T.confirmRemove)) return;
             const { error } = await sb.from('work_items').delete().eq('id', w.id);
@@ -405,7 +477,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             reload();
           } })));
       }
-      return h('tr', null, cells);
+      row = h('tr', null, cells);
+      return row;
     });
   }
 
@@ -429,7 +502,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const paid = data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0);
       const st = invoiceState(i, paid);
       const bal = i.cancelled ? 0 : Math.max(0, Number(i.amount) - paid);
-      return h('tr', null,
+      const row = h('tr', null,
         h('td', null, h('b', { dir: 'ltr', text: i.invoice_no }),
           i.file_path ? h('button', { class: 'linkbtn pinvfile', type: 'button', text: T.invFileOpen,
             onclick: e => download({ storage_path: i.file_path, file_name: invFileName(i) }, e.currentTarget) }) : null),
@@ -449,7 +522,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             if (err) return win.alert(err);
             reload();
           });
-          return [pick, h('button', { class: 'linkbtn', type: 'button', text: i.file_path ? T.invFileReplace : T.invFileAttach, onclick: () => pick.click() })];
+          return [editBtn(() => {
+            const cancelBox = h('input', { type: 'checkbox', name: 'cancelled', checked: i.cancelled ? true : null });
+            inlineEdit(row, 9, [...invoiceFields(i, data),
+              h('label', { class: 'pcheck' }, cancelBox, T.invCancelled)], async (f, note) => {
+              const rec = invoiceRecord(f);
+              if (!rec.invoice_no || !(rec.amount > 0)) return msg(note, T.required);
+              rec.cancelled = cancelBox.checked;
+              await saveEdit('invoices', i.id, rec, note, reload);
+            });
+          }), pick, h('button', { class: 'linkbtn', type: 'button', text: i.file_path ? T.invFileReplace : T.invFileAttach, onclick: () => pick.click() })];
         })(), h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.confirmRemove)) return;
           const { error } = await sb.from('invoices').delete().eq('id', i.id);
@@ -457,23 +539,29 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           if (i.file_path) await sb.storage.from(BUCKET).remove([i.file_path]);
           reload();
         } })) : null);
+      return row;
     });
   }
 
   function paymentRows(data, editable, reload) {
     return data.payments.map(p => {
       const inv = data.invoices.find(i => i.id === p.invoice_id) || {};
-      return h('tr', null,
+      const row = h('tr', null,
         h('td', { text: fmtDate(p.paid_on) }),
         h('td', null, h('span', { dir: 'ltr', text: inv.invoice_no || '-' })),
         h('td', { class: 'num', dir: 'ltr', text: money(p.amount, inv.currency) }),
         h('td', { text: [p.method, p.reference].filter(Boolean).join(' · ') || '-' }),
-        editable ? h('td', { class: 'acts' }, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+        editable ? h('td', { class: 'acts' }, editBtn(() => inlineEdit(row, 5, paymentFields(p, data), async (f, note) => {
+          const rec = paymentRecord(f);
+          if (!rec.invoice_id || !(rec.amount > 0)) return msg(note, T.required);
+          await saveEdit('payments', p.id, rec, note, reload);
+        })), h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.confirmRemove)) return;
           const { error } = await sb.from('payments').delete().eq('id', p.id);
           if (error) return win.alert(T.failed);
           reload();
         } })) : null);
+      return row;
     });
   }
 
@@ -492,7 +580,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', { text: T.cat[d.category] || d.category }),
         h('td', { text: fmtDate(d.created_at) }),
         h('td', { dir: 'ltr', text: fmtSize(d.size_bytes) }),
-        h('td', { class: 'acts' }, dl, toggle, canDelete ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+        h('td', { class: 'acts' }, dl, toggle, canDelete ? editBtn(() => inlineEdit(row, 5, [
+          field(T.colTitle, h('input', { name: 'title', required: true, maxlength: '200', value: d.title || '' })),
+          field(T.colType, select('category', CATS.map(c => [c, T.cat[c]]), d.category))], async (f, note) => {
+          if (!val(f, 'title')) return msg(note, T.required);
+          await saveEdit('documents', d.id, { title: val(f, 'title'), category: val(f, 'category') }, note, reload);
+        })) : null, canDelete ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.confirmRemove)) return;
           const { error } = await sb.from('documents').delete().eq('id', d.id);
           if (error) return win.alert(T.failed);
@@ -614,6 +707,21 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           reload();
         };
         acts = h('div', { class: 'pdracts' },
+          h('button', { class: 'btn line small pedit', type: 'button', text: T.edit, onclick: () => {
+            const note2 = h('p', { class: 'pmsg' });
+            const f = h('form', { class: 'pform pinline pdredit', novalidate: true },
+              field(T.drName, h('input', { name: 'title', maxlength: '200', required: true, value: r.title || '' })),
+              field(T.drDetails, (() => { const t = h('textarea', { name: 'details', maxlength: '4000', rows: '3' }); t.value = r.details || ''; return t; })()),
+              field(T.drDue, h('input', { name: 'due_date', type: 'date', value: r.due_date || '' })),
+              h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
+                h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { f.replaceWith(card); } }), note2));
+            f.addEventListener('submit', async e => {
+              e.preventDefault();
+              if (!val(f, 'title')) return msg(note2, T.required);
+              await saveEdit('data_requests', r.id, { title: val(f, 'title'), details: val(f, 'details') || null, due_date: val(f, 'due_date') || null }, note2, reload);
+            });
+            card.replaceWith(f);
+          } }),
           r.status !== 'closed' ? h('button', { class: 'btn line small', type: 'button', text: T.drMarkReceived, onclick: setStatus('closed') })
             : h('button', { class: 'btn line small', type: 'button', text: T.drReopen, onclick: setStatus('open') }),
           h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
@@ -623,12 +731,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             reload();
           } }));
       }
-      return h('article', { class: `pdr ${r.status}` },
+      const card = h('article', { class: `pdr ${r.status}` },
         h('div', { class: 'pdrhead' }, h('h3', { text: r.title }), pill(`dr-${r.status}`, (mode === 'client' ? T.drClient : T.dr)[r.status] || r.status)),
         r.details ? h('p', { class: 'pdrdetails', text: r.details }) : null,
         h('p', { class: 'note' }, `${T.drAsked}: ${fmtDate(r.created_at)}`, r.due_date ? ` · ${T.drDueLbl}: ${fmtDate(r.due_date)}` : ''),
         h('div', { class: 'pdrfilesbox' }, h('b', { text: T.drFiles }), fileList),
         acts, note);
+      return card;
     });
   }
 
@@ -946,14 +1055,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const num = s => { const n = Number(String(s).replace(/,/g, '')); return isFinite(n) ? n : NaN; };
 
   function workForm(cid, reload, hideFee) {
-    return simpleForm(T.addWork, [
-      field(T.workName, h('input', { name: 'title', required: true })),
-      field(T.workDetails, h('input', { name: 'details' })),
-      hideFee ? null : h('div', { class: 'row2' },
-        field(T.fee, h('input', { name: 'fee', inputmode: 'decimal', dir: 'ltr' })),
-        field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP'))),
-      field(T.startDate, h('input', { name: 'start_date', type: 'date' }))
-    ], async (f, note) => {
+    return simpleForm(T.addWork, workFields({}, hideFee), async (f, note) => {
       const fee = val(f, 'fee') ? num(val(f, 'fee')) : null;
       if (!val(f, 'title') || Number.isNaN(fee)) return msg(note, T.required);
       const { error } = await sb.from('work_items').insert({ client_id: cid, title: val(f, 'title'), details: val(f, 'details') || null,
