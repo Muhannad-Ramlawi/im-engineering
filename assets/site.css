@@ -295,7 +295,7 @@ html.no-vt body.leaving main{opacity:0;transform:translateY(-14px);transition:op
 [dir=rtl] .safeguard{border-left:0;border-right:6px solid var(--red)}
 [dir=rtl] .details{border-left:0;border-right:6px solid var(--red)}
 [dir=rtl] .cta-band::before{left:auto;right:0}
-[dir=rtl] #fh{left:auto!important;right:-9999px}
+[dir=rtl] #fh,[dir=rtl] #ch{left:auto!important;right:-9999px}
 [dir=rtl] .pin span{direction:rtl}
 @media(max-width:760px){[dir=rtl] .pagehead::after{left:-80px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.js .reveal,.js .stagger>*{opacity:1;transform:none}::view-transition-old(root),::view-transition-new(root){animation:none}}
