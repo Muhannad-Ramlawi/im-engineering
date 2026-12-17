@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=13';
+import { STR } from './strings.js?v=14';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -604,18 +604,53 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   function contactRows(list, canEdit, reload) {
     return mainFirst(list).map(c => {
       const em = cleanEmail(c.email);
-      return h('tr', null,
+      const row = h('tr');
+      const show = () => clear(row).append(
         h('td', null, h('b', { text: c.name }), c.is_main ? h('span', { class: 'pill approved pmain', text: T.mainContact }) : null,
           c.job_title ? h('small', { text: c.job_title }) : null,
           c.notes ? h('small', { class: 'pcnote', text: c.notes }) : null),
         h('td', null, c.phone ? h('a', { href: telHref(c.phone), dir: 'ltr', text: c.phone }) : '-'),
         h('td', null, em ? h('a', { href: 'mailto:' + em, dir: 'ltr', text: em }) : (c.email || '-')),
-        canEdit ? h('td', null, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
-          if (!win.confirm(T.confirmRemoveContact)) return;
-          const { error } = await sb.from('client_contacts').delete().eq('id', c.id);
-          if (error) return win.alert(T.failed);
+        canEdit ? h('td', { class: 'acts' },
+          h('button', { class: 'btn line small', type: 'button', text: T.edit, onclick: edit }),
+          h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+            if (!win.confirm(T.confirmRemoveContact)) return;
+            const { error } = await sb.from('client_contacts').delete().eq('id', c.id);
+            if (error) return win.alert(T.failed);
+            reload();
+          } })) : null);
+      const edit = () => {
+        const inp = (v, extra) => h('input', Object.assign({ type: 'text', maxlength: 200, value: v || '' }, extra || {}));
+        const nm = inp(c.name, { required: true }), jt = inp(c.job_title),
+          ph = inp(c.phone, { type: 'tel', dir: 'ltr', maxlength: 60 }), ml = inp(c.email, { type: 'email', dir: 'ltr' }),
+          nt = h('textarea', { rows: '2', maxlength: '1000' }), mn = h('input', { type: 'checkbox', checked: c.is_main ? true : null });
+        nt.value = c.notes || '';
+        const note = h('small', { class: 'pmsg' });
+        const f = h('form', { class: 'pcontact pcedit' },
+          h('label', null, T.contactName, nm), h('label', null, T.contactRole, jt),
+          h('label', null, T.contactPhone, ph), h('label', null, T.contactEmail, ml),
+          h('label', null, T.contactNotes, nt),
+          h('div', { class: 'pcrow' }, h('label', { class: 'pcheck' }, mn, T.mainContact)),
+          h('div', { class: 'pcrow acts' },
+            h('button', { class: 'btn small', type: 'submit', text: T.save }),
+            h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: show }), note));
+        f.addEventListener('submit', async e => {
+          e.preventDefault();
+          if (!nm.value.trim()) return nm.focus();
+          if (mn.checked && !c.is_main) {
+            const r0 = await sb.from('client_contacts').update({ is_main: false }).eq('client_id', c.client_id).neq('id', c.id);
+            if (r0.error) return msg(note, T.failed);
+          }
+          const { error } = await sb.from('client_contacts').update({ name: nm.value.trim(), job_title: jt.value.trim() || null,
+            phone: ph.value.trim() || null, email: ml.value.trim() || null, notes: nt.value.trim() || null, is_main: mn.checked }).eq('id', c.id);
+          if (error) return msg(note, T.failed);
           reload();
-        } })) : null);
+        });
+        clear(row).append(h('td', { colspan: canEdit ? '4' : '3' }, f));
+        nm.focus();
+      };
+      show();
+      return row;
     });
   }
   const contactHeads = canEdit => [T.colContact, T.colPhone, T.colEmail, canEdit ? '' : null].filter(x => x !== null);
