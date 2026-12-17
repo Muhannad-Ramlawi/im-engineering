@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=3';
+import { STR } from './strings.js?v=4';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -90,11 +90,49 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return paid > 0 ? 'part' : 'due';
   };
 
+  // --- install as an app ----------------------------------------------------
+  // A strip above the portal offers the app: a button where the browser can install it,
+  // and the Share steps on iPhone and iPad. It stays hidden inside the app and after "Not now".
+  function installStrip() {
+    const nav = win.navigator || {};
+    const inApp = (win.matchMedia && win.matchMedia('(display-mode: standalone)').matches) || nav.standalone === true;
+    let hidden = false;
+    try { hidden = win.localStorage.getItem('im-install-hide') === '1'; } catch (e) { /* ignore */ }
+    if (inApp || hidden || !root.parentNode || doc.querySelector('.pinstall')) return;
+    const ios = /iphone|ipad|ipod/i.test(nav.userAgent || '') || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+    const text = h('span', { text: T.appLead });
+    const action = h('span', { class: 'pinstall-act' });
+    const box = h('div', { class: 'pinstall pnoprint', hidden: true }, h('div', { class: 'wrap' },
+      h('img', { src: (siteLogo() || '').replace(/assets\/logo-light\.png.*$/, 'portal/icons/icon-192.png'), alt: '', width: '40', height: '40' }),
+      text, action,
+      h('button', { class: 'linkbtn', type: 'button', text: T.notNow, onclick: () => {
+        box.hidden = true;
+        try { win.localStorage.setItem('im-install-hide', '1'); } catch (e) { /* ignore */ }
+      } })));
+    const offer = () => {
+      if (!win.__imInstall) return;
+      clear(action).append(h('button', { class: 'btn red small', type: 'button', text: T.installApp, onclick: async () => {
+        const ev = win.__imInstall; win.__imInstall = null;
+        ev.prompt();
+        try { await ev.userChoice; } catch (e) { /* ignore */ }
+        box.hidden = true;
+      } }));
+      box.hidden = false;
+    };
+    if (ios) { action.append(h('small', { text: T.appIos })); box.hidden = false; }
+    else { offer(); win.addEventListener('im-install-ready', offer); }
+    win.addEventListener('appinstalled', () => { box.hidden = true; });
+    const at = doc.querySelector('main .pagehead') || root;
+    at.parentNode.insertBefore(box, at);
+  }
+
   // --- not set up yet ------------------------------------------------------
   if (!cfg || !cfg.url || !cfg.key) {
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'lead', text: T.notReady }))));
     return null;
   }
+
+  installStrip();
 
   // read what a sign-in, invite or reset link put in the address before the library clears it
   const hash = new URLSearchParams((win.location.hash || '').replace(/^#/, ''));
