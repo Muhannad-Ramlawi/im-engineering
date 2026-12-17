@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=14';
+import { STR } from './strings.js?v=15';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -384,13 +384,30 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     });
   }
 
+  // optional copy of an invoice (PDF or picture), kept in clients/<company>/invoices/
+  const INV_TYPES = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
+  const invFileOk = f => !!INV_TYPES[f.type] && f.size <= 20 * 1024 * 1024;
+  async function saveInvoiceFile(inv, f) {
+    if (!invFileOk(f)) return T.invFileBad;
+    const path = `clients/${inv.client_id}/invoices/${inv.id}-${Date.now()}.${INV_TYPES[f.type]}`;
+    const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type, upsert: false });
+    if (up.error) return T.failed;
+    const { error } = await sb.from('invoices').update({ file_path: path }).eq('id', inv.id);
+    if (error) { await sb.storage.from(BUCKET).remove([path]); return T.failed; }
+    if (inv.file_path) await sb.storage.from(BUCKET).remove([inv.file_path]);
+    return null;
+  }
+  const invFileName = i => `${safeName(i.invoice_no)}.${(i.file_path || '').split('.').pop() || 'pdf'}`;
+
   function invoiceRows(data, editable, reload) {
     return data.invoices.map(i => {
       const paid = data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0);
       const st = invoiceState(i, paid);
       const bal = i.cancelled ? 0 : Math.max(0, Number(i.amount) - paid);
       return h('tr', null,
-        h('td', null, h('b', { dir: 'ltr', text: i.invoice_no })),
+        h('td', null, h('b', { dir: 'ltr', text: i.invoice_no }),
+          i.file_path ? h('button', { class: 'linkbtn pinvfile', type: 'button', text: T.invFileOpen,
+            onclick: e => download({ storage_path: i.file_path, file_name: invFileName(i) }, e.currentTarget) }) : null),
         h('td', { text: i.description || '-' }),
         h('td', { text: fmtDate(i.issue_date) }),
         h('td', { text: fmtDate(i.due_date) }),
@@ -398,10 +415,21 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', { class: 'num', dir: 'ltr', text: money(paid, i.currency) }),
         h('td', { class: 'num', dir: 'ltr', text: money(bal, i.currency) }),
         h('td', null, pill(st, T.inv[st])),
-        editable ? h('td', { class: 'acts' }, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+        editable ? h('td', { class: 'acts' }, (() => {
+          const pick = h('input', { type: 'file', accept: Object.keys(INV_TYPES).join(','), hidden: true });
+          pick.addEventListener('change', async () => {
+            const f = pick.files[0];
+            if (!f) return;
+            const err = await saveInvoiceFile(i, f);
+            if (err) return win.alert(err);
+            reload();
+          });
+          return [pick, h('button', { class: 'linkbtn', type: 'button', text: i.file_path ? T.invFileReplace : T.invFileAttach, onclick: () => pick.click() })];
+        })(), h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.confirmRemove)) return;
           const { error } = await sb.from('invoices').delete().eq('id', i.id);
           if (error) return win.alert(T.failed);
+          if (i.file_path) await sb.storage.from(BUCKET).remove([i.file_path]);
           reload();
         } })) : null);
     });
@@ -921,14 +949,23 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         field(T.dueDate, h('input', { name: 'due_date', type: 'date' }))),
       h('div', { class: 'row2' },
         field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr' })),
-        field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP')))
+        field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP'))),
+      field(T.invFile, h('input', { name: 'inv_file', type: 'file', accept: Object.keys(INV_TYPES).join(',') }), T.invFileHint)
     ], async (f, note) => {
       const amount = num(val(f, 'amount'));
       if (!val(f, 'invoice_no') || !(amount > 0)) return msg(note, T.required);
-      const { error } = await sb.from('invoices').insert({ client_id: cid, invoice_no: val(f, 'invoice_no'),
+      const file = f.elements.inv_file && f.elements.inv_file.files[0];
+      if (file && !invFileOk(file)) return msg(note, T.invFileBad);
+      const { data: inv, error } = await sb.from('invoices').insert({ client_id: cid, invoice_no: val(f, 'invoice_no'),
         work_item_id: val(f, 'work_item_id') || null, description: val(f, 'description') || null,
-        issue_date: val(f, 'issue_date') || today(), due_date: val(f, 'due_date') || null, amount, currency: val(f, 'currency') });
-      if (error) return msg(note, T.failed);
+        issue_date: val(f, 'issue_date') || today(), due_date: val(f, 'due_date') || null, amount, currency: val(f, 'currency') })
+        .select('id, client_id, file_path').single();
+      if (error || !inv) return msg(note, T.failed);
+      if (file) {
+        msg(note, T.uploading, true);
+        const err = await saveInvoiceFile(inv, file);
+        if (err) { reload(); win.alert(T.invFileLater); return true; }
+      }
       reload(); return true;
     });
   }
@@ -966,12 +1003,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // Deleting a company: its files go first, because once the company is gone the storage
   // rules no longer let anyone remove them. The database removes the rest with it.
   async function deleteCompany(id) {
-    const dir = `clients/${id}`;
-    for (let round = 0; round < 50; round++) {
+    // remove every file under clients/<id>/, including the requests/ and invoices/ folders
+    const dirs = [`clients/${id}`];
+    for (let round = 0; round < 200 && dirs.length; round++) {
+      const dir = dirs[dirs.length - 1];
       const { data, error } = await sb.storage.from(BUCKET).list(dir, { limit: 100 });
       if (error) return T.failed;
-      const paths = (data || []).filter(f => f.name && f.id).map(f => `${dir}/${f.name}`);
-      if (!paths.length) break;
+      const list = data || [];
+      const sub = list.filter(f => f.name && !f.id).map(f => `${dir}/${f.name}`).filter(d => !dirs.includes(d));
+      const paths = list.filter(f => f.name && f.id).map(f => `${dir}/${f.name}`);
+      if (sub.length) { dirs.push(...sub); continue; }
+      if (!paths.length) { dirs.pop(); continue; }
       const { data: gone, error: e2 } = await sb.storage.from(BUCKET).remove(paths);
       if (e2 || !gone || !gone.length) return T.failed;
     }

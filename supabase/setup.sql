@@ -189,6 +189,8 @@ create table if not exists public.invoices (
   foreign key (work_item_id, client_id) references public.work_items (id, client_id)
     on delete set null (work_item_id)
 );
+-- Optional copy of the invoice sent to the client (PDF or picture), in clients/<company>/invoices/.
+alter table public.invoices add column if not exists file_path text;
 
 create table if not exists public.payments (
   id         uuid primary key default gen_random_uuid(),
@@ -509,25 +511,33 @@ drop policy if exists portal_files_delete on storage.objects;
 create policy portal_files_read on storage.objects for select to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then public.staff_can((storage.foldername(name))[2], 'view')
+    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
+                           then public.staff_can((storage.foldername(name))[2], 'money')
+                           else public.staff_can((storage.foldername(name))[2], 'view') end
                          or (storage.foldername(name))[2] = public.my_client_id()::text
     else false end);
 create policy portal_files_insert on storage.objects for insert to authenticated
   with check (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then public.staff_can((storage.foldername(name))[2], 'files')
-                         or ((storage.foldername(name))[2] = public.my_client_id()::text
-                             and (storage.foldername(name))[3] = 'requests')
+    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
+                           then public.staff_can((storage.foldername(name))[2], 'finance')
+                           else public.staff_can((storage.foldername(name))[2], 'files')
+                                or ((storage.foldername(name))[2] = public.my_client_id()::text
+                                    and (storage.foldername(name))[3] = 'requests') end
     else false end);
 create policy portal_files_update on storage.objects for update to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then public.staff_can((storage.foldername(name))[2], 'files')
+    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
+                           then public.staff_can((storage.foldername(name))[2], 'finance')
+                           else public.staff_can((storage.foldername(name))[2], 'files') end
     else false end);
 create policy portal_files_delete on storage.objects for delete to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then public.staff_can((storage.foldername(name))[2], 'files')
+    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
+                           then public.staff_can((storage.foldername(name))[2], 'finance')
+                           else public.staff_can((storage.foldername(name))[2], 'files') end
     else false end);
 
 -- 5. First admin -----------------------------------------------------------------
