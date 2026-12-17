@@ -1,4 +1,5 @@
 (() => {
+  const AR = document.documentElement.lang === 'ar';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // page transition fallback where the browser has no cross-page view transitions
@@ -45,19 +46,19 @@
     const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('fe'));
     const phoneOk = v('fp').replace(/[^0-9]/g,'').length >= 8;
     if (!v('fn') || !v('fm') || !emailOk || !phoneOk) {
-      note.textContent = 'Please add your name, a valid email, a phone number and a short message, so we can get back to you.';
+      note.textContent = AR ? 'من فضلك اكتب اسمك وبريدًا إلكترونيًا صحيحًا ورقم هاتف ورسالة قصيرة، حتى نتمكن من التواصل معك.' : 'Please add your name, a valid email, a phone number and a short message, so we can get back to you.';
       return;
     }
     if (v('fh')) return;
-    const subject = `Project enquiry: ${v('fs')}`;
+    const subject = `${AR ? 'Project enquiry (Arabic site)' : 'Project enquiry'}: ${v('fs')}`;
     const body = `Name: ${v('fn')}\nCompany: ${v('fc') || '-'}\nEmail: ${v('fe')}\nPhone: ${v('fp')}\nService: ${v('fs')}\n\n${v('fm')}`;
     const viaMailApp = () => {
       window.location.href = `mailto:info@imengineering.net?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-      note.textContent = 'We could not send it from here, so your email app should open with your message ready. If it does not, write to info@imengineering.net.';
+      note.textContent = AR ? 'تعذر الإرسال من هنا، لذلك سيفتح تطبيق البريد لديك ورسالتك جاهزة. إن لم يفتح، راسلنا على info@imengineering.net.' : 'We could not send it from here, so your email app should open with your message ready. If it does not, write to info@imengineering.net.';
     };
     const btn = f.querySelector('button[type="submit"]');
     btn.disabled = true;
-    note.textContent = 'Sending your message...';
+    note.textContent = AR ? 'جارٍ إرسال رسالتك...' : 'Sending your message...';
     fetch('https://formsubmit.co/ajax/info@imengineering.net', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
@@ -69,7 +70,7 @@
     }).then(r => r.json()).then(d => {
       if (d && String(d.success) === 'true') {
         f.reset();
-        note.textContent = 'Thank you. Your message has been sent to IM Engineering, and we will get back to you soon.';
+        note.textContent = AR ? 'شكرًا لك. تم إرسال رسالتك إلى IM Engineering، وسنتواصل معك قريبًا.' : 'Thank you. Your message has been sent to IM Engineering, and we will get back to you soon.';
       } else { viaMailApp(); }
     }).catch(viaMailApp).finally(() => { btn.disabled = false; });
   });
