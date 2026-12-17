@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=8';
+import { STR } from './strings.js?v=9';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -596,6 +596,46 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   const contractDocs = data => data.docs.filter(d => d.category === 'contract');
 
+  // --- company contacts (team only) -------------------------------------------
+  const telHref = p => 'tel:' + String(p).replace(/[^\d+]/g, '');
+  const cleanEmail = e => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e || '') ? e : null);
+
+  function contactRows(list, canEdit, reload) {
+    return list.map(c => {
+      const em = cleanEmail(c.email);
+      return h('tr', null,
+        h('td', null, h('b', { text: c.name }), c.job_title ? h('small', { text: c.job_title }) : null,
+          c.notes ? h('small', { class: 'pcnote', text: c.notes }) : null),
+        h('td', null, c.phone ? h('a', { href: telHref(c.phone), dir: 'ltr', text: c.phone }) : '-'),
+        h('td', null, em ? h('a', { href: 'mailto:' + em, dir: 'ltr', text: em }) : (c.email || '-')),
+        canEdit ? h('td', null, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemoveContact)) return;
+          const { error } = await sb.from('client_contacts').delete().eq('id', c.id);
+          if (error) return win.alert(T.failed);
+          reload();
+        } })) : null);
+    });
+  }
+  const contactHeads = canEdit => [T.colContact, T.colPhone, T.colEmail, canEdit ? '' : null].filter(x => x !== null);
+  const contactFields = () => [
+    field(T.contactName, h('input', { name: 'c_name', maxlength: '200' })),
+    field(T.contactRole, h('input', { name: 'c_role', maxlength: '200' })),
+    field(T.contactPhone, h('input', { name: 'c_phone', type: 'tel', dir: 'ltr', maxlength: '60' })),
+    field(T.contactEmail, h('input', { name: 'c_email', type: 'email', dir: 'ltr', maxlength: '200' }))
+  ];
+  const contactRecord = (f, cid) => ({ client_id: cid, name: val(f, 'c_name'), job_title: val(f, 'c_role') || null,
+    phone: val(f, 'c_phone') || null, email: val(f, 'c_email') || null });
+
+  function contactForm(cid, reload) {
+    return simpleForm(T.addContact, [...contactFields(),
+      field(T.contactNotes, h('textarea', { name: 'c_notes', maxlength: '1000', rows: '2' }))], async (f, note) => {
+      if (!val(f, 'c_name')) return msg(note, T.required);
+      const { error } = await sb.from('client_contacts').insert(Object.assign(contactRecord(f, cid), { notes: val(f, 'c_notes') || null }));
+      if (error) return msg(note, T.failed);
+      reload(); return true;
+    });
+  }
+
   // --- client view -----------------------------------------------------------
   async function viewClient(me) {
     const reloadClient = () => viewClient(me);
@@ -764,6 +804,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(body).append(h('p', { class: 'pempty', text: T.loading }));
       let data;
       try { data = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      const cr = await sb.from('client_contacts').select('*').eq('client_id', cid).order('created_at', { ascending: true });
+      const contacts = (cr && !cr.error && cr.data) || [];
       const c = clients.find(x => x.id === cid) || {};
       const name = (AR && c.name_ar) || c.name || '';
       clear(body).append(
@@ -771,6 +813,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name), h('h2', { text: name })), printBtn()),
         workDashboard(data.work),
         summary(data),
+        h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
+          table(contactHeads(can.work), contactRows(contacts, can.work, load), T.contactsEmpty),
+          can.work ? contactForm(cid, load) : null)),
         section(T.drTitle, h('div', { class: 'pgrid' },
           data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(Object.assign({}, data, { canEdit: can.requests }), 'team', load))
             : h('p', { class: 'pempty', text: T.drEmpty }),
@@ -977,13 +1022,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const companyForm = simpleForm(T.addCompany, [
         field(T.companyName, h('input', { name: 'name', required: true })),
         field(T.companyNameAr, h('input', { name: 'name_ar', dir: 'rtl', lang: 'ar' })),
-        field(T.logoOptional, h('input', { name: 'logo', type: 'file', accept: Object.keys(LOGO_TYPES).join(',') }), T.logoSize)
+        field(T.logoOptional, h('input', { name: 'logo', type: 'file', accept: Object.keys(LOGO_TYPES).join(',') }), T.logoSize),
+        h('p', { class: 'pformsub', text: T.contactFirst }),
+        ...contactFields()
       ], async (f, note) => {
         if (!val(f, 'name')) return msg(note, T.required);
         const logo = f.elements.logo && f.elements.logo.files[0];
         if (logo && (!LOGO_TYPES[logo.type] || logo.size > 2 * 1024 * 1024)) return msg(note, T.logoBad);
         const { data, error } = await sb.from('clients').insert({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null }).select('id').single();
         if (error || !data) return msg(note, T.failed);
+        if (val(f, 'c_name')) {
+          const cr = await sb.from('client_contacts').insert(contactRecord(f, data.id));
+          if (cr.error) win.alert(T.contactLater);
+        }
         if (logo) {
           msg(note, T.uploading, true);
           const err = await saveLogo(data.id, logo, null);

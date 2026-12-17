@@ -115,6 +115,19 @@ create table if not exists public.data_requests (
   unique (id, client_id)
 );
 
+-- People to contact at each company. Only the IM Engineering team sees them.
+create table if not exists public.client_contacts (
+  id         uuid primary key default gen_random_uuid(),
+  client_id  uuid not null references public.clients(id) on delete cascade,
+  name       text not null check (length(trim(name)) between 1 and 200),
+  job_title  text check (job_title is null or length(job_title) <= 200),
+  phone      text check (phone is null or length(phone) <= 60),
+  email      text check (email is null or length(email) <= 200),
+  notes      text check (notes is null or length(notes) <= 1000),
+  created_at timestamptz not null default now()
+);
+create index if not exists client_contacts_client_idx on public.client_contacts (client_id);
+
 -- A file can answer one data request of the same company.
 alter table public.documents add column if not exists request_id uuid;
 do $$
@@ -369,7 +382,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['clients', 'portal_access', 'staff_clients', 'documents', 'document_comments',
-                           'client_requests', 'data_requests', 'work_items', 'invoices', 'payments'] loop
+                           'client_requests', 'data_requests', 'client_contacts', 'work_items', 'invoices', 'payments'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
@@ -382,7 +395,7 @@ declare p record;
 begin
   for p in select policyname, tablename from pg_policies
            where schemaname = 'public' and tablename in ('clients', 'portal_access', 'staff_clients', 'documents',
-             'document_comments', 'client_requests', 'data_requests', 'work_items', 'invoices', 'payments') loop
+             'document_comments', 'client_requests', 'data_requests', 'client_contacts', 'work_items', 'invoices', 'payments') loop
     execute format('drop policy %I on public.%I', p.policyname, p.tablename);
   end loop;
 end $$;
@@ -391,6 +404,12 @@ create policy clients_read on public.clients for select to authenticated
   using (public.staff_can(id::text, 'view') or id = public.my_client_id());
 create policy clients_admin on public.clients for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
+
+create policy contacts_read on public.client_contacts for select to authenticated
+  using (public.staff_can(client_id::text, 'view'));
+create policy contacts_write on public.client_contacts for all to authenticated
+  using (public.is_admin() or public.staff_can(client_id::text, 'work'))
+  with check (public.is_admin() or public.staff_can(client_id::text, 'work'));
 
 create policy access_admin on public.portal_access for all to authenticated
   using (public.is_admin()) with check (public.is_admin());

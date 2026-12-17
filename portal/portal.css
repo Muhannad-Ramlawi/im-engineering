@@ -181,3 +181,5 @@
 .pill.dr-submitted{background:#e6efff;color:#1d3f8a}
 .pill.dr-closed{background:#e3f4e9;color:#14532d}
 .pdrnotice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--pink);color:var(--red2);border-radius:6px;padding:14px 18px;margin-bottom:20px}
+.pformsub{margin:10px 0 0;font-weight:700;font-size:14px;border-top:1px solid var(--line);padding-top:14px}
+.pcnote{display:block;color:var(--soft);white-space:pre-line}
