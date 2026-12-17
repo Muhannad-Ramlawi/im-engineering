@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=5';
+import { STR } from './strings.js?v=6';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -764,6 +764,22 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     load();
   }
 
+  // Deleting a company: its files go first, because once the company is gone the storage
+  // rules no longer let anyone remove them. The database removes the rest with it.
+  async function deleteCompany(id) {
+    const dir = `clients/${id}`;
+    for (let round = 0; round < 50; round++) {
+      const { data, error } = await sb.storage.from(BUCKET).list(dir, { limit: 100 });
+      if (error) return T.failed;
+      const paths = (data || []).filter(f => f.name && f.id).map(f => `${dir}/${f.name}`);
+      if (!paths.length) break;
+      const { data: gone, error: e2 } = await sb.storage.from(BUCKET).remove(paths);
+      if (e2 || !gone || !gone.length) return T.failed;
+    }
+    const { error } = await sb.from('clients').delete().eq('id', id);
+    return error ? T.failed : null;
+  }
+
   async function tabAccounts(panel) {
     const load = async () => {
       clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
@@ -913,7 +929,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               if (error) return win.alert(T.failed);
               await sb.storage.from(BUCKET).remove([c.logo_path]);
               load();
-            } }) : null, note));
+            } }) : null,
+            h('button', { class: 'linkbtn danger', type: 'button', text: T.deleteCompany, onclick: async e => {
+              if (!win.confirm(T.confirmDeleteCo.replace('{name}', c.name))) return;
+              const b = e.currentTarget;
+              b.disabled = true; msg(note, T.deletingCompany, true);
+              const err = await deleteCompany(c.id);
+              if (err) { b.disabled = false; return msg(note, err); }
+              load();
+            } }), note));
       });
 
       clear(panel).append(
