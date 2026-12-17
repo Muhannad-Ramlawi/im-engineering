@@ -227,6 +227,14 @@ textarea{min-height:130px;resize:vertical}
 form .btn{justify-self:start}
 form .btn:disabled{opacity:.6;cursor:wait}
 .note{font-size:14px;color:var(--soft)}
+input[type=file]{padding:10px;cursor:pointer}
+input[type=file]::file-selector-button{font:inherit;font-weight:600;border:0;border-radius:4px;background:var(--ink);color:#fff;padding:8px 14px;margin-inline-end:12px;cursor:pointer}
+form .hint{font-size:12px;font-weight:400;color:var(--mute)}
+.roles{display:grid;gap:12px;margin:26px 0 0;padding:0;list-style:none}
+.roles li{display:flex;gap:12px;align-items:flex-start}
+.roles li svg{flex:0 0 24px;width:24px;height:24px;margin-top:2px}
+.roles b{display:block}.roles p{margin:2px 0 0;color:var(--soft);font-size:15px}
+.sent{background:#e9f7ee;border-inline-start:4px solid #1f8a4c;padding:14px 16px;border-radius:4px;font-weight:600;color:#14532d}
 @media(max-width:900px){.contact .wrap{grid-template-columns:1fr}}
 @media(max-width:520px){.row2{grid-template-columns:1fr}}
 

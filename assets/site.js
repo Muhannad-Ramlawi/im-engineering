@@ -74,4 +74,36 @@
       } else { viaMailApp(); }
     }).catch(viaMailApp).finally(() => { btn.disabled = false; });
   });
+
+  // careers form: normal post with the CV attached, through FormSubmit to info@
+  const c = document.getElementById('cf');
+  if (c) {
+    const base = location.href.split('?')[0].split('#')[0];
+    document.getElementById('cnext').value = base + '?sent=1#apply';
+    if (/[?&]sent=1/.test(location.search)) {
+      const ok = document.getElementById('csent'); if (ok) ok.hidden = false;
+    }
+    c.addEventListener('submit', e => {
+      const v = id => document.getElementById(id).value.trim();
+      const note = document.getElementById('cnote');
+      const file = document.getElementById('ccv').files[0];
+      const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('ce'));
+      const phoneOk = v('cp').replace(/[^0-9]/g,'').length >= 8;
+      const typeOk = file && /\.(pdf|docx?)$/i.test(file.name);
+      if (!v('cn') || !emailOk || !phoneOk || !v('cpos') || !typeOk) {
+        e.preventDefault();
+        note.textContent = AR ? 'من فضلك اكتب اسمك وبريدًا إلكترونيًا صحيحًا ورقم هاتف والوظيفة المتقدم لها، وأرفق سيرتك الذاتية بصيغة PDF أو Word.' : 'Please add your name, a valid email, a phone number and the position you are applying for, and attach your CV as a PDF or Word file.';
+        return;
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        e.preventDefault();
+        note.textContent = AR ? 'حجم الملف أكبر من 8 ميجابايت. من فضلك أرفق نسخة أصغر.' : 'Your CV is larger than 8 MB. Please attach a smaller copy.';
+        return;
+      }
+      if (v('ch')) { e.preventDefault(); return; }
+      document.getElementById('csubj').value = 'Careers - ' + v('cpos');
+      c.querySelector('button[type="submit"]').disabled = true;
+      note.textContent = AR ? 'جارٍ إرسال طلبك...' : 'Sending your application...';
+    });
+  }
 })();
