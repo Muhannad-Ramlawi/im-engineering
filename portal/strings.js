@@ -1,7 +1,7 @@
 // Words shown in the portal, in English and Arabic.
 export const STR = {
   en: {
-    notReady: 'The client and team portal is being set up. Please check back soon, or write to info@imengineering.net.',
+    notReady: 'The IM Engineering portal is being set up. Please check back soon, or write to info@imengineering.net.',
     signInTitle: 'Sign in to your account',
     asTeam: 'IM Engineering Team', asPartner: 'IM Engineering Partner',
     email: 'Email', password: 'Password', signIn: 'Sign in', signingIn: 'Signing you in...',
@@ -71,7 +71,7 @@ export const STR = {
     edit: 'Edit', savePerson: 'Save access', permsNote: 'Team members only see the companies you tick here, unless you choose all companies.'
   },
   ar: {
-    notReady: 'بوابة العملاء والفريق قيد الإعداد. من فضلك عد لاحقًا، أو راسلنا على info@imengineering.net.',
+    notReady: 'بوابة IM Engineering قيد الإعداد. من فضلك عد لاحقًا، أو راسلنا على info@imengineering.net.',
     signInTitle: 'سجّل الدخول إلى حسابك',
     asTeam: 'فريق IM Engineering', asPartner: 'شريك IM Engineering',
     email: 'البريد الإلكتروني', password: 'كلمة المرور', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل دخولك...',

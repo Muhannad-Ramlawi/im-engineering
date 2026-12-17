@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=6';
+import { STR } from './strings.js?v=7';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
