@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=2';
+import { STR } from './strings.js?v=3';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -239,6 +239,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (!logoLinks.has(path)) logoLinks.set(path, sb.storage.from(BUCKET).createSignedUrl(path, 3600).then(r => (r.data && r.data.signedUrl) || null, () => null));
     logoLinks.get(path).then(u => { if (u) { img.src = u; img.hidden = false; } });
     return img;
+  }
+
+  // admin only: store a company logo and point the company at it; returns an error text or null
+  const LOGO_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+  async function saveLogo(clientId, f, oldPath) {
+    const ext = LOGO_TYPES[f.type];
+    if (!ext || f.size > 2 * 1024 * 1024) return T.logoBad;
+    const path = `clients/${clientId}/logo-${Date.now()}.${ext}`;
+    const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type, upsert: false });
+    if (up.error) return T.failed;
+    const { error } = await sb.from('clients').update({ logo_path: path }).eq('id', clientId);
+    if (error) { await sb.storage.from(BUCKET).remove([path]); return T.failed; }
+    if (oldPath) await sb.storage.from(BUCKET).remove([oldPath]);
+    return null;
   }
 
   // a heading that only shows on paper, and the button that prints
@@ -787,11 +801,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const companyForm = simpleForm(T.addCompany, [
         field(T.companyName, h('input', { name: 'name', required: true })),
-        field(T.companyNameAr, h('input', { name: 'name_ar', dir: 'rtl', lang: 'ar' }))
+        field(T.companyNameAr, h('input', { name: 'name_ar', dir: 'rtl', lang: 'ar' })),
+        field(T.logoOptional, h('input', { name: 'logo', type: 'file', accept: Object.keys(LOGO_TYPES).join(',') }), T.logoSize)
       ], async (f, note) => {
         if (!val(f, 'name')) return msg(note, T.required);
-        const { error } = await sb.from('clients').insert({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null });
-        if (error) return msg(note, T.failed);
+        const logo = f.elements.logo && f.elements.logo.files[0];
+        if (logo && (!LOGO_TYPES[logo.type] || logo.size > 2 * 1024 * 1024)) return msg(note, T.logoBad);
+        const { data, error } = await sb.from('clients').insert({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null }).select('id').single();
+        if (error || !data) return msg(note, T.failed);
+        if (logo) {
+          msg(note, T.uploading, true);
+          const err = await saveLogo(data.id, logo, null);
+          if (err) { load(); win.alert(T.logoLater); return true; }
+        }
         load(); return true;
       });
 
@@ -832,15 +854,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         pickFile.addEventListener('change', async () => {
           const f = pickFile.files[0];
           if (!f) return;
-          const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' }[f.type];
-          if (!ext || f.size > 2 * 1024 * 1024) return msg(note, T.logoBad);
           msg(note, T.uploading, true);
-          const path = `clients/${c.id}/logo-${Date.now()}.${ext}`;
-          const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type, upsert: false });
-          if (up.error) return msg(note, T.failed);
-          const { error } = await sb.from('clients').update({ logo_path: path }).eq('id', c.id);
-          if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
-          if (c.logo_path) await sb.storage.from(BUCKET).remove([c.logo_path]);
+          const err = await saveLogo(c.id, f, c.logo_path);
+          if (err) return msg(note, err);
           load();
         });
         return h('tr', null,
