@@ -183,3 +183,9 @@
 .pdrnotice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--pink);color:var(--red2);border-radius:6px;padding:14px 18px;margin-bottom:20px}
 .pformsub{margin:10px 0 0;font-weight:700;font-size:14px;border-top:1px solid var(--line);padding-top:14px}
 .pcnote{display:block;color:var(--soft);white-space:pre-line}
+
+/* Installed app: show only the portal, not the rest of the website */
+html.inapp nav a:not(.lang),html.inapp footer,html.inapp .pagehead .lead{display:none}
+html.inapp nav{width:auto}
+html.inapp .pagehead{padding-block:22px 18px}
+@media (display-mode: standalone){nav a:not(.lang),footer,.pagehead .lead{display:none}.pagehead{padding-block:22px 18px}}
