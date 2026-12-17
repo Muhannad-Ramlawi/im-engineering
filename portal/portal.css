@@ -189,3 +189,4 @@ html.inapp nav a:not(.lang),html.inapp footer,html.inapp .pagehead .lead{display
 html.inapp nav{width:auto}
 html.inapp .pagehead{padding-block:22px 18px}
 @media (display-mode: standalone){nav a:not(.lang),footer,.pagehead .lead{display:none}.pagehead{padding-block:22px 18px}}
+.pcoedit{display:grid;gap:8px;min-width:220px}.pcoedit label{display:grid;gap:4px;font-size:13px}.pcoedit input{padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:6px;font:inherit}

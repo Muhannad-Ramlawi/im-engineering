@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=10';
+import { STR } from './strings.js?v=11';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1085,10 +1085,33 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           if (err) return msg(note, err);
           load();
         });
+        const nameCell = h('td');
+        const showName = () => clear(nameCell).append(h('b', { text: c.name }), c.name_ar ? h('small', { dir: 'rtl', lang: 'ar', text: c.name_ar }) : null);
+        const editName = () => {
+          const en = h('input', { type: 'text', required: true, maxlength: 200, value: c.name, 'aria-label': T.companyName });
+          const ar = h('input', { type: 'text', dir: 'rtl', lang: 'ar', maxlength: 200, value: c.name_ar || '', 'aria-label': T.companyNameAr });
+          const f = h('form', { class: 'pcoedit' },
+            h('label', null, T.companyName, en), h('label', null, T.companyNameAr, ar),
+            h('div', { class: 'acts' },
+              h('button', { class: 'btn small', type: 'submit', text: T.save }),
+              h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: showName })));
+          f.addEventListener('submit', async e => {
+            e.preventDefault();
+            const nm = en.value.trim();
+            if (!nm) return en.focus();
+            const { error } = await sb.from('clients').update({ name: nm, name_ar: ar.value.trim() || null }).eq('id', c.id);
+            if (error) return msg(note, T.failed);
+            load();
+          });
+          clear(nameCell).append(f);
+          en.focus();
+        };
+        showName();
         return h('tr', null,
           h('td', null, logoImg(c.logo_path, name) || h('span', { class: 'pnologo', text: '-' })),
-          h('td', null, h('b', { text: c.name }), c.name_ar ? h('small', { dir: 'rtl', lang: 'ar', text: c.name_ar }) : null),
+          nameCell,
           h('td', { class: 'acts' }, pickFile,
+            h('button', { class: 'btn line small', type: 'button', text: T.editCompany, onclick: editName }),
             h('button', { class: 'btn line small', type: 'button', text: c.logo_path ? T.changeLogo : T.uploadLogo, onclick: () => pickFile.click() }),
             c.logo_path ? h('button', { class: 'linkbtn danger', type: 'button', text: T.removeLogo, onclick: async () => {
               if (!win.confirm(T.confirmRemove)) return;

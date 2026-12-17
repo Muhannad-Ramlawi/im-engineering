@@ -88,7 +88,7 @@ export const STR = {
     req: { new: 'New', accepted: 'Accepted', in_progress: 'In progress', done: 'Done', declined: 'Declined' },
     perms: 'What they can do', allClients: 'All companies', assigned: 'Companies they work on',
     pWork: 'Update work and progress', pFiles: 'Upload and remove client files', pFinance: 'Add invoices and payments', pRequests: 'Answer client requests', pInternal: 'Use team files',
-    edit: 'Edit', savePerson: 'Save access', permsNote: 'Team members only see the companies you tick here, unless you choose all companies.'
+    edit: 'Edit', cancel: 'Cancel', editCompany: 'Edit company', savePerson: 'Save access', permsNote: 'Team members only see the companies you tick here, unless you choose all companies.'
   },
   ar: {
     notReady: 'بوابة IM Engineering قيد الإعداد. من فضلك عد لاحقًا، أو راسلنا على info@imengineering.net.',
@@ -178,6 +178,6 @@ export const STR = {
     req: { new: 'جديد', accepted: 'مقبول', in_progress: 'قيد التنفيذ', done: 'تم', declined: 'مرفوض' },
     perms: 'الصلاحيات', allClients: 'كل الشركات', assigned: 'الشركات التي يعمل عليها',
     pWork: 'تحديث الأعمال ونسب الإنجاز', pFiles: 'رفع ملفات العملاء وحذفها', pFinance: 'إضافة الفواتير والمدفوعات', pRequests: 'الرد على طلبات العملاء', pInternal: 'استخدام ملفات الفريق',
-    edit: 'تعديل', savePerson: 'حفظ الصلاحية', permsNote: 'لا يرى أعضاء الفريق إلا الشركات التي تحددها هنا، إلا إذا اخترت كل الشركات.'
+    edit: 'تعديل', cancel: 'إلغاء', editCompany: 'تعديل الشركة', savePerson: 'حفظ الصلاحية', permsNote: 'لا يرى أعضاء الفريق إلا الشركات التي تحددها هنا، إلا إذا اخترت كل الشركات.'
   }
 };
