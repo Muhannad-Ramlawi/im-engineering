@@ -1,0 +1,32 @@
+# Keeps the free Supabase project behind the client and team portal awake.
+# Free projects pause after 7 days without activity, so this calls the
+# public ping() function once a day. It reads the project URL and the
+# publishable key from portal/config.js, which are public values.
+name: Portal keep-awake
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: portal/config.js
+          sparse-checkout-cone-mode: false
+      - name: Call ping()
+        run: |
+          url=$(sed -n "s/.*url: *'\([^']*\)'.*/\1/p" portal/config.js)
+          key=$(sed -n "s/.*key: *'\([^']*\)'.*/\1/p" portal/config.js)
+          if [ -z "$url" ] || [ -z "$key" ]; then
+            echo "Portal is not set up yet, nothing to ping."
+            exit 0
+          fi
+          curl -fsS -X POST "$url/rest/v1/rpc/ping" \
+            -H "apikey: $key" -H "Content-Type: application/json" -d '{}'

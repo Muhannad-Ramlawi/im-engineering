@@ -1,0 +1,734 @@
+// IM Engineering client and team portal.
+// All access rules live in the database (supabase/setup.sql). This page only shows
+// what the database lets the signed-in person read, so hiding a button here is never
+// the thing that keeps data safe.
+import { STR } from './strings.js';
+
+const BUCKET = 'portal';
+const MAX_FILE = 50 * 1024 * 1024;
+const CATS = ['report', 'baseline', 'update', 'invoice', 'contract', 'drawing', 'other'];
+const STATUSES = ['planned', 'in_progress', 'submitted', 'approved', 'on_hold'];
+const CURRENCIES = ['EGP', 'SAR', 'USD'];
+const REQ = ['new', 'accepted', 'in_progress', 'done', 'declined'];
+
+export function start({ createClient, cfg, root, lang = 'en', win = window }) {
+  const doc = root.ownerDocument;
+  const T = STR[lang] || STR.en;
+  const AR = lang === 'ar';
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  // --- small helpers -------------------------------------------------------
+  const h = (tag, props, ...kids) => {
+    const el = doc.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'value') el.value = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof win.Node ? c : String(c));
+    return el;
+  };
+  const clear = el => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+  const fmtNum = n => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(n) || 0);
+  const curLabel = c => (AR && c === 'EGP' ? 'ج.م' : AR && c === 'SAR' ? 'ر.س' : c);
+  const money = (n, c = 'EGP') => `${fmtNum(n)} ${curLabel(c)}`;
+  const fmtDate = d => {
+    if (!d) return '-';
+    const dt = new Date(String(d).length === 10 ? d + 'T00:00:00' : d);
+    return isNaN(dt) ? '-' : dt.toLocaleDateString(AR ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+  const fmtSize = b => (!b ? '-' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
+  // sums per currency, shown as "20,000 EGP + 5,000 SAR"
+  const sums = (rows, val, cur = r => r.currency || 'EGP') => {
+    const m = new Map();
+    rows.forEach(r => m.set(cur(r), (m.get(cur(r)) || 0) + (Number(val(r)) || 0)));
+    return m;
+  };
+  const showSums = m => (m.size ? [...m].map(([c, v]) => money(v, c)).join(' + ') : money(0));
+  const msg = (el, text, ok) => { el.textContent = text || ''; el.className = 'pmsg' + (ok ? ' ok' : text ? ' err' : ''); };
+  const field = (label, input, hint) => h('label', null, label, input, hint ? h('span', { class: 'hint' }, hint) : null);
+  const select = (name, options, value) => h('select', { name },
+    options.map(([v, t]) => { const o = h('option', { value: v, text: t }); if (v === value) o.selected = true; return o; }));
+  // Each cell gets its column name as data-label, so phones can show rows as cards.
+  const table = (heads, rows, empty) => {
+    if (!rows.length) return h('p', { class: 'pempty', text: empty });
+    const body = h('tbody', null, rows);
+    for (const tr of body.children) {
+      if (tr.classList.contains('pcomrow')) continue;
+      [...tr.children].forEach((td, i) => {
+        if (!heads[i]) return;
+        td.setAttribute('data-label', heads[i]);
+        if (td.childNodes.length > 1) td.append(h('div', { class: 'pcell' }, [...td.childNodes]));
+      });
+    }
+    return h('div', { class: 'tablewrap' }, h('table', { class: 'ptable' },
+      h('thead', null, h('tr', null, heads.map(x => h('th', { text: x })))), body));
+  };
+  const section = (title, ...kids) => h('section', { class: 'psec' }, h('h2', { text: title }), kids);
+  const pill = (kind, text) => h('span', { class: `pill ${kind}`, text });
+
+  const invoiceState = (inv, paid) => {
+    if (inv.cancelled) return 'cancelled';
+    const bal = Number(inv.amount) - paid;
+    if (bal <= 0.004) return 'paid';
+    if (inv.due_date && inv.due_date < today()) return 'overdue';
+    return paid > 0 ? 'part' : 'due';
+  };
+
+  // --- not set up yet ------------------------------------------------------
+  if (!cfg || !cfg.url || !cfg.key) {
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'lead', text: T.notReady }))));
+    return null;
+  }
+
+  // read what a sign-in, invite or reset link put in the address before the library clears it
+  const hash = new URLSearchParams((win.location.hash || '').replace(/^#/, ''));
+  let linkType = hash.get('type');
+  let linkError = hash.get('error_description') || hash.get('error');
+  let mode = linkType === 'invite' || linkType === 'recovery' ? 'setpass' : null;
+
+  const sb = createClient(cfg.url, cfg.key, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
+  });
+
+  let routeId = 0;
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') mode = 'setpass';
+    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY') {
+      // let the library finish before calling it again
+      win.setTimeout(() => route(session), 0);
+    }
+  });
+  sb.auth.getSession().then(({ data }) => route(data && data.session));
+
+  async function route(session) {
+    const id = ++routeId;
+    if (!session) return viewSignIn();
+    if (mode === 'setpass') return viewSetPass();
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'pempty', text: T.loading }))));
+    const { data, error } = await sb.rpc('portal_me');
+    if (id !== routeId) return;
+    if (error) return viewError();
+    const me = Array.isArray(data) ? data[0] : data;
+    if (!me || !me.role) return viewNoAccess(session);
+    if (me.role === 'client') return viewClient(me);
+    return viewStaff(me);
+  }
+
+  const bar = me => h('div', { class: 'pbar' },
+    h('span', null, `${T.signedInAs} `, h('b', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`),
+    h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut }));
+
+  async function signOut() { mode = null; await sb.auth.signOut(); }
+
+  function viewError() {
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'pmsg err', text: T.loadFail }))));
+  }
+
+  // --- sign in -------------------------------------------------------------
+  function viewSignIn() {
+    const note = h('p', { class: 'pmsg' });
+    const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, dir: 'ltr' });
+    const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.signIn });
+    if (linkError) { msg(note, T.linkBad); linkError = null; }
+    const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      if (!email.value.trim() || !pass.value) return msg(note, T.fillBoth);
+      btn.disabled = true; msg(note, T.signingIn, true);
+      const { error } = await sb.auth.signInWithPassword({ email: email.value.trim().toLowerCase(), password: pass.value });
+      btn.disabled = false;
+      if (error) msg(note, T.badLogin);
+    } },
+      field(T.email, email), field(T.password, pass), btn,
+      h('button', { class: 'linkbtn', type: 'button', text: T.forgot, onclick: async () => {
+        if (!email.value.trim()) return msg(note, T.enterEmail);
+        const { error } = await sb.auth.resetPasswordForEmail(email.value.trim().toLowerCase(),
+          { redirectTo: win.location.origin + win.location.pathname });
+        msg(note, error ? T.resetFail : T.resetSent, !error);
+      } }),
+      note);
+    clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
+      h('div', null,
+        h('span', { class: 'kicker', text: T.signIn }),
+        h('h2', { text: T.signInTitle }),
+        h('p', { class: 'lead', text: T.signInLead }),
+        h('ul', { class: 'nextsteps' },
+          h('li', null, h('span', { class: 'badge', text: '1' }), h('div', null, h('b', { text: T.who1 }), h('p', { text: T.who1p }))),
+          h('li', null, h('span', { class: 'badge', text: '2' }), h('div', null, h('b', { text: T.who2 }), h('p', { text: T.who2p })))),
+        h('p', { class: 'note pnote', text: T.noAccount })),
+      form)));
+  }
+
+  // --- set a password after an invite or reset link ------------------------
+  function viewSetPass() {
+    const note = h('p', { class: 'pmsg' });
+    const p1 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
+    const p2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.savePass });
+    const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      if (p1.value.length < 8) return msg(note, T.passShort);
+      if (p1.value !== p2.value) return msg(note, T.passMismatch);
+      btn.disabled = true;
+      const { error } = await sb.auth.updateUser({ password: p1.value });
+      btn.disabled = false;
+      if (error) return msg(note, T.passFail);
+      msg(note, T.passSaved, true);
+      mode = null;
+      win.history.replaceState(null, '', win.location.pathname);
+      const { data } = await sb.auth.getSession();
+      win.setTimeout(() => route(data && data.session), 900);
+    } }, field(T.newPass, p1), field(T.newPass2, p2), btn, note);
+    clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
+      h('div', null, h('h2', { text: T.setPassTitle }), h('p', { class: 'lead', text: T.setPassLead })), form)));
+  }
+
+  function viewNoAccess(session) {
+    const email = (session.user && session.user.email) || '';
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' },
+      bar({ email, role: '' }),
+      h('div', { class: 'pcard' }, h('h2', { text: T.noAccessTitle }), h('p', { class: 'lead', text: T.noAccessP })))));
+  }
+
+  // --- data ------------------------------------------------------------------
+  async function loadClientData(clientId) {
+    const by = q => (clientId ? q.eq('client_id', clientId) : q);
+    const [work, inv, pay, docs, com, req] = await Promise.all([
+      by(sb.from('work_items').select('*')).order('created_at', { ascending: true }),
+      by(sb.from('invoices').select('*')).order('issue_date', { ascending: false }),
+      by(sb.from('payments').select('*')).order('paid_on', { ascending: false }),
+      by(sb.from('documents').select('*').eq('area', 'client')).order('created_at', { ascending: false }),
+      by(sb.from('document_comments').select('*')).order('created_at', { ascending: true }),
+      by(sb.from('client_requests').select('*')).order('created_at', { ascending: false })
+    ]);
+    const err = work.error || inv.error || pay.error || docs.error || com.error || req.error;
+    if (err) throw err;
+    return { work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
+      comments: com.data || [], requests: req.data || [] };
+  }
+
+  async function download(d, btn) {
+    btn.disabled = true;
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(d.storage_path, 120, { download: d.file_name || true });
+    btn.disabled = false;
+    if (error || !data) return win.alert(T.failed);
+    win.location.assign(data.signedUrl);
+  }
+
+  // the parts a client sees, also used read-only by the team
+  function summary(data) {
+    const live = data.invoices.filter(i => !i.cancelled);
+    const fees = sums(data.work, w => w.fee || 0);
+    const invoiced = sums(live, i => i.amount);
+    const paid = sums(data.payments, p => p.amount, p => (data.invoices.find(i => i.id === p.invoice_id) || {}).currency || 'EGP');
+    const due = new Map(invoiced);
+    paid.forEach((v, c) => due.set(c, (due.get(c) || 0) - v));
+    const hasDue = [...due.values()].some(v => v > 0.004);
+    return h('div', { class: 'pstats' },
+      [[T.sumFees, showSums(fees)], [T.sumInvoiced, showSums(invoiced)], [T.sumPaid, showSums(paid)], [T.sumDue, showSums(due), hasDue]]
+        .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v }))));
+  }
+
+  function workRows(data, editable, reload) {
+    return data.work.map(w => {
+      const cells = [
+        h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null),
+        h('td', null, editable ? null : pill(w.status, T.status[w.status] || w.status)),
+        h('td', null, h('div', { class: 'pbarline' }, h('i', { style: `width:${w.progress || 0}%` })), h('small', { text: `${w.progress || 0}%` })),
+        h('td', { class: 'num', dir: 'ltr', text: w.fee != null ? money(w.fee, w.currency) : '-' }),
+        h('td', { text: fmtDate(w.submitted_on) }),
+        h('td', { text: fmtDate(w.approved_on) })
+      ];
+      if (editable) {
+        const st = select('status', STATUSES.map(s => [s, T.status[s]]), w.status);
+        const pr = h('input', { type: 'number', min: '0', max: '100', step: '5', value: String(w.progress || 0), class: 'pnum' });
+        cells[1].append(st);
+        cells[2].prepend(pr);
+        cells.push(h('td', { class: 'acts' },
+          h('button', { class: 'btn line small', type: 'button', text: T.save, onclick: async () => {
+            const patch = { status: st.value, progress: Math.min(100, Math.max(0, parseInt(pr.value, 10) || 0)), updated_at: new Date().toISOString() };
+            if (st.value === 'submitted' && !w.submitted_on) patch.submitted_on = today();
+            if (st.value === 'approved') { if (!w.approved_on) patch.approved_on = today(); if (!w.submitted_on) patch.submitted_on = today(); patch.progress = 100; }
+            const { error } = await sb.from('work_items').update(patch).eq('id', w.id);
+            if (error) return win.alert(T.failed);
+            reload();
+          } }),
+          h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+            if (!win.confirm(T.confirmRemove)) return;
+            const { error } = await sb.from('work_items').delete().eq('id', w.id);
+            if (error) return win.alert(T.failed);
+            reload();
+          } })));
+      }
+      return h('tr', null, cells);
+    });
+  }
+
+  function invoiceRows(data, editable, reload) {
+    return data.invoices.map(i => {
+      const paid = data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0);
+      const st = invoiceState(i, paid);
+      const bal = i.cancelled ? 0 : Math.max(0, Number(i.amount) - paid);
+      return h('tr', null,
+        h('td', null, h('b', { dir: 'ltr', text: i.invoice_no })),
+        h('td', { text: i.description || '-' }),
+        h('td', { text: fmtDate(i.issue_date) }),
+        h('td', { text: fmtDate(i.due_date) }),
+        h('td', { class: 'num', dir: 'ltr', text: money(i.amount, i.currency) }),
+        h('td', { class: 'num', dir: 'ltr', text: money(paid, i.currency) }),
+        h('td', { class: 'num', dir: 'ltr', text: money(bal, i.currency) }),
+        h('td', null, pill(st, T.inv[st])),
+        editable ? h('td', { class: 'acts' }, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemove)) return;
+          const { error } = await sb.from('invoices').delete().eq('id', i.id);
+          if (error) return win.alert(T.failed);
+          reload();
+        } })) : null);
+    });
+  }
+
+  function paymentRows(data, editable, reload) {
+    return data.payments.map(p => {
+      const inv = data.invoices.find(i => i.id === p.invoice_id) || {};
+      return h('tr', null,
+        h('td', { text: fmtDate(p.paid_on) }),
+        h('td', null, h('span', { dir: 'ltr', text: inv.invoice_no || '-' })),
+        h('td', { class: 'num', dir: 'ltr', text: money(p.amount, inv.currency) }),
+        h('td', { text: [p.method, p.reference].filter(Boolean).join(' · ') || '-' }),
+        editable ? h('td', { class: 'acts' }, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemove)) return;
+          const { error } = await sb.from('payments').delete().eq('id', p.id);
+          if (error) return win.alert(T.failed);
+          reload();
+        } })) : null);
+    });
+  }
+
+  function docRows(docs, canDelete, reload, comments) {
+    return docs.flatMap(d => {
+      const dl = h('button', { class: 'btn red small', type: 'button', text: T.download });
+      dl.addEventListener('click', () => download(d, dl));
+      const mine = comments ? comments.filter(c => c.document_id === d.id) : null;
+      const box = mine ? commentBox(d, mine, reload) : null;
+      const toggle = mine ? h('button', { class: 'linkbtn', type: 'button', 'aria-expanded': 'false',
+        text: `${T.comments} (${mine.length})`, onclick: () => {
+          box.hidden = !box.hidden; toggle.setAttribute('aria-expanded', String(!box.hidden));
+        } }) : null;
+      const row = h('tr', null,
+        h('td', null, h('b', { text: d.title }), d.file_name ? h('small', { dir: 'ltr', text: d.file_name }) : null),
+        h('td', { text: T.cat[d.category] || d.category }),
+        h('td', { text: fmtDate(d.created_at) }),
+        h('td', { dir: 'ltr', text: fmtSize(d.size_bytes) }),
+        h('td', { class: 'acts' }, dl, toggle, canDelete ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemove)) return;
+          const { error } = await sb.from('documents').delete().eq('id', d.id);
+          if (error) return win.alert(T.failed);
+          await sb.storage.from(BUCKET).remove([d.storage_path]);
+          reload();
+        } }) : null));
+      if (!box) return [row];
+      box.hidden = true;
+      return [row, h('tr', { class: 'pcomrow' }, h('td', { colspan: '5' }, box))];
+    });
+  }
+
+  function commentBox(d, list, reload) {
+    const text = h('textarea', { name: 'body', placeholder: T.commentPh, maxlength: '4000', rows: '3' });
+    const note = h('p', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn red small', type: 'submit', text: T.send });
+    return h('div', { class: 'pcomments' },
+      list.length ? h('ul', null, list.map(c => h('li', { class: c.from_client ? 'client' : 'team' },
+        h('div', { class: 'meta' }, h('b', { text: c.author_name || c.author_email }),
+          ` · ${c.from_client ? T.fromClient : T.fromTeam} · ${fmtDate(c.created_at)}`),
+        h('p', { text: c.body })))) : null,
+      h('form', { class: 'pform slim', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        if (!text.value.trim()) return msg(note, T.required);
+        btn.disabled = true;
+        const { error } = await sb.from('document_comments').insert({ document_id: d.id, client_id: d.client_id, body: text.value.trim() });
+        btn.disabled = false;
+        if (error) return msg(note, T.failed);
+        reload();
+      } }, h('label', null, T.addComment, text), btn, note));
+  }
+
+  // client requests for new work
+  function requestRows(data, canAnswer, reload) {
+    return data.requests.map(r => {
+      const cells = [
+        h('td', null, h('b', { text: r.title }), r.details ? h('small', { text: r.details }) : null,
+          r.needed_by ? h('small', { text: `${T.reqNeededBy.replace(/ \(.*\)$/, '')}: ${fmtDate(r.needed_by)}` }) : null),
+        h('td', { text: fmtDate(r.created_at) }),
+        h('td', null, pill(`r-${r.status}`, T.req[r.status] || r.status)),
+        h('td', { text: r.reply || '-' })
+      ];
+      if (canAnswer) {
+        const st = select('status', REQ.map(s => [s, T.req[s]]), r.status);
+        const rep = h('textarea', { rows: '2', placeholder: T.replyPh, value: r.reply || '' });
+        clear(cells[2]).append(st);
+        clear(cells[3]).append(rep);
+        cells.push(h('td', { class: 'acts' }, h('button', { class: 'btn line small', type: 'button', text: T.save, onclick: async () => {
+          const { error } = await sb.from('client_requests').update({ status: st.value, reply: rep.value.trim() || null }).eq('id', r.id);
+          if (error) return win.alert(T.failed);
+          reload();
+        } })));
+      }
+      return h('tr', null, cells);
+    });
+  }
+  const reqHeads = canAnswer => [T.colRequest, T.colRequested, T.colStatus, T.colReply, canAnswer ? '' : null].filter(x => x !== null);
+
+  function requestForm(cid, reload) {
+    return simpleForm(T.reqNew, [
+      field(T.reqName, h('input', { name: 'title', maxlength: '200', required: true })),
+      field(T.reqDetails, h('textarea', { name: 'details', maxlength: '4000', rows: '4' })),
+      field(T.reqNeededBy, h('input', { name: 'needed_by', type: 'date' }))
+    ], async (f, note) => {
+      if (!val(f, 'title')) return msg(note, T.required);
+      const { error } = await sb.from('client_requests').insert({ client_id: cid, title: val(f, 'title'),
+        details: val(f, 'details') || null, needed_by: val(f, 'needed_by') || null });
+      if (error) return msg(note, T.failed);
+      msg(note, T.reqSent, true);
+      win.setTimeout(reload, 1200); return true;
+    }, T.reqSend);
+  }
+
+  const workHeads = editable => [T.colWork, T.colStatus, T.colProgress, T.colFee, T.colSubmitted, T.colApproved, editable ? '' : null].filter(x => x !== null);
+  const invHeads = editable => [T.colInvNo, T.colDesc, T.colIssued, T.colDue, T.colAmount, T.colPaid, T.colBalance, T.colStatus, editable ? '' : null].filter(x => x !== null);
+  const payHeads = editable => [T.colDate, T.colInvNo, T.colAmount, T.colMethod, editable ? '' : null].filter(x => x !== null);
+  const docHeads = [T.colTitle, T.colType, T.colAdded, T.colSize, ''];
+
+  // --- client view -----------------------------------------------------------
+  async function viewClient(me) {
+    const reloadClient = () => viewClient(me);
+    const company = (AR && me.client_name_ar) || me.client_name || '';
+    const body = h('div');
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' },
+      bar(me),
+      h('div', { class: 'phead' }, h('span', { class: 'kicker', text: T.yourCompany }), h('h2', { text: company }),
+        me.full_name ? h('p', { class: 'lead', text: `${T.welcome}, ${me.full_name}` }) : null),
+      body)));
+    body.append(h('p', { class: 'pempty', text: T.loading }));
+    let data;
+    try { data = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    clear(body).append(
+      summary(data),
+      section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
+      section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
+      section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty)),
+      section(T.docsTitle, table(docHeads, docRows(data.docs, false, reloadClient, data.comments), T.docsEmpty)),
+      section(T.reqTitle, h('div', { class: 'pgrid' },
+        table(reqHeads(false), requestRows(data, false), T.reqEmpty), requestForm(me.client_id, reloadClient))));
+  }
+
+  // --- team view -------------------------------------------------------------
+  async function viewStaff(me) {
+    const isAdmin = me.role === 'admin';
+    const tabs = [['clients', T.tabClients]];
+    if (me.can_internal) tabs.push(['internal', T.tabInternal]);
+    if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
+    const panel = h('div', { class: 'ppanel' });
+    let current = sessionStorageGet('pt') || 'clients';
+    if (!tabs.some(t => t[0] === current)) current = 'clients';
+    const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
+    const drawTabs = () => {
+      clear(tabBar).append(...tabs.map(([k, t]) => h('button', {
+        type: 'button', role: 'tab', 'aria-selected': k === current ? 'true' : 'false', text: t,
+        onclick: () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }
+      })));
+    };
+    const show = () => (current === 'clients' ? tabClients(panel, me) : current === 'internal' ? tabInternal(panel) : tabAccounts(panel));
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me), tabBar, panel)));
+    drawTabs(); show();
+  }
+
+  function sessionStorageGet(k) { try { return win.sessionStorage.getItem(k); } catch (e) { return null; } }
+  function sessionStorageSet(k, v) { try { win.sessionStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+
+  async function getClients() {
+    const { data, error } = await sb.from('clients').select('*').order('name');
+    if (error) throw error;
+    return data || [];
+  }
+
+  function uploadForm(area, clientId, reload) {
+    const note = h('p', { class: 'pmsg' });
+    const title = h('input', { name: 'title', required: true });
+    const cat = select('category', CATS.map(c => [c, T.cat[c]]), area === 'internal' ? 'other' : 'report');
+    const file = h('input', { type: 'file', name: 'file', required: true });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.upload });
+    file.addEventListener('change', () => { if (!title.value && file.files[0]) title.value = file.files[0].name.replace(/\.[^.]+$/, ''); });
+    return h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      const f = file.files[0];
+      if (!f || !title.value.trim()) return msg(note, T.pickFile);
+      if (f.size > MAX_FILE) return msg(note, T.fileTooBig);
+      btn.disabled = true; msg(note, T.uploading, true);
+      const safe = f.name.normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/-+/g, '-').slice(-80) || 'file';
+      const path = (area === 'client' ? `clients/${clientId}/` : 'internal/') + `${Date.now()}-${safe}`;
+      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+      if (up.error) { btn.disabled = false; return msg(note, T.failed); }
+      const { error } = await sb.from('documents').insert({
+        area, client_id: area === 'client' ? clientId : null, title: title.value.trim(), category: cat.value,
+        storage_path: path, file_name: f.name, size_bytes: f.size, mime_type: f.type || null
+      });
+      btn.disabled = false;
+      if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+      reload();
+    } }, h('h3', { text: T.uploadTitle }), field(T.fileTitle, title), field(T.fileType, cat), field(T.file, file, '50 MB'), btn, note);
+  }
+
+  async function tabClients(panel, me) {
+    const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests };
+    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    let clients;
+    try { clients = await getClients(); } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    if (!clients.length) return clear(panel).append(h('p', { class: 'pempty', text: T.noCompanies }));
+    let cid = sessionStorageGet('pc');
+    if (!clients.some(c => c.id === cid)) cid = clients[0].id;
+    const pick = select('client', clients.map(c => [c.id, (AR && c.name_ar) || c.name]), cid);
+    const body = h('div');
+    pick.addEventListener('change', () => { cid = pick.value; sessionStorageSet('pc', cid); load(); });
+    clear(panel).append(h('div', { class: 'ppick' }, field(T.pickCompany, pick)), body);
+
+    async function load() {
+      clear(body).append(h('p', { class: 'pempty', text: T.loading }));
+      let data;
+      try { data = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      clear(body).append(
+        summary(data),
+        section(T.reqTitle, h('div', { class: 'pgrid' },
+          table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty),
+          can.requests ? requestForm(cid, load) : null)),
+        section(T.workTitle, h('div', { class: 'pgrid' },
+          table(workHeads(can.work), workRows(data, can.work, load), T.workEmpty), can.work ? workForm(cid, load) : null)),
+        section(T.invTitle, h('div', { class: 'pgrid' },
+          table(invHeads(can.finance), invoiceRows(data, can.finance, load), T.invEmpty),
+          can.finance ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))),
+        section(T.payTitle, h('div', { class: 'pgrid' },
+          table(payHeads(can.finance), paymentRows(data, can.finance, load), T.payEmpty),
+          can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)),
+        section(T.docsTitle, h('div', { class: 'pgrid' },
+          table(docHeads, docRows(data.docs, can.files, load, data.comments), T.docsEmpty), can.files ? uploadForm('client', cid, load) : null)));
+    }
+    load();
+  }
+
+  function simpleForm(title, fields, onsave, btnText) {
+    const note = h('p', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: btnText || T.add });
+    const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      btn.disabled = true;
+      const res = await onsave(form, note);
+      btn.disabled = false;
+      if (res === true) form.reset();
+    } }, h('h3', { text: title }), fields, btn, note);
+    return form;
+  }
+  const val = (form, name) => (form.elements[name] ? String(form.elements[name].value).trim() : '');
+  const num = s => { const n = Number(String(s).replace(/,/g, '')); return isFinite(n) ? n : NaN; };
+
+  function workForm(cid, reload) {
+    return simpleForm(T.addWork, [
+      field(T.workName, h('input', { name: 'title', required: true })),
+      field(T.workDetails, h('input', { name: 'details' })),
+      h('div', { class: 'row2' },
+        field(T.fee, h('input', { name: 'fee', inputmode: 'decimal', dir: 'ltr' })),
+        field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP'))),
+      field(T.startDate, h('input', { name: 'start_date', type: 'date' }))
+    ], async (f, note) => {
+      const fee = val(f, 'fee') ? num(val(f, 'fee')) : null;
+      if (!val(f, 'title') || Number.isNaN(fee)) return msg(note, T.required);
+      const { error } = await sb.from('work_items').insert({ client_id: cid, title: val(f, 'title'), details: val(f, 'details') || null,
+        fee, currency: val(f, 'currency'), start_date: val(f, 'start_date') || null });
+      if (error) return msg(note, T.failed);
+      reload(); return true;
+    });
+  }
+
+  function invoiceForm(cid, data, reload) {
+    return simpleForm(T.addInvoice, [
+      h('div', { class: 'row2' },
+        field(T.invNo, h('input', { name: 'invoice_no', required: true, dir: 'ltr' })),
+        field(T.forWork, select('work_item_id', [['', T.none], ...data.work.map(w => [w.id, w.title])], ''))),
+      field(T.colDesc, h('input', { name: 'description' })),
+      h('div', { class: 'row2' },
+        field(T.issueDate, h('input', { name: 'issue_date', type: 'date', value: today() })),
+        field(T.dueDate, h('input', { name: 'due_date', type: 'date' }))),
+      h('div', { class: 'row2' },
+        field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr' })),
+        field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP')))
+    ], async (f, note) => {
+      const amount = num(val(f, 'amount'));
+      if (!val(f, 'invoice_no') || !(amount > 0)) return msg(note, T.required);
+      const { error } = await sb.from('invoices').insert({ client_id: cid, invoice_no: val(f, 'invoice_no'),
+        work_item_id: val(f, 'work_item_id') || null, description: val(f, 'description') || null,
+        issue_date: val(f, 'issue_date') || today(), due_date: val(f, 'due_date') || null, amount, currency: val(f, 'currency') });
+      if (error) return msg(note, T.failed);
+      reload(); return true;
+    });
+  }
+
+  function paymentForm(cid, data, reload) {
+    return simpleForm(T.addPayment, [
+      field(T.forInvoice, select('invoice_id', data.invoices.filter(i => !i.cancelled).map(i => [i.id, `${i.invoice_no} · ${money(i.amount, i.currency)}`]), '')),
+      h('div', { class: 'row2' },
+        field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr' })),
+        field(T.paidOn, h('input', { name: 'paid_on', type: 'date', value: today() }))),
+      h('div', { class: 'row2' },
+        field(T.method, h('input', { name: 'method', placeholder: AR ? 'تحويل بنكي' : 'Bank transfer' })),
+        field(T.reference, h('input', { name: 'reference', dir: 'ltr' })))
+    ], async (f, note) => {
+      const amount = num(val(f, 'amount'));
+      if (!val(f, 'invoice_id') || !(amount > 0)) return msg(note, T.required);
+      const { error } = await sb.from('payments').insert({ client_id: cid, invoice_id: val(f, 'invoice_id'), amount,
+        paid_on: val(f, 'paid_on') || today(), method: val(f, 'method') || null, reference: val(f, 'reference') || null });
+      if (error) return msg(note, T.failed);
+      reload(); return true;
+    });
+  }
+
+  async function tabInternal(panel) {
+    const load = async () => {
+      clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+      const { data, error } = await sb.from('documents').select('*').eq('area', 'internal').order('created_at', { ascending: false });
+      if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
+      clear(panel).append(h('p', { class: 'lead', text: T.internalLead }),
+        section(T.docsTitle, h('div', { class: 'pgrid' }, table(docHeads, docRows(data || [], true, load, null), T.docsEmpty), uploadForm('internal', null, load))));
+    };
+    load();
+  }
+
+  async function tabAccounts(panel) {
+    const load = async () => {
+      clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+      let clients, people;
+      try {
+        clients = await getClients();
+        const r = await sb.rpc('portal_access_list');
+        if (r.error) throw r.error;
+        people = r.data || [];
+      } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
+
+      // one form to add someone or change their access
+      const email = h('input', { name: 'email', type: 'email', required: true, dir: 'ltr' });
+      const fullName = h('input', { name: 'full_name' });
+      const roleSel = select('role', [['client', T.roles.client], ['staff', T.roles.staff], ['admin', T.roles.admin]], 'client');
+      const coSel = select('client_id', clients.map(c => [c.id, (AR && c.name_ar) || c.name]), clients[0] && clients[0].id);
+      const coField = field(T.company, coSel);
+      const box = (name, label, checked) => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name, checked: checked ? true : null }), label);
+      const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), finance: box('can_finance', T.pFinance, false),
+        requests: box('can_requests', T.pRequests, true), internal: box('can_internal', T.pInternal, true) };
+      const allBox = box('all_clients', T.allClients, false);
+      const coBoxes = clients.map(c => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name: 'staff_client', value: c.id }), (AR && c.name_ar) || c.name));
+      const staffPart = h('fieldset', { class: 'pfield' },
+        h('legend', { text: T.perms }), Object.values(perms),
+        h('b', { class: 'psub', text: T.assigned }), allBox, coBoxes,
+        h('span', { class: 'hint', text: T.permsNote }));
+      const sync = () => {
+        coField.hidden = roleSel.value !== 'client';
+        staffPart.hidden = roleSel.value !== 'staff';
+        const all = allBox.querySelector('input').checked;
+        coBoxes.forEach(b => { b.querySelector('input').disabled = all; });
+      };
+      roleSel.addEventListener('change', sync);
+      allBox.querySelector('input').addEventListener('change', sync);
+
+      const personForm = simpleForm(T.addPerson, [
+        field(T.email, email), field(T.personName, fullName),
+        field(T.role, roleSel, T.staffDomain), coField, staffPart
+      ], async (f, note) => {
+        const em = email.value.trim().toLowerCase();
+        const role = roleSel.value;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return msg(note, T.required);
+        if (role !== 'client' && !em.endsWith('@imengineering.net')) return msg(note, T.staffDomain);
+        if (role === 'client' && !coSel.value) return msg(note, T.noCompanies);
+        const flag = k => f.elements[k] && f.elements[k].checked;
+        const row = { email: em, full_name: fullName.value.trim() || null, role, active: true,
+          client_id: role === 'client' ? coSel.value : null,
+          all_clients: role === 'staff' && flag('all_clients'),
+          can_work: role !== 'staff' || flag('can_work'), can_files: role !== 'staff' || flag('can_files'),
+          can_finance: role === 'staff' && flag('can_finance'), can_requests: role !== 'staff' || flag('can_requests'),
+          can_internal: role !== 'staff' || flag('can_internal') };
+        const up = await sb.from('portal_access').upsert(row);
+        if (up.error) return msg(note, T.failed);
+        // replace the companies this team member works on
+        const del = await sb.from('staff_clients').delete().eq('email', em);
+        if (del.error) return msg(note, T.failed);
+        const picked = role === 'staff' && !row.all_clients
+          ? coBoxes.map(b => b.querySelector('input')).filter(i => i.checked).map(i => ({ email: em, client_id: i.value })) : [];
+        if (picked.length) {
+          const ins = await sb.from('staff_clients').insert(picked);
+          if (ins.error) return msg(note, T.failed);
+        }
+        load(); return true;
+      }, T.savePerson);
+      sync();
+
+      const fillForm = p => {
+        email.value = p.email; fullName.value = p.full_name || '';
+        roleSel.value = p.role; if (p.client_id) coSel.value = p.client_id;
+        const set = (k, v) => { const i = personForm.elements[k]; if (i) i.checked = !!v; };
+        set('can_work', p.can_work); set('can_files', p.can_files); set('can_finance', p.can_finance);
+        set('can_requests', p.can_requests); set('can_internal', p.can_internal); set('all_clients', p.all_clients);
+        coBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.staff_client_ids || []).includes(i.value); });
+        sync();
+        personForm.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      };
+
+      const companyForm = simpleForm(T.addCompany, [
+        field(T.companyName, h('input', { name: 'name', required: true })),
+        field(T.companyNameAr, h('input', { name: 'name_ar', dir: 'rtl', lang: 'ar' }))
+      ], async (f, note) => {
+        if (!val(f, 'name')) return msg(note, T.required);
+        const { error } = await sb.from('clients').insert({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null });
+        if (error) return msg(note, T.failed);
+        load(); return true;
+      });
+
+      const permText = p => {
+        if (p.role === 'admin') return T.roles.admin;
+        if (p.role === 'client') return p.client_name || coName(p.client_id) || '-';
+        const where = p.all_clients ? T.allClients : (p.staff_client_ids || []).map(coName).filter(Boolean).join(', ') || '-';
+        const what = [p.can_work && T.pWork, p.can_files && T.pFiles, p.can_finance && T.pFinance, p.can_requests && T.pRequests,
+          p.can_internal && T.pInternal].filter(Boolean).join(' · ');
+        return [h('b', { text: where }), h('small', { text: what || '-' })];
+      };
+
+      const rows = people.map(p => h('tr', null,
+        h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null),
+        h('td', { text: T.roles[p.role] || p.role }),
+        h('td', null, permText(p)),
+        h('td', null, pill(p.has_login ? 'paid' : 'due', p.has_login ? T.loginYes : T.loginNo),
+          p.last_sign_in ? h('small', { text: `${T.colLast}: ${fmtDate(p.last_sign_in)}` }) : null),
+        h('td', null, pill(p.active ? 'approved' : 'on_hold', p.active ? T.active : T.paused)),
+        h('td', { class: 'acts' },
+          h('button', { class: 'btn line small', type: 'button', text: T.edit, onclick: () => fillForm(p) }),
+          h('button', { class: 'linkbtn', type: 'button', text: p.active ? T.pause : T.resume, onclick: async () => {
+            const { error } = await sb.from('portal_access').update({ active: !p.active }).eq('email', p.email);
+            if (error) return win.alert(T.failed);
+            load();
+          } }),
+          h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+            if (!win.confirm(T.confirmRemove)) return;
+            const { error } = await sb.from('portal_access').delete().eq('email', p.email);
+            if (error) return win.alert(T.failed);
+            load();
+          } }))));
+
+      clear(panel).append(
+        h('p', { class: 'note pnote', text: T.accountsNote }),
+        section(T.tabAccounts, table([T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows, '-')),
+        h('div', { class: 'pforms' }, personForm, companyForm));
+    };
+    load();
+  }
+
+  return sb;
+}
