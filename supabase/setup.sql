@@ -9,7 +9,8 @@
 --            "allow an outside email" for that person. Sees only the
 --            companies the admin assigns (or all, if the admin allows it), and can only
 --            do what the admin allows: update work, handle files, handle invoices and
---            payments, see fees, invoices and payments, answer client requests, use team files.
+--            payments, see fees, invoices and payments, answer client requests, use team files,
+--            see and change company contacts.
 --   client : sees only their own company's work, fees, invoices, payments, contracts and
 --            files; can comment on their files and request new work.
 -- Sign-up is turned off in Supabase, so every login is created by IM Engineering.
@@ -52,6 +53,8 @@ alter table public.portal_access add column if not exists outside_email boolean 
 alter table public.portal_access drop constraint if exists staff_use_company_domain;
 alter table public.portal_access add constraint staff_use_company_domain
   check (role = 'client' or email like '%@imengineering.net' or (role = 'staff' and outside_email));
+-- Added later: only team members the admin chooses may see company contacts.
+alter table public.portal_access add column if not exists can_contacts boolean not null default false;
 
 -- Which companies each staff member works on.
 create table if not exists public.staff_clients (
@@ -123,7 +126,7 @@ create table if not exists public.data_requests (
   unique (id, client_id)
 );
 
--- People to contact at each company. Only the IM Engineering team sees them.
+-- People to contact at each company. Only the admin and team members allowed to see contacts see them.
 create table if not exists public.client_contacts (
   id         uuid primary key default gen_random_uuid(),
   client_id  uuid not null references public.clients(id) on delete cascade,
@@ -135,6 +138,8 @@ create table if not exists public.client_contacts (
   created_at timestamptz not null default now()
 );
 create index if not exists client_contacts_client_idx on public.client_contacts (client_id);
+-- The main person to contact at the company (one at a time, set by the page).
+alter table public.client_contacts add column if not exists is_main boolean not null default false;
 
 -- A file can answer one data request of the same company.
 alter table public.documents add column if not exists request_id uuid;
@@ -243,7 +248,7 @@ returns uuid language sql stable security definer set search_path = ''
 as $$ select client_id from public.my_access() where role = 'client' $$;
 
 -- Can the signed-in team member do this for this company?
--- perm: view, work, files, money (see fees, invoices, payments), finance (change them), requests. Takes the company id as text so a
+-- perm: view, work, files, money (see fees, invoices, payments), finance (change them), requests, contacts. Takes the company id as text so a
 -- file path can be checked without risk of a bad cast.
 create or replace function public.staff_can(cid text, perm text)
 returns boolean language sql stable security definer set search_path = ''
@@ -262,6 +267,7 @@ as $$
         when 'money'    then a.can_money
         when 'finance'  then a.can_finance and a.can_money
         when 'requests' then a.can_requests
+        when 'contacts' then a.can_contacts
         else false end
     end
     from public.my_access() a), false)
@@ -276,14 +282,15 @@ drop function if exists public.portal_me();
 create or replace function public.portal_me()
 returns table (email text, full_name text, role text, client_id uuid, client_name text, client_name_ar text,
                all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
-               can_requests boolean, can_internal boolean, can_money boolean)
+               can_requests boolean, can_internal boolean, can_money boolean, can_contacts boolean)
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
          a.role = 'admin' or a.all_clients,
          a.role = 'admin' or a.can_work, a.role = 'admin' or a.can_files,
          a.role = 'admin' or (a.can_finance and a.can_money), a.role = 'admin' or a.can_requests,
-         a.role = 'admin' or a.can_internal, a.role <> 'staff' or a.can_money
+         a.role = 'admin' or a.can_internal, a.role <> 'staff' or a.can_money,
+         a.role = 'admin' or (a.role = 'staff' and a.can_contacts)
   from public.my_access() a
   left join public.clients c on c.id = a.client_id
 $$;
@@ -294,13 +301,14 @@ create or replace function public.portal_access_list()
 returns table (email text, full_name text, role text, client_id uuid, client_name text, active boolean,
                all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
                can_requests boolean, can_internal boolean, staff_client_ids uuid[],
-               has_login boolean, last_sign_in timestamptz, can_money boolean, outside_email boolean)
+               has_login boolean, last_sign_in timestamptz, can_money boolean, outside_email boolean,
+               can_contacts boolean)
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, a.active,
          a.all_clients, a.can_work, a.can_files, a.can_finance, a.can_requests, a.can_internal,
          coalesce((select array_agg(s.client_id) from public.staff_clients s where s.email = a.email), '{}'),
-         (u.id is not null), u.last_sign_in_at, a.can_money, a.outside_email
+         (u.id is not null), u.last_sign_in_at, a.can_money, a.outside_email, a.can_contacts
   from public.portal_access a
   left join public.clients c on c.id = a.client_id
   left join auth.users u on lower(u.email) = a.email
@@ -418,10 +426,10 @@ create policy clients_admin on public.clients for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
 
 create policy contacts_read on public.client_contacts for select to authenticated
-  using (public.staff_can(client_id::text, 'view'));
+  using (public.staff_can(client_id::text, 'contacts'));
 create policy contacts_write on public.client_contacts for all to authenticated
-  using (public.is_admin() or public.staff_can(client_id::text, 'work'))
-  with check (public.is_admin() or public.staff_can(client_id::text, 'work'));
+  using (public.staff_can(client_id::text, 'contacts'))
+  with check (public.staff_can(client_id::text, 'contacts'));
 
 create policy access_admin on public.portal_access for all to authenticated
   using (public.is_admin()) with check (public.is_admin());

@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=12';
+import { STR } from './strings.js?v=13';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -600,11 +600,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const telHref = p => 'tel:' + String(p).replace(/[^\d+]/g, '');
   const cleanEmail = e => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e || '') ? e : null);
 
+  const mainFirst = list => list.slice().sort((a, b) => (b.is_main ? 1 : 0) - (a.is_main ? 1 : 0));
   function contactRows(list, canEdit, reload) {
-    return list.map(c => {
+    return mainFirst(list).map(c => {
       const em = cleanEmail(c.email);
       return h('tr', null,
-        h('td', null, h('b', { text: c.name }), c.job_title ? h('small', { text: c.job_title }) : null,
+        h('td', null, h('b', { text: c.name }), c.is_main ? h('span', { class: 'pill approved pmain', text: T.mainContact }) : null,
+          c.job_title ? h('small', { text: c.job_title }) : null,
           c.notes ? h('small', { class: 'pcnote', text: c.notes }) : null),
         h('td', null, c.phone ? h('a', { href: telHref(c.phone), dir: 'ltr', text: c.phone }) : '-'),
         h('td', null, em ? h('a', { href: 'mailto:' + em, dir: 'ltr', text: em }) : (c.email || '-')),
@@ -788,7 +790,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   async function tabClients(panel, me) {
-    const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests, money: me.can_money !== false };
+    const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests, money: me.can_money !== false,
+      contacts: !!me.can_contacts };
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
     let clients;
     try { clients = await getClients(); } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
@@ -804,7 +807,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(body).append(h('p', { class: 'pempty', text: T.loading }));
       let data;
       try { data = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
-      const cr = await sb.from('client_contacts').select('*').eq('client_id', cid).order('created_at', { ascending: true });
+      const cr = can.contacts ? await sb.from('client_contacts').select('*').eq('client_id', cid).order('created_at', { ascending: true }) : null;
       const contacts = (cr && !cr.error && cr.data) || [];
       const c = clients.find(x => x.id === cid) || {};
       const name = (AR && c.name_ar) || c.name || '';
@@ -813,9 +816,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name), h('h2', { text: name })), printBtn()),
         workDashboard(data.work),
         can.money ? summary(data) : null,
-        h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
-          table(contactHeads(can.work), contactRows(contacts, can.work, load), T.contactsEmpty),
-          can.work ? contactForm(cid, load) : null)),
+        can.contacts ? h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
+          table(contactHeads(true), contactRows(contacts, true, load), T.contactsEmpty),
+          contactForm(cid, load))) : null,
         section(T.drTitle, h('div', { class: 'pgrid' },
           data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(Object.assign({}, data, { canEdit: can.requests }), 'team', load))
             : h('p', { class: 'pempty', text: T.drEmpty }),
@@ -961,7 +964,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const coField = field(T.company, coSel);
       const box = (name, label, checked) => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name, checked: checked ? true : null }), label);
       const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), money: box('can_money', T.pMoney, true), finance: box('can_finance', T.pFinance, false),
-        requests: box('can_requests', T.pRequests, true), internal: box('can_internal', T.pInternal, true) };
+        requests: box('can_requests', T.pRequests, true), internal: box('can_internal', T.pInternal, true),
+        contacts: box('can_contacts', T.pContacts, false) };
       const allBox = box('all_clients', T.allClients, false);
       const outsideBox = box('outside_email', T.pOutside, false);
       const coBoxes = clients.map(c => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name: 'staff_client', value: c.id }), (AR && c.name_ar) || c.name));
@@ -999,7 +1003,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           can_work: role !== 'staff' || flag('can_work'), can_files: role !== 'staff' || flag('can_files'),
           can_money: role !== 'staff' || flag('can_money'),
           can_finance: role === 'staff' && flag('can_money') && flag('can_finance'), can_requests: role !== 'staff' || flag('can_requests'),
-          can_internal: role !== 'staff' || flag('can_internal'), outside_email: outside };
+          can_internal: role !== 'staff' || flag('can_internal'), outside_email: outside,
+          can_contacts: role === 'staff' && flag('can_contacts') };
         const up = await sb.from('portal_access').upsert(row);
         if (up.error) return msg(note, T.failed);
         // replace the companies this team member works on
@@ -1021,7 +1026,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const set = (k, v) => { const i = personForm.elements[k]; if (i) i.checked = !!v; };
         set('can_work', p.can_work); set('can_files', p.can_files); set('can_finance', p.can_finance);
         set('can_requests', p.can_requests); set('can_internal', p.can_internal); set('all_clients', p.all_clients);
-        set('can_money', p.can_money !== false); set('outside_email', p.outside_email);
+        set('can_money', p.can_money !== false); set('outside_email', p.outside_email); set('can_contacts', p.can_contacts);
         coBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.staff_client_ids || []).includes(i.value); });
         sync();
         personForm.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -1040,7 +1045,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const { data, error } = await sb.from('clients').insert({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null }).select('id').single();
         if (error || !data) return msg(note, T.failed);
         if (val(f, 'c_name')) {
-          const cr = await sb.from('client_contacts').insert(contactRecord(f, data.id));
+          const cr = await sb.from('client_contacts').insert(Object.assign(contactRecord(f, data.id), { is_main: true }));
           if (cr.error) win.alert(T.contactLater);
         }
         if (logo) {
@@ -1056,7 +1061,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (p.role === 'client') return p.client_name || coName(p.client_id) || '-';
         const where = p.all_clients ? T.allClients : (p.staff_client_ids || []).map(coName).filter(Boolean).join(', ') || '-';
         const what = [p.outside_email && T.pOutsideShort, p.can_work && T.pWork, p.can_files && T.pFiles, p.can_money !== false ? T.pMoneyShort : T.pNoMoney,
-          p.can_finance && T.pFinance, p.can_requests && T.pRequests, p.can_internal && T.pInternal].filter(Boolean).join(' · ');
+          p.can_finance && T.pFinance, p.can_requests && T.pRequests, p.can_internal && T.pInternal, p.can_contacts && T.pContactsShort].filter(Boolean).join(' · ');
         return [h('b', { text: where }), h('small', { text: what || '-' })];
       };
 
@@ -1095,11 +1100,41 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         });
         const nameCell = h('td');
         const showName = () => clear(nameCell).append(h('b', { text: c.name }), c.name_ar ? h('small', { dir: 'rtl', lang: 'ar', text: c.name_ar }) : null);
-        const editName = () => {
+        const editName = async () => {
+          const cr = await sb.from('client_contacts').select('*').eq('client_id', c.id).order('created_at', { ascending: true });
+          if (cr.error) return msg(note, T.failed);
           const en = h('input', { type: 'text', required: true, maxlength: 200, value: c.name, 'aria-label': T.companyName });
           const ar = h('input', { type: 'text', dir: 'rtl', lang: 'ar', maxlength: 200, value: c.name_ar || '', 'aria-label': T.companyNameAr });
+          const groups = [];
+          const list = h('div', { class: 'pcolist' });
+          const mainName = 'main_' + c.id;
+          const addGroup = ct => {
+            const inp = (k, v, extra) => h('input', Object.assign({ type: 'text', maxlength: 200, value: v || '' }, extra || {}));
+            const g = { id: ct && ct.id,
+              name: inp('name', ct && ct.name), role: inp('role', ct && ct.job_title),
+              phone: inp('phone', ct && ct.phone, { type: 'tel', dir: 'ltr', maxlength: 60 }),
+              email: inp('email', ct && ct.email, { type: 'email', dir: 'ltr' }),
+              notes: h('textarea', { rows: '2', maxlength: '1000' }),
+              main: h('input', { type: 'radio', name: mainName, checked: ct && ct.is_main ? true : null }),
+              remove: h('input', { type: 'checkbox' }) };
+            g.notes.value = (ct && ct.notes) || '';
+            g.box = h('fieldset', { class: 'pcontact' },
+              h('label', null, T.contactName, g.name), h('label', null, T.contactRole, g.role),
+              h('label', null, T.contactPhone, g.phone), h('label', null, T.contactEmail, g.email),
+              h('label', null, T.contactNotes, g.notes),
+              h('div', { class: 'pcrow' },
+                h('label', { class: 'pcheck' }, g.main, T.mainContact),
+                ct ? h('label', { class: 'pcheck' }, g.remove, T.removeThis) : null));
+            groups.push(g); list.append(g.box);
+            return g;
+          };
+          cr.data.forEach(addGroup);
+          if (!cr.data.length) addGroup(null).main.checked = true;
           const f = h('form', { class: 'pcoedit' },
             h('label', null, T.companyName, en), h('label', null, T.companyNameAr, ar),
+            h('b', { class: 'psub', text: T.contactsEdit }), h('span', { class: 'hint', text: T.editContactsNote }),
+            list,
+            h('button', { class: 'linkbtn', type: 'button', text: T.addAnother, onclick: () => addGroup(null).name.focus() }),
             h('div', { class: 'acts' },
               h('button', { class: 'btn small', type: 'submit', text: T.save }),
               h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: showName })));
@@ -1107,8 +1142,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             e.preventDefault();
             const nm = en.value.trim();
             if (!nm) return en.focus();
+            const missing = groups.find(g => !g.remove.checked && !g.name.value.trim() &&
+              (g.id || g.role.value.trim() || g.phone.value.trim() || g.email.value.trim() || g.notes.value.trim()));
+            if (missing) { msg(note, T.required); return missing.name.focus(); }
             const { error } = await sb.from('clients').update({ name: nm, name_ar: ar.value.trim() || null }).eq('id', c.id);
             if (error) return msg(note, T.failed);
+            const rec = g => ({ name: g.name.value.trim(), job_title: g.role.value.trim() || null, phone: g.phone.value.trim() || null,
+              email: g.email.value.trim() || null, notes: g.notes.value.trim() || null, is_main: g.main.checked });
+            for (const g of groups) {
+              let r = null;
+              if (g.id && g.remove.checked) r = await sb.from('client_contacts').delete().eq('id', g.id);
+              else if (g.id) r = await sb.from('client_contacts').update(rec(g)).eq('id', g.id);
+              else if (g.name.value.trim()) r = await sb.from('client_contacts').insert(Object.assign({ client_id: c.id }, rec(g)));
+              if (r && r.error) return msg(note, T.failed);
+            }
             load();
           });
           clear(nameCell).append(f);

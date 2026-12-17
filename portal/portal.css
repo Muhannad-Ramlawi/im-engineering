@@ -190,3 +190,10 @@ html.inapp nav{width:auto}
 html.inapp .pagehead{padding-block:22px 18px}
 @media (display-mode: standalone){nav a:not(.lang),footer,.pagehead .lead{display:none}.pagehead{padding-block:22px 18px}}
 .pcoedit{display:grid;gap:8px;min-width:220px}.pcoedit label{display:grid;gap:4px;font-size:13px}.pcoedit input{padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:6px;font:inherit}
+.pcolist{display:grid;gap:10px}.pcontact{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));border:1px solid var(--line,#ccc);border-radius:8px;padding:10px;margin:0;background:#fff}
+.pcontact textarea{padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:6px;font:inherit}.pcontact label:nth-of-type(5){grid-column:1/-1}
+.pcrow{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:16px}.pcoedit .psub{margin-top:6px}
+.pmain{margin-inline-start:6px;font-size:11px}
+.pcontact label{display:grid;gap:4px;min-width:0}.pcontact input,.pcontact textarea{width:100%;box-sizing:border-box;min-width:0}
+.pcoedit>.linkbtn{justify-self:start}
+.pcontact .pcheck{display:flex;align-items:center;gap:6px;white-space:nowrap}.pcontact .pcheck input{width:auto}
