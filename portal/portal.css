@@ -74,3 +74,27 @@
 .ptabs button[aria-selected=true]{color:var(--red);border-bottom-color:var(--red)}
 [dir=rtl] .ptable th{letter-spacing:0;font-size:13px}
 [dir=rtl] .pstats span{letter-spacing:0;font-size:13px}
+
+/* Phones: each table row becomes a small card with the column name beside each value. */
+@media (max-width:640px){
+  .tablewrap{overflow:visible}
+  .ptable{min-width:0}
+  .ptable thead{display:none}
+  .ptable,.ptable tbody,.ptable tr,.ptable td{display:block;width:100%}
+  .ptable tbody tr{border:1px solid var(--line);border-top:3px solid var(--char);margin-bottom:14px;padding:6px 12px;background:#fff}
+  .ptable tbody tr:hover{background:#fff}
+  .ptable td{border-bottom:1px solid var(--line);padding:9px 0;display:grid;grid-template-columns:38% 1fr;gap:10px;align-items:start}
+  .ptable td:last-child{border-bottom:0}
+  .ptable td::before{content:attr(data-label);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);font-weight:700;padding-top:3px}
+  .ptable td:not([data-label])::before{content:none}
+  .ptable td:not([data-label]){grid-template-columns:1fr}
+  .ptable td:empty{display:none}
+  .ptable td.num,.ptable td.acts{white-space:normal}
+  .ptable tr.pcomrow{border:0;border-top:0;padding:0;background:none}
+  .ptable tr.pcomrow td{display:block;padding:0}
+  .ptable textarea{min-width:0;width:100%}
+  [dir=rtl] .ptable td::before{letter-spacing:0;font-size:12px}
+}
+
+#portal [hidden]{display:none!important}
+.ptable td{overflow-wrap:anywhere}

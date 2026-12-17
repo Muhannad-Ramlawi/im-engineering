@@ -52,11 +52,21 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const field = (label, input, hint) => h('label', null, label, input, hint ? h('span', { class: 'hint' }, hint) : null);
   const select = (name, options, value) => h('select', { name },
     options.map(([v, t]) => { const o = h('option', { value: v, text: t }); if (v === value) o.selected = true; return o; }));
-  const table = (heads, rows, empty) => rows.length
-    ? h('div', { class: 'tablewrap' }, h('table', { class: 'ptable' },
-        h('thead', null, h('tr', null, heads.map(x => h('th', { text: x })))),
-        h('tbody', null, rows)))
-    : h('p', { class: 'pempty', text: empty });
+  // Each cell gets its column name as data-label, so phones can show rows as cards.
+  const table = (heads, rows, empty) => {
+    if (!rows.length) return h('p', { class: 'pempty', text: empty });
+    const body = h('tbody', null, rows);
+    for (const tr of body.children) {
+      if (tr.classList.contains('pcomrow')) continue;
+      [...tr.children].forEach((td, i) => {
+        if (!heads[i]) return;
+        td.setAttribute('data-label', heads[i]);
+        if (td.childNodes.length > 1) td.append(h('div', { class: 'pcell' }, [...td.childNodes]));
+      });
+    }
+    return h('div', { class: 'tablewrap' }, h('table', { class: 'ptable' },
+      h('thead', null, h('tr', null, heads.map(x => h('th', { text: x })))), body));
+  };
   const section = (title, ...kids) => h('section', { class: 'psec' }, h('h2', { text: title }), kids);
   const pill = (kind, text) => h('span', { class: `pill ${kind}`, text });
 
