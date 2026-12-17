@@ -238,6 +238,7 @@ footer .wrap{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(
 footer .logo img{height:30px;width:auto}
 footer .im{margin-top:16px;max-width:46ch;line-height:1.6}
 footer .im b{color:#fff}
+footer .im .r{color:var(--red)}
 footer h4{margin:0 0 10px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#ff6b70}
 footer a{color:#fff;text-decoration:none}
 footer a:hover{text-decoration:underline}
