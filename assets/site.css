@@ -173,6 +173,7 @@ a.div{text-decoration:none;color:inherit}
 .pin{position:absolute;transform:translate(-50%,-50%);width:11px;height:11px;border-radius:50%;background:#fff;border:2px solid var(--ink);box-shadow:0 0 0 0 #fff8;animation:ping 2.6s infinite}
 .pin span{position:absolute;top:50%;transform:translateY(-50%);white-space:nowrap;font-size:12px;font-weight:700;color:#fff;text-shadow:0 1px 2px #0006}
 .pin.r span{left:14px}.pin.l span{right:14px}
+.pin.dk span{color:var(--ink);text-shadow:none}
 .pin.up span{transform:translateY(-110%)}.pin.down span{transform:translateY(10%)}
 @keyframes ping{0%{box-shadow:0 0 0 0 #ffffffaa}70%{box-shadow:0 0 0 10px #ffffff00}100%{box-shadow:0 0 0 0 #ffffff00}}
 .mapnote{font-size:14px;color:var(--soft);margin-top:10px}
