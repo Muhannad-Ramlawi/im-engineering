@@ -101,6 +101,31 @@ create table if not exists public.client_requests (
   updated_at   timestamptz not null default now()
 );
 
+-- Data the team asks a client for. The client answers by uploading files to it.
+create table if not exists public.data_requests (
+  id           uuid primary key default gen_random_uuid(),
+  client_id    uuid not null references public.clients(id) on delete cascade,
+  title        text not null check (length(trim(title)) between 1 and 200),
+  details      text check (details is null or length(details) <= 4000),
+  due_date     date,
+  status       text not null default 'open' check (status in ('open', 'submitted', 'closed')),
+  requested_by text not null default lower(auth.jwt() ->> 'email'),
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  unique (id, client_id)
+);
+
+-- A file can answer one data request of the same company.
+alter table public.documents add column if not exists request_id uuid;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'documents_request_fk') then
+    alter table public.documents add constraint documents_request_fk
+      foreign key (request_id, client_id) references public.data_requests (id, client_id)
+      on delete set null (request_id);
+  end if;
+end $$;
+
 -- Work done for each client, with its agreed fee and where it stands.
 create table if not exists public.work_items (
   id           uuid primary key default gen_random_uuid(),
@@ -157,6 +182,8 @@ create index if not exists documents_client_idx on public.documents (client_id, 
 create index if not exists comments_doc_idx on public.document_comments (document_id, created_at);
 create index if not exists comments_client_idx on public.document_comments (client_id);
 create index if not exists requests_client_idx on public.client_requests (client_id, created_at desc);
+create index if not exists data_requests_client_idx on public.data_requests (client_id, created_at desc);
+create index if not exists documents_request_idx on public.documents (request_id);
 create index if not exists work_items_client_idx on public.work_items (client_id);
 create index if not exists invoices_client_idx on public.invoices (client_id, issue_date desc);
 create index if not exists payments_client_idx on public.payments (client_id, paid_on desc);
@@ -291,6 +318,31 @@ begin
       new.client_id    := old.client_id;
     end if;
     new.updated_at := now();
+  elsif tg_table_name = 'data_requests' then
+    if tg_op = 'INSERT' then
+      new.requested_by := coalesce(me.email, new.requested_by);
+      new.created_at   := now();
+    else
+      new.requested_by := old.requested_by;
+      new.created_at   := old.created_at;
+      new.client_id    := old.client_id;
+    end if;
+    new.updated_at := now();
+  elsif tg_table_name = 'documents' then
+    new.uploaded_by := coalesce(me.email, new.uploaded_by);
+    new.created_at  := now();
+  end if;
+  return new;
+end $$;
+
+-- When a client uploads a file for a data request, the request shows as answered.
+create or replace function public.data_request_answered()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.request_id is not null and public.portal_role() = 'client' then
+    update public.data_requests set status = 'submitted', updated_at = now()
+     where id = new.request_id and client_id = new.client_id and status = 'open';
   end if;
   return new;
 end $$;
@@ -301,6 +353,15 @@ create trigger comments_author before insert on public.document_comments
 drop trigger if exists requests_author on public.client_requests;
 create trigger requests_author before insert or update on public.client_requests
   for each row execute function public.stamp_author();
+drop trigger if exists data_requests_author on public.data_requests;
+create trigger data_requests_author before insert or update on public.data_requests
+  for each row execute function public.stamp_author();
+drop trigger if exists documents_author on public.documents;
+create trigger documents_author before insert on public.documents
+  for each row execute function public.stamp_author();
+drop trigger if exists documents_answer on public.documents;
+create trigger documents_answer after insert on public.documents
+  for each row execute function public.data_request_answered();
 
 -- 3. Table rules -----------------------------------------------------------------
 
@@ -308,7 +369,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['clients', 'portal_access', 'staff_clients', 'documents', 'document_comments',
-                           'client_requests', 'work_items', 'invoices', 'payments'] loop
+                           'client_requests', 'data_requests', 'work_items', 'invoices', 'payments'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
@@ -321,7 +382,7 @@ declare p record;
 begin
   for p in select policyname, tablename from pg_policies
            where schemaname = 'public' and tablename in ('clients', 'portal_access', 'staff_clients', 'documents',
-             'document_comments', 'client_requests', 'work_items', 'invoices', 'payments') loop
+             'document_comments', 'client_requests', 'data_requests', 'work_items', 'invoices', 'payments') loop
     execute format('drop policy %I on public.%I', p.policyname, p.tablename);
   end loop;
 end $$;
@@ -342,6 +403,12 @@ create policy docs_read on public.documents for select to authenticated
 create policy docs_insert on public.documents for insert to authenticated
   with check (case when area = 'internal' then public.staff_internal()
                    else public.staff_can(client_id::text, 'files') end);
+-- a client may add files only to answer one of its own data requests that is still open
+create policy docs_insert_client on public.documents for insert to authenticated
+  with check (area = 'client' and client_id = public.my_client_id() and request_id is not null
+              and storage_path like 'clients/' || client_id::text || '/requests/%'
+              and exists (select 1 from public.data_requests r
+                          where r.id = request_id and r.client_id = documents.client_id and r.status <> 'closed'));
 create policy docs_update on public.documents for update to authenticated
   using (case when area = 'internal' then public.staff_internal() else public.staff_can(client_id::text, 'files') end)
   with check (case when area = 'internal' then public.staff_internal() else public.staff_can(client_id::text, 'files') end);
@@ -366,6 +433,12 @@ create policy requests_update on public.client_requests for update to authentica
   with check (public.staff_can(client_id::text, 'requests'));
 create policy requests_delete on public.client_requests for delete to authenticated
   using (public.is_admin());
+
+-- the team asks a client for data; the client sees its own requests
+create policy data_requests_read on public.data_requests for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy data_requests_write on public.data_requests for all to authenticated
+  using (public.staff_can(client_id::text, 'requests')) with check (public.staff_can(client_id::text, 'requests'));
 
 create policy work_read on public.work_items for select to authenticated
   using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
@@ -403,6 +476,8 @@ create policy portal_files_insert on storage.objects for insert to authenticated
   with check (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
     when 'clients'  then public.staff_can((storage.foldername(name))[2], 'files')
+                         or ((storage.foldername(name))[2] = public.my_client_id()::text
+                             and (storage.foldername(name))[3] = 'requests')
     else false end);
 create policy portal_files_update on storage.objects for update to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]

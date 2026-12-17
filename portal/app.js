@@ -2,11 +2,11 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=7';
+import { STR } from './strings.js?v=8';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
-const CATS = ['report', 'baseline', 'update', 'invoice', 'contract', 'drawing', 'other'];
+const CATS = ['report', 'baseline', 'update', 'invoice', 'contract', 'drawing', 'data', 'other'];
 const STATUSES = ['planned', 'in_progress', 'submitted', 'approved', 'on_hold'];
 const CURRENCIES = ['EGP', 'SAR', 'USD'];
 const REQ = ['new', 'accepted', 'in_progress', 'done', 'declined'];
@@ -262,8 +262,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     ]);
     const err = work.error || inv.error || pay.error || docs.error || com.error || req.error;
     if (err) throw err;
+    const dr = await by(sb.from('data_requests').select('*')).order('created_at', { ascending: false });
     return { work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
-      comments: com.data || [], requests: req.data || [] };
+      comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [] };
   }
 
   async function download(d, btn) {
@@ -517,6 +518,84 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const payHeads = editable => [T.colDate, T.colInvNo, T.colAmount, T.colMethod, editable ? '' : null].filter(x => x !== null);
   const docHeads = [T.colTitle, T.colType, T.colAdded, T.colSize, ''];
 
+  // --- data the team asks a client for -------------------------------------
+  const safeName = n => n.normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/-+/g, '-').slice(-80) || 'file';
+
+  function dataRequestCards(data, mode, reload) {
+    // mode: 'client' (can upload while open) or 'team' (canEdit = may change and delete)
+    return data.dataRequests.map(r => {
+      const files = data.docs.filter(d => d.request_id === r.id);
+      const note = h('p', { class: 'pmsg' });
+      const fileList = files.length ? h('ul', { class: 'pdrfiles' }, files.map(d => {
+        const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
+        dl.addEventListener('click', () => download(d, dl));
+        return h('li', null, h('span', { dir: 'ltr', text: d.file_name || d.title }),
+          h('small', { text: `${fmtDate(d.created_at)} · ${fmtSize(d.size_bytes)}` }), dl);
+      })) : h('p', { class: 'note', text: T.drNoFiles });
+      let acts = null;
+      if (mode === 'client' && r.status !== 'closed') {
+        const pickF = h('input', { type: 'file', multiple: true });
+        const btn = h('button', { class: 'btn red small', type: 'button', text: T.drUpload });
+        btn.addEventListener('click', async () => {
+          const list = [...(pickF.files || [])];
+          if (!list.length) return msg(note, T.pickFile);
+          if (list.some(f => f.size > MAX_FILE)) return msg(note, T.fileTooBig);
+          btn.disabled = true; msg(note, T.uploading, true);
+          for (const f of list) {
+            const path = `clients/${r.client_id}/requests/${Date.now()}-${safeName(f.name)}`;
+            const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+            if (up.error) { btn.disabled = false; return msg(note, T.failed); }
+            const { error } = await sb.from('documents').insert({ area: 'client', client_id: r.client_id, request_id: r.id,
+              title: f.name.replace(/\.[^.]+$/, '') || f.name, category: 'data', storage_path: path,
+              file_name: f.name, size_bytes: f.size, mime_type: f.type || null });
+            if (error) { await sb.storage.from(BUCKET).remove([path]); btn.disabled = false; return msg(note, T.failed); }
+          }
+          msg(note, T.drUploaded, true);
+          win.setTimeout(reload, 900);
+        });
+        acts = h('div', { class: 'pdracts' }, h('label', null, T.drAddFiles, pickF, h('span', { class: 'hint' }, '50 MB')), btn);
+      } else if (mode === 'team' && data.canEdit) {
+        const setStatus = st => async () => {
+          const { error } = await sb.from('data_requests').update({ status: st }).eq('id', r.id);
+          if (error) return msg(note, T.failed);
+          reload();
+        };
+        acts = h('div', { class: 'pdracts' },
+          r.status !== 'closed' ? h('button', { class: 'btn line small', type: 'button', text: T.drMarkReceived, onclick: setStatus('closed') })
+            : h('button', { class: 'btn line small', type: 'button', text: T.drReopen, onclick: setStatus('open') }),
+          h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+            if (!win.confirm(T.drConfirmDelete)) return;
+            const { error } = await sb.from('data_requests').delete().eq('id', r.id);
+            if (error) return msg(note, T.failed);
+            reload();
+          } }));
+      }
+      return h('article', { class: `pdr ${r.status}` },
+        h('div', { class: 'pdrhead' }, h('h3', { text: r.title }), pill(`dr-${r.status}`, (mode === 'client' ? T.drClient : T.dr)[r.status] || r.status)),
+        r.details ? h('p', { class: 'pdrdetails', text: r.details }) : null,
+        h('p', { class: 'note' }, `${T.drAsked}: ${fmtDate(r.created_at)}`, r.due_date ? ` · ${T.drDueLbl}: ${fmtDate(r.due_date)}` : ''),
+        h('div', { class: 'pdrfilesbox' }, h('b', { text: T.drFiles }), fileList),
+        acts, note);
+    });
+  }
+
+  function dataRequestForm(cid, reload) {
+    return simpleForm(T.drNew, [
+      field(T.drName, h('input', { name: 'title', maxlength: '200', required: true })),
+      field(T.drDetails, h('textarea', { name: 'details', maxlength: '4000', rows: '4' })),
+      field(T.drDue, h('input', { name: 'due_date', type: 'date' }))
+    ], async (f, note) => {
+      if (!val(f, 'title')) return msg(note, T.required);
+      const { error } = await sb.from('data_requests').insert({ client_id: cid, title: val(f, 'title'),
+        details: val(f, 'details') || null, due_date: val(f, 'due_date') || null });
+      if (error) return msg(note, T.failed);
+      msg(note, T.drSent, true);
+      win.setTimeout(reload, 900); return true;
+    }, T.drSend);
+  }
+
+  const contractDocs = data => data.docs.filter(d => d.category === 'contract');
+
   // --- client view -----------------------------------------------------------
   async function viewClient(me) {
     const reloadClient = () => viewClient(me);
@@ -532,15 +611,43 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     body.append(h('p', { class: 'pempty', text: T.loading }));
     let data;
     try { data = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
-    clear(body).append(
-      h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
-        workDashboard(data.work), summary(data)),
-      section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
-      section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
-      section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty)),
-      section(T.docsTitle, table(docHeads, docRows(data.docs, false, reloadClient, data.comments), T.docsEmpty)),
-      section(T.reqTitle, h('div', { class: 'pgrid' },
-        table(reqHeads(false), requestRows(data, false), T.reqEmpty), requestForm(me.client_id, reloadClient))));
+    const waiting = data.dataRequests.filter(r => r.status === 'open').length;
+    const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['data', waiting ? `${T.drTab} (${waiting})` : T.drTab],
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle]];
+    let current = sessionStorageGet('ct') || 'dash';
+    if (!tabs.some(t => t[0] === current)) current = 'dash';
+    const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
+    const panel = h('div', { class: 'ppanel' });
+    const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
+    const draw = () => {
+      clear(tabBar).append(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
+        'aria-selected': k === current ? 'true' : 'false', text: t, onclick: () => go(k) })));
+      const others = data.docs.filter(d => d.category !== 'contract' && !d.request_id);
+      const contracts = contractDocs(data);
+      clear(panel).append(...(
+        current === 'dash' ? [
+          waiting ? h('div', { class: 'pdrnotice pnoprint' }, h('b', { text: `${T.drWaitingYou}: ${waiting}` }),
+            h('button', { class: 'btn red small', type: 'button', text: T.drOpen, onclick: () => go('data') })) : null,
+          h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
+            workDashboard(data.work), summary(data))]
+        : current === 'work' ? [
+          section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
+          section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
+          section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty))]
+        : current === 'data' ? [
+          section(T.drClientTitle, h('p', { class: 'note', text: T.drClientLead }),
+            data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(data, 'client', reloadClient))
+              : h('p', { class: 'pempty', text: T.drClientEmpty }))]
+        : current === 'contract' ? [
+          section(T.tabContract, table(docHeads, docRows(contracts, false, reloadClient, data.comments), T.contractEmpty))]
+        : current === 'files' ? [
+          section(T.docsTitle, table(docHeads, docRows(others, false, reloadClient, data.comments), T.docsEmpty))]
+        : [section(T.reqTitle, h('div', { class: 'pgrid' },
+            table(reqHeads(false), requestRows(data, false), T.reqEmpty), requestForm(me.client_id, reloadClient)))]
+      ).filter(Boolean));
+    };
+    clear(body).append(tabBar, panel);
+    draw();
   }
 
   // --- team view -------------------------------------------------------------
@@ -570,13 +677,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // the team's dashboard: every company this person works on, with the progress of its work
   async function tabDash(panel, me, goTab) {
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
-    let clients, work, reqs;
+    let clients, work, reqs, drs;
     try {
-      const [c, w, r] = await Promise.all([getClients(),
+      const [c, w, r, d] = await Promise.all([getClients(),
         sb.from('work_items').select('*').order('created_at', { ascending: true }),
-        sb.from('client_requests').select('id, client_id, status')]);
+        sb.from('client_requests').select('id, client_id, status'),
+        sb.from('data_requests').select('id, client_id, status')]);
       if (w.error || r.error) throw w.error || r.error;
-      clients = c; work = w.data || []; reqs = r.data || [];
+      clients = c; work = w.data || []; reqs = r.data || []; drs = (d && !d.error && d.data) || [];
     } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
     if (!clients.length) return clear(panel).append(h('p', { class: 'pempty', text: T.noCompanies }));
     const all = progressOf(work);
@@ -585,9 +693,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const name = (AR && c.name_ar) || c.name;
       const cw = work.filter(w => w.client_id === c.id);
       const cr = reqs.filter(r => r.client_id === c.id && r.status === 'new').length;
+      const cd = drs.filter(r => r.client_id === c.id && r.status === 'submitted').length;
       return h('section', { class: 'pdcard' },
         h('div', { class: 'pdhead' }, logoImg(c.logo_path, name), h('h3', { text: name }),
           cr ? pill('r-new', `${T.newRequests}: ${cr}`) : null,
+          cd ? pill('dr-submitted', `${T.drNewData}: ${cd}`) : null,
           h('button', { class: 'linkbtn pnoprint', type: 'button', text: T.openCompany, onclick: () => { sessionStorageSet('pc', c.id); goTab('clients'); } })),
         workDashboard(cw, { limit: 6 }));
     });
@@ -661,6 +771,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name), h('h2', { text: name })), printBtn()),
         workDashboard(data.work),
         summary(data),
+        section(T.drTitle, h('div', { class: 'pgrid' },
+          data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(Object.assign({}, data, { canEdit: can.requests }), 'team', load))
+            : h('p', { class: 'pempty', text: T.drEmpty }),
+          can.requests ? dataRequestForm(cid, load) : null)),
+        section(T.tabContract, h('p', { class: 'note', text: T.contractHint }),
+          table(docHeads, docRows(contractDocs(data), can.files, load, data.comments), T.contractEmptyTeam)),
         section(T.reqTitle, h('div', { class: 'pgrid' },
           table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty),
           can.requests ? requestForm(cid, load) : null)),

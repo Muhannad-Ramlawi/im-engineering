@@ -161,3 +161,23 @@
 .pinstall .linkbtn{color:var(--soft)}
 .pinstall[hidden]{display:none!important}
 @media print{.pinstall{display:none!important}}
+/* data requests and the client's tabs */
+.pdrlist{display:grid;gap:14px}
+.pdr{border:1px solid var(--line);border-inline-start:4px solid var(--red);border-radius:6px;padding:16px 18px;background:#fff}
+.pdr.submitted{border-inline-start-color:#1d3f8a}
+.pdr.closed{border-inline-start-color:#14532d;opacity:.85}
+.pdrhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pdrhead h3{margin:0;font-size:18px}
+.pdrdetails{margin:8px 0 0;white-space:pre-line}
+.pdr .note{margin:6px 0 0}
+.pdrfilesbox{margin-top:12px}
+.pdrfilesbox>b{display:block;font-size:13px;margin-bottom:6px}
+.pdrfiles{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.pdrfiles li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px}
+.pdrfiles small{color:var(--soft)}
+.pdracts{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:14px}
+.pdracts label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.pill.dr-open{background:var(--pink);color:var(--red2)}
+.pill.dr-submitted{background:#e6efff;color:#1d3f8a}
+.pill.dr-closed{background:#e3f4e9;color:#14532d}
+.pdrnotice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--pink);color:var(--red2);border-radius:6px;padding:14px 18px;margin-bottom:20px}
