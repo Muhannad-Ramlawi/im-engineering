@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=15';
+import { STR } from './strings.js?v=16';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -168,9 +168,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return viewStaff(me);
   }
 
-  const bar = me => h('div', { class: 'pbar' },
-    h('span', null, `${T.signedInAs} `, h('b', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`),
-    h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut }));
+  // Fingerprint or face sign-in (passkeys). Shown only where the browser supports it.
+  const canPasskey = () => !!(win.PublicKeyCredential && sb.auth.registerPasskey && sb.auth.signInWithPasskey);
+  const bar = me => {
+    const note = h('p', { class: 'pmsg ppknote' });
+    const pk = canPasskey() ? h('button', { class: 'btn line small', type: 'button', text: T.pkSetup, onclick: async e => {
+      const b = e.currentTarget; b.disabled = true; msg(note, T.pkWaiting, true);
+      let error;
+      try { ({ error } = await sb.auth.registerPasskey()); } catch (err) { error = err; }
+      b.disabled = false;
+      if (!error) { b.remove(); return msg(note, T.pkOn, true); }
+      const code = error.code || error.error_code || '';
+      msg(note, code === 'webauthn_credential_exists' ? T.pkExists : T.pkSetupFail, code === 'webauthn_credential_exists');
+    } }) : null;
+    return h('div', { class: 'pbar' },
+      h('span', null, `${T.signedInAs} `, h('b', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`),
+      h('span', { class: 'pbarbtns' }, pk,
+        h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
+      note);
+  };
 
   async function signOut() { mode = null; await sb.auth.signOut(); }
 
@@ -211,10 +227,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const doors = [
       h('button', { class: 'btn line', type: 'button', text: T.asTeam, onclick: e => pick('team', e.currentTarget) }),
       h('button', { class: 'btn line', type: 'button', text: T.asPartner, onclick: e => pick('partner', e.currentTarget) })];
+    const pkNote = h('p', { class: 'pmsg' });
+    const pkBtn = canPasskey() ? h('button', { class: 'btn line ppk', type: 'button', text: T.pkSignIn, onclick: async e => {
+      const b = e.currentTarget; b.disabled = true; msg(pkNote, T.pkWaiting, true);
+      let error;
+      try { ({ error } = await sb.auth.signInWithPasskey()); } catch (err) { error = err; }
+      b.disabled = false;
+      if (error) msg(pkNote, T.pkSignInFail); else msg(pkNote, '');
+    } }) : null;
     clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
       h('div', null,
         h('h2', { text: T.signInTitle }),
-        h('div', { class: 'btns pdoors' }, ...doors)),
+        h('div', { class: 'btns pdoors' }, ...doors),
+        pkBtn, pkNote),
       form)));
   }
 

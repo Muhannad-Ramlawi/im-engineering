@@ -198,3 +198,7 @@ html.inapp .pagehead{padding-block:22px 18px}
 .pcoedit>.linkbtn{justify-self:start}
 .pcontact .pcheck{display:flex;align-items:center;gap:6px;white-space:nowrap}.pcontact .pcheck input{width:auto}
 .pcedit{background:#fafafa;max-width:720px}
+.pbarbtns{display:flex;flex-wrap:wrap;gap:8px}
+.pbar .pmsg{flex-basis:100%;margin:0}
+.pbar .pmsg:empty{display:none}
+.ppk{display:block;margin-top:16px}
