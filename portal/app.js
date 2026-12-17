@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=4';
+import { STR } from './strings.js?v=5';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -201,15 +201,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         msg(note, error ? T.resetFail : T.resetSent, !error);
       } }),
       note);
+    // Two doors in: the team and partners use the same form; the choice only shapes the email hint.
+    form.hidden = !note.textContent;
+    const pick = (who, b) => {
+      for (const x of doors) x.className = 'btn ' + (x === b ? 'red' : 'line');
+      email.placeholder = who === 'team' ? 'name@imengineering.net' : '';
+      form.hidden = false; email.focus();
+    };
+    const doors = [
+      h('button', { class: 'btn line', type: 'button', text: T.asTeam, onclick: e => pick('team', e.currentTarget) }),
+      h('button', { class: 'btn line', type: 'button', text: T.asPartner, onclick: e => pick('partner', e.currentTarget) })];
     clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
       h('div', null,
-        h('span', { class: 'kicker', text: T.signIn }),
         h('h2', { text: T.signInTitle }),
-        h('p', { class: 'lead', text: T.signInLead }),
-        h('ul', { class: 'nextsteps' },
-          h('li', null, h('span', { class: 'badge', text: '1' }), h('div', null, h('b', { text: T.who1 }), h('p', { text: T.who1p }))),
-          h('li', null, h('span', { class: 'badge', text: '2' }), h('div', null, h('b', { text: T.who2 }), h('p', { text: T.who2p })))),
-        h('p', { class: 'note pnote', text: T.noAccount })),
+        h('div', { class: 'btns pdoors' }, ...doors)),
       form)));
   }
 
