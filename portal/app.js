@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=11';
+import { STR } from './strings.js?v=12';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -349,13 +349,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v }))));
   }
 
-  function workRows(data, editable, reload) {
+  function workRows(data, editable, reload, hideFee) {
     return data.work.map(w => {
       const cells = [
         h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null),
         h('td', null, editable ? null : pill(w.status, T.status[w.status] || w.status)),
         h('td', null, h('div', { class: 'pbarline' }, h('i', { style: `width:${w.progress || 0}%` })), h('small', { text: `${w.progress || 0}%` })),
-        h('td', { class: 'num', dir: 'ltr', text: w.fee != null ? money(w.fee, w.currency) : '-' }),
+        hideFee ? null : h('td', { class: 'num', dir: 'ltr', text: w.fee != null ? money(w.fee, w.currency) : '-' }),
         h('td', { text: fmtDate(w.submitted_on) }),
         h('td', { text: fmtDate(w.approved_on) })
       ];
@@ -513,7 +513,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }, T.reqSend);
   }
 
-  const workHeads = editable => [T.colWork, T.colStatus, T.colProgress, T.colFee, T.colSubmitted, T.colApproved, editable ? '' : null].filter(x => x !== null);
+  const workHeads = (editable, hideFee) => [T.colWork, T.colStatus, T.colProgress, hideFee ? null : T.colFee, T.colSubmitted, T.colApproved, editable ? '' : null].filter(x => x !== null);
   const invHeads = editable => [T.colInvNo, T.colDesc, T.colIssued, T.colDue, T.colAmount, T.colPaid, T.colBalance, T.colStatus, editable ? '' : null].filter(x => x !== null);
   const payHeads = editable => [T.colDate, T.colInvNo, T.colAmount, T.colMethod, editable ? '' : null].filter(x => x !== null);
   const docHeads = [T.colTitle, T.colType, T.colAdded, T.colSize, ''];
@@ -788,7 +788,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   async function tabClients(panel, me) {
-    const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests };
+    const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests, money: me.can_money !== false };
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
     let clients;
     try { clients = await getClients(); } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
@@ -812,7 +812,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         printHead(name, c.logo_path),
         h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name), h('h2', { text: name })), printBtn()),
         workDashboard(data.work),
-        summary(data),
+        can.money ? summary(data) : null,
         h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
           table(contactHeads(can.work), contactRows(contacts, can.work, load), T.contactsEmpty),
           can.work ? contactForm(cid, load) : null)),
@@ -826,13 +826,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty),
           can.requests ? requestForm(cid, load) : null)),
         section(T.workTitle, h('div', { class: 'pgrid' },
-          table(workHeads(can.work), workRows(data, can.work, load), T.workEmpty), can.work ? workForm(cid, load) : null)),
-        section(T.invTitle, h('div', { class: 'pgrid' },
+          table(workHeads(can.work, !can.money), workRows(data, can.work, load, !can.money), T.workEmpty), can.work ? workForm(cid, load, !can.money) : null)),
+        can.money ? section(T.invTitle, h('div', { class: 'pgrid' },
           table(invHeads(can.finance), invoiceRows(data, can.finance, load), T.invEmpty),
-          can.finance ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))),
-        section(T.payTitle, h('div', { class: 'pgrid' },
+          can.finance ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))) : null,
+        can.money ? section(T.payTitle, h('div', { class: 'pgrid' },
           table(payHeads(can.finance), paymentRows(data, can.finance, load), T.payEmpty),
-          can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)),
+          can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)) : null,
         section(T.docsTitle, h('div', { class: 'pgrid' },
           table(docHeads, docRows(data.docs, can.files, load, data.comments), T.docsEmpty), can.files ? uploadForm('client', cid, load) : null)));
     }
@@ -854,11 +854,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const val = (form, name) => (form.elements[name] ? String(form.elements[name].value).trim() : '');
   const num = s => { const n = Number(String(s).replace(/,/g, '')); return isFinite(n) ? n : NaN; };
 
-  function workForm(cid, reload) {
+  function workForm(cid, reload, hideFee) {
     return simpleForm(T.addWork, [
       field(T.workName, h('input', { name: 'title', required: true })),
       field(T.workDetails, h('input', { name: 'details' })),
-      h('div', { class: 'row2' },
+      hideFee ? null : h('div', { class: 'row2' },
         field(T.fee, h('input', { name: 'fee', inputmode: 'decimal', dir: 'ltr' })),
         field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP'))),
       field(T.startDate, h('input', { name: 'start_date', type: 'date' }))
@@ -960,12 +960,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const coSel = select('client_id', clients.map(c => [c.id, (AR && c.name_ar) || c.name]), clients[0] && clients[0].id);
       const coField = field(T.company, coSel);
       const box = (name, label, checked) => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name, checked: checked ? true : null }), label);
-      const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), finance: box('can_finance', T.pFinance, false),
+      const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), money: box('can_money', T.pMoney, true), finance: box('can_finance', T.pFinance, false),
         requests: box('can_requests', T.pRequests, true), internal: box('can_internal', T.pInternal, true) };
       const allBox = box('all_clients', T.allClients, false);
+      const outsideBox = box('outside_email', T.pOutside, false);
       const coBoxes = clients.map(c => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name: 'staff_client', value: c.id }), (AR && c.name_ar) || c.name));
       const staffPart = h('fieldset', { class: 'pfield' },
-        h('legend', { text: T.perms }), Object.values(perms),
+        h('legend', { text: T.perms }), outsideBox, h('span', { class: 'hint', text: T.pOutsideNote }), Object.values(perms),
         h('b', { class: 'psub', text: T.assigned }), allBox, coBoxes,
         h('span', { class: 'hint', text: T.permsNote }));
       const sync = () => {
@@ -973,7 +974,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         staffPart.hidden = roleSel.value !== 'staff';
         const all = allBox.querySelector('input').checked;
         coBoxes.forEach(b => { b.querySelector('input').disabled = all; });
+        const mon = perms.money.querySelector('input'), fin = perms.finance.querySelector('input');
+        fin.disabled = !mon.checked;
+        if (!mon.checked) fin.checked = false;
       };
+      perms.money.querySelector('input').addEventListener('change', sync);
       roleSel.addEventListener('change', sync);
       allBox.querySelector('input').addEventListener('change', sync);
 
@@ -984,15 +989,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const em = email.value.trim().toLowerCase();
         const role = roleSel.value;
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return msg(note, T.required);
-        if (role !== 'client' && !em.endsWith('@imengineering.net')) return msg(note, T.staffDomain);
-        if (role === 'client' && !coSel.value) return msg(note, T.noCompanies);
         const flag = k => f.elements[k] && f.elements[k].checked;
+        const outside = role === 'staff' && flag('outside_email') && !em.endsWith('@imengineering.net');
+        if (role !== 'client' && !em.endsWith('@imengineering.net') && !outside) return msg(note, role === 'admin' ? T.adminDomain : T.staffDomain);
+        if (role === 'client' && !coSel.value) return msg(note, T.noCompanies);
         const row = { email: em, full_name: fullName.value.trim() || null, role, active: true,
           client_id: role === 'client' ? coSel.value : null,
           all_clients: role === 'staff' && flag('all_clients'),
           can_work: role !== 'staff' || flag('can_work'), can_files: role !== 'staff' || flag('can_files'),
-          can_finance: role === 'staff' && flag('can_finance'), can_requests: role !== 'staff' || flag('can_requests'),
-          can_internal: role !== 'staff' || flag('can_internal') };
+          can_money: role !== 'staff' || flag('can_money'),
+          can_finance: role === 'staff' && flag('can_money') && flag('can_finance'), can_requests: role !== 'staff' || flag('can_requests'),
+          can_internal: role !== 'staff' || flag('can_internal'), outside_email: outside };
         const up = await sb.from('portal_access').upsert(row);
         if (up.error) return msg(note, T.failed);
         // replace the companies this team member works on
@@ -1014,6 +1021,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const set = (k, v) => { const i = personForm.elements[k]; if (i) i.checked = !!v; };
         set('can_work', p.can_work); set('can_files', p.can_files); set('can_finance', p.can_finance);
         set('can_requests', p.can_requests); set('can_internal', p.can_internal); set('all_clients', p.all_clients);
+        set('can_money', p.can_money !== false); set('outside_email', p.outside_email);
         coBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.staff_client_ids || []).includes(i.value); });
         sync();
         personForm.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -1047,8 +1055,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (p.role === 'admin') return T.roles.admin;
         if (p.role === 'client') return p.client_name || coName(p.client_id) || '-';
         const where = p.all_clients ? T.allClients : (p.staff_client_ids || []).map(coName).filter(Boolean).join(', ') || '-';
-        const what = [p.can_work && T.pWork, p.can_files && T.pFiles, p.can_finance && T.pFinance, p.can_requests && T.pRequests,
-          p.can_internal && T.pInternal].filter(Boolean).join(' · ');
+        const what = [p.outside_email && T.pOutsideShort, p.can_work && T.pWork, p.can_files && T.pFiles, p.can_money !== false ? T.pMoneyShort : T.pNoMoney,
+          p.can_finance && T.pFinance, p.can_requests && T.pRequests, p.can_internal && T.pInternal].filter(Boolean).join(' · ');
         return [h('b', { text: where }), h('small', { text: what || '-' })];
       };
 

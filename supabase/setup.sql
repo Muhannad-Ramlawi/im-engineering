@@ -5,10 +5,11 @@
 -- Who gets in:
 --   admin  : the owner. Sees and manages everything, gives access and permissions.
 --            Must use an @imengineering.net email.
---   staff  : IM Engineering team. Must use an @imengineering.net email. Sees only the
+--   staff  : IM Engineering team. Uses an @imengineering.net email, unless the admin ticks
+--            "allow an outside email" for that person. Sees only the
 --            companies the admin assigns (or all, if the admin allows it), and can only
 --            do what the admin allows: update work, handle files, handle invoices and
---            payments, answer client requests, use team files.
+--            payments, see fees, invoices and payments, answer client requests, use team files.
 --   client : sees only their own company's work, fees, invoices, payments, contracts and
 --            files; can comment on their files and request new work.
 -- Sign-up is turned off in Supabase, so every login is created by IM Engineering.
@@ -44,6 +45,13 @@ create table if not exists public.portal_access (
   constraint client_has_company
     check ((role = 'client') = (client_id is not null))
 );
+-- Added later: a team member may be kept from seeing fees, invoices and payments,
+-- and the admin may let a team member sign in with an email outside @imengineering.net.
+alter table public.portal_access add column if not exists can_money boolean not null default true;
+alter table public.portal_access add column if not exists outside_email boolean not null default false;
+alter table public.portal_access drop constraint if exists staff_use_company_domain;
+alter table public.portal_access add constraint staff_use_company_domain
+  check (role = 'client' or email like '%@imengineering.net' or (role = 'staff' and outside_email));
 
 -- Which companies each staff member works on.
 create table if not exists public.staff_clients (
@@ -203,7 +211,8 @@ create index if not exists payments_client_idx on public.payments (client_id, pa
 
 -- 2. Who is signed in ----------------------------------------------------------
 -- These read the email from Supabase's own user record (not from the browser),
--- count only confirmed emails, and give team rights only to @imengineering.net.
+-- count only confirmed emails, and give team rights only to @imengineering.net, or to an
+-- outside email the admin approved for that team member.
 
 create or replace function public.my_access()
 returns setof public.portal_access
@@ -214,7 +223,7 @@ as $$
   join public.portal_access a on a.email = lower(u.email) and a.active
   where u.id = auth.uid()
     and u.email_confirmed_at is not null
-    and (a.role = 'client' or lower(u.email) like '%@imengineering.net')
+    and (a.role = 'client' or lower(u.email) like '%@imengineering.net' or (a.role = 'staff' and a.outside_email))
 $$;
 
 create or replace function public.portal_role()
@@ -234,7 +243,7 @@ returns uuid language sql stable security definer set search_path = ''
 as $$ select client_id from public.my_access() where role = 'client' $$;
 
 -- Can the signed-in team member do this for this company?
--- perm: view, work, files, finance, requests. Takes the company id as text so a
+-- perm: view, work, files, money (see fees, invoices, payments), finance (change them), requests. Takes the company id as text so a
 -- file path can be checked without risk of a bad cast.
 create or replace function public.staff_can(cid text, perm text)
 returns boolean language sql stable security definer set search_path = ''
@@ -250,7 +259,8 @@ as $$
         when 'view'     then true
         when 'work'     then a.can_work
         when 'files'    then a.can_files
-        when 'finance'  then a.can_finance
+        when 'money'    then a.can_money
+        when 'finance'  then a.can_finance and a.can_money
         when 'requests' then a.can_requests
         else false end
     end
@@ -262,33 +272,35 @@ returns boolean language sql stable security definer set search_path = ''
 as $$ select coalesce((select role = 'admin' or (role = 'staff' and can_internal) from public.my_access()), false) $$;
 
 -- What the page shows after sign-in: role, name, company and permissions.
+drop function if exists public.portal_me();
 create or replace function public.portal_me()
 returns table (email text, full_name text, role text, client_id uuid, client_name text, client_name_ar text,
                all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
-               can_requests boolean, can_internal boolean)
+               can_requests boolean, can_internal boolean, can_money boolean)
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
          a.role = 'admin' or a.all_clients,
          a.role = 'admin' or a.can_work, a.role = 'admin' or a.can_files,
-         a.role = 'admin' or a.can_finance, a.role = 'admin' or a.can_requests,
-         a.role = 'admin' or a.can_internal
+         a.role = 'admin' or (a.can_finance and a.can_money), a.role = 'admin' or a.can_requests,
+         a.role = 'admin' or a.can_internal, a.role <> 'staff' or a.can_money
   from public.my_access() a
   left join public.clients c on c.id = a.client_id
 $$;
 
 -- For the admin's Accounts tab: everyone with access, their companies, and whether their login exists.
+drop function if exists public.portal_access_list();
 create or replace function public.portal_access_list()
 returns table (email text, full_name text, role text, client_id uuid, client_name text, active boolean,
                all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
                can_requests boolean, can_internal boolean, staff_client_ids uuid[],
-               has_login boolean, last_sign_in timestamptz)
+               has_login boolean, last_sign_in timestamptz, can_money boolean, outside_email boolean)
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, a.active,
          a.all_clients, a.can_work, a.can_files, a.can_finance, a.can_requests, a.can_internal,
          coalesce((select array_agg(s.client_id) from public.staff_clients s where s.email = a.email), '{}'),
-         (u.id is not null), u.last_sign_in_at
+         (u.id is not null), u.last_sign_in_at, a.can_money, a.outside_email
   from public.portal_access a
   left join public.clients c on c.id = a.client_id
   left join auth.users u on lower(u.email) = a.email
@@ -418,7 +430,8 @@ create policy staff_clients_admin on public.staff_clients for all to authenticat
 
 create policy docs_read on public.documents for select to authenticated
   using (case when area = 'internal' then public.staff_internal()
-              else public.staff_can(client_id::text, 'view') or client_id = public.my_client_id() end);
+              else (public.staff_can(client_id::text, 'view') and (category <> 'invoice' or public.staff_can(client_id::text, 'money')))
+                   or client_id = public.my_client_id() end);
 create policy docs_insert on public.documents for insert to authenticated
   with check (case when area = 'internal' then public.staff_internal()
                    else public.staff_can(client_id::text, 'files') end);
@@ -465,12 +478,12 @@ create policy work_write on public.work_items for all to authenticated
   using (public.staff_can(client_id::text, 'work')) with check (public.staff_can(client_id::text, 'work'));
 
 create policy invoices_read on public.invoices for select to authenticated
-  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+  using (public.staff_can(client_id::text, 'money') or client_id = public.my_client_id());
 create policy invoices_write on public.invoices for all to authenticated
   using (public.staff_can(client_id::text, 'finance')) with check (public.staff_can(client_id::text, 'finance'));
 
 create policy payments_read on public.payments for select to authenticated
-  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+  using (public.staff_can(client_id::text, 'money') or client_id = public.my_client_id());
 create policy payments_write on public.payments for all to authenticated
   using (public.staff_can(client_id::text, 'finance')) with check (public.staff_can(client_id::text, 'finance'));
 

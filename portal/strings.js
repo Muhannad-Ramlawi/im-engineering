@@ -76,7 +76,7 @@ export const STR = {
     internalLead: 'Files here are only for the IM Engineering team. Clients never see them.',
     addCompany: 'Add a company', companyName: 'Company name', companyNameAr: 'Company name in Arabic (optional)',
     addPerson: 'Give someone access', personName: 'Name', role: 'Role', company: 'Company',
-    staffDomain: 'Team and admin access needs an @imengineering.net email.',
+    staffDomain: 'Team access needs an @imengineering.net email, unless you tick "Allow an email outside @imengineering.net" below.', adminDomain: 'Admin access needs an @imengineering.net email.',
     accountsNote: 'After you add someone here, create their login in Supabase: Authentication, Users, Add user. Use the same email.',
     colEmail: 'Email', colRole: 'Role', colLogin: 'Login', colLast: 'Last sign-in', loginYes: 'Created', loginNo: 'Not yet',
     active: 'Active', paused: 'Paused', pause: 'Pause', resume: 'Resume',
@@ -87,7 +87,7 @@ export const STR = {
     colRequest: 'Request', colRequested: 'Requested', colReply: 'Our reply', replyPh: 'Reply to the client',
     req: { new: 'New', accepted: 'Accepted', in_progress: 'In progress', done: 'Done', declined: 'Declined' },
     perms: 'What they can do', allClients: 'All companies', assigned: 'Companies they work on',
-    pWork: 'Update work and progress', pFiles: 'Upload and remove client files', pFinance: 'Add invoices and payments', pRequests: 'Answer client requests', pInternal: 'Use team files',
+    pMoney: 'See fees, invoices and payments', pMoneyShort: 'Sees fees and payments', pNoMoney: 'Fees and payments hidden', pOutside: 'Allow an email outside @imengineering.net', pOutsideShort: 'Outside email allowed', pOutsideNote: 'Only tick this for someone you trust. They sign in with that email.', pWork: 'Update work and progress', pFiles: 'Upload and remove client files', pFinance: 'Add invoices and payments', pRequests: 'Answer client requests', pInternal: 'Use team files',
     edit: 'Edit', cancel: 'Cancel', editCompany: 'Edit company', savePerson: 'Save access', permsNote: 'Team members only see the companies you tick here, unless you choose all companies.'
   },
   ar: {
@@ -166,7 +166,7 @@ export const STR = {
     internalLead: 'هذه الملفات لفريق IM Engineering فقط، ولا يراها العملاء أبدًا.',
     addCompany: 'إضافة شركة', companyName: 'اسم الشركة', companyNameAr: 'اسم الشركة بالعربية (اختياري)',
     addPerson: 'منح صلاحية وصول', personName: 'الاسم', role: 'الدور', company: 'الشركة',
-    staffDomain: 'صلاحية الفريق ومدير النظام تتطلب بريدًا على ‎@imengineering.net.',
+    staffDomain: 'صلاحية الفريق تتطلب بريدًا على ‎@imengineering.net، إلا إذا اخترت «السماح ببريد من خارج ‎@imengineering.net» بالأسفل.', adminDomain: 'صلاحية مدير النظام تتطلب بريدًا على ‎@imengineering.net.',
     accountsNote: 'بعد إضافة الشخص هنا، أنشئ له حساب الدخول في Supabase من Authentication ثم Users ثم Add user، بنفس البريد.',
     colEmail: 'البريد الإلكتروني', colRole: 'الدور', colLogin: 'حساب الدخول', colLast: 'آخر دخول', loginYes: 'تم الإنشاء', loginNo: 'لم يُنشأ بعد',
     active: 'مفعّل', paused: 'موقوف', pause: 'إيقاف', resume: 'تفعيل',
@@ -177,7 +177,7 @@ export const STR = {
     colRequest: 'الطلب', colRequested: 'تاريخ الطلب', colReply: 'ردنا', replyPh: 'الرد على العميل',
     req: { new: 'جديد', accepted: 'مقبول', in_progress: 'قيد التنفيذ', done: 'تم', declined: 'مرفوض' },
     perms: 'الصلاحيات', allClients: 'كل الشركات', assigned: 'الشركات التي يعمل عليها',
-    pWork: 'تحديث الأعمال ونسب الإنجاز', pFiles: 'رفع ملفات العملاء وحذفها', pFinance: 'إضافة الفواتير والمدفوعات', pRequests: 'الرد على طلبات العملاء', pInternal: 'استخدام ملفات الفريق',
+    pMoney: 'رؤية الأتعاب والفواتير والمدفوعات', pMoneyShort: 'يرى الأتعاب والمدفوعات', pNoMoney: 'الأتعاب والمدفوعات مخفية', pOutside: 'السماح ببريد من خارج ‎@imengineering.net', pOutsideShort: 'بريد خارجي مسموح', pOutsideNote: 'اختر هذا فقط لشخص تثق به. سيسجل الدخول بهذا البريد.', pWork: 'تحديث الأعمال ونسب الإنجاز', pFiles: 'رفع ملفات العملاء وحذفها', pFinance: 'إضافة الفواتير والمدفوعات', pRequests: 'الرد على طلبات العملاء', pInternal: 'استخدام ملفات الفريق',
     edit: 'تعديل', cancel: 'إلغاء', editCompany: 'تعديل الشركة', savePerson: 'حفظ الصلاحية', permsNote: 'لا يرى أعضاء الفريق إلا الشركات التي تحددها هنا، إلا إذا اخترت كل الشركات.'
   }
 };
