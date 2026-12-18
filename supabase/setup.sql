@@ -1144,6 +1144,15 @@ create table if not exists public.milestones (
   foreign key (project_id, client_id) references public.projects (id, client_id) on delete set null (project_id)
 );
 create index if not exists milestones_client_idx on public.milestones (client_id, due_date);
+-- Added later: each milestone can belong to one task (work item), so every task has its own timeline.
+alter table public.milestones add column if not exists work_item_id uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'milestones_work_fk') then
+    alter table public.milestones add constraint milestones_work_fk foreign key (work_item_id, client_id)
+      references public.work_items (id, client_id) on delete cascade;
+  end if;
+end $$;
+create index if not exists milestones_work_idx on public.milestones (work_item_id);
 alter table public.milestones enable row level security;
 revoke all on public.milestones from anon;
 grant select, insert, update, delete on public.milestones to authenticated;

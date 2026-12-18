@@ -508,3 +508,9 @@ html.psigned .phead .pco .plogo{width:120px;height:52px;max-width:none}
   html.psigned .pmain .ptitlebar .pco{gap:10px}
   html.psigned .pmain .ptitlebar .plogo{max-height:40px;max-width:96px}
 }
+/* a timeline per task */
+.ptltasks{display:flex;flex-direction:column;gap:14px}
+.ptltask{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fff}
+.ptltask .pdline{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+.ptltask h3{margin:0;font-size:16px}
+.ptltask .pmslist{margin-top:10px}

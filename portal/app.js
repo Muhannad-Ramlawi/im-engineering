@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=42';
+import { STR } from './strings.js?v=43';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1098,24 +1098,36 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- project timeline: dated milestones with a progress bar --------------------------
   const msState = m => (m.done_on ? 'done' : m.due_date && m.due_date < today() ? 'late' : 'next');
+  // Each task (work item) has its own timeline of dated steps; steps with no task sit under "General".
   function timelineSection(data, canEdit, cid, reload) {
     const list = data.milestones || [];
     if (!list.length && !canEdit) return null;
-    const done = list.filter(m => m.done_on).length;
-    const p = list.length ? Math.round((done / list.length) * 100) : 0;
-    const nextOne = list.find(m => !m.done_on);
+    const work = data.work || [];
     const toggle = async (m, b) => {
       b.disabled = true;
       const { error } = await sb.from('milestones').update({ done_on: m.done_on ? null : today() }).eq('id', m.id);
       if (error) { b.disabled = false; return win.alert(T.failed); }
       reload();
     };
-    const items = list.map(m => {
+    const msEdit = (li, m) => {
+      const before = [...li.childNodes];
+      const note = h('small', { class: 'pmsg' });
+      const f = h('form', { class: 'pform pinline', novalidate: true }, h('div', { class: 'pinlinegrid' }, msFields(m, work)),
+        h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
+          h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => clear(li).append(...before) }), note));
+      f.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!val(f, 'title')) return msg(note, T.required);
+        await saveEdit('milestones', m.id, msRecord(f, work), note, reload);
+      });
+      clear(li).append(f);
+    };
+    const item = m => {
       const st = msState(m);
       const li = h('li', { class: `pms ${st}` },
         h('span', { class: 'pmsdot', 'aria-hidden': 'true' }),
         h('div', { class: 'pmsbody' },
-          h('div', { class: 'pmshead' }, h('b', { text: m.title }), projTag(m.project_id)),
+          h('div', { class: 'pmshead' }, h('b', { text: m.title }), m.work_item_id ? null : projTag(m.project_id)),
           h('small', { text: st === 'done' ? `${T.msDoneOn} ${fmtDate(m.done_on)}` : m.due_date ? `${T.msDue} ${fmtDate(m.due_date)}` : T.msNoDate }),
           st === 'late' ? pill('overdue', T.msLate) : st === 'done' ? pill('approved', T.msDone) : null),
         canEdit ? h('div', { class: 'acts pnoprint' },
@@ -1128,44 +1140,48 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             reload();
           } })) : null);
       return li;
-    });
-    const msEdit = (li, m) => {
-      const before = [...li.childNodes];
-      const note = h('small', { class: 'pmsg' });
-      const f = h('form', { class: 'pform pinline', novalidate: true }, h('div', { class: 'pinlinegrid' }, msFields(m)),
-        h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
-          h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => clear(li).append(...before) }), note));
-      f.addEventListener('submit', async e => {
-        e.preventDefault();
-        if (!val(f, 'title')) return msg(note, T.required);
-        await saveEdit('milestones', m.id, msRecord(f), note, reload);
-      });
-      clear(li).append(f);
+    };
+    // one card per task that has steps, then the steps with no task
+    const groups = work.filter(w => list.some(m => m.work_item_id === w.id)).map(w => [w, list.filter(m => m.work_item_id === w.id)]);
+    const loose = list.filter(m => !m.work_item_id || !work.some(w => w.id === m.work_item_id));
+    if (loose.length) groups.push([null, loose]);
+    const card = (w, ms) => {
+      const done = ms.filter(m => m.done_on).length;
+      const p = Math.round((done / ms.length) * 100);
+      const nextOne = ms.find(m => !m.done_on);
+      return h('div', { class: 'ptltask' },
+        h('div', { class: 'pdline' }, h('h3', null, w ? w.title : T.msGeneral, w ? projTag(w.project_id) : null),
+          h('b', { dir: 'ltr', text: `${done} / ${ms.length} · ${p}%` })),
+        barLine(p),
+        nextOne ? h('p', { class: 'note', text: `${T.msNext}: ${nextOne.title}${nextOne.due_date ? ` · ${fmtDate(nextOne.due_date)}` : ''}` }) : h('p', { class: 'note', text: T.msAllDone }),
+        h('ol', { class: 'pmslist' }, ms.map(item)));
     };
     return h('section', { class: 'psec' },
-      h('h2', { text: T.msTitle }),
-      list.length ? h('div', { class: 'pmsprog' },
-        h('div', { class: 'pdline' }, h('span', { class: 'plabel', text: T.msProgress }),
-          h('b', { dir: 'ltr', text: `${done} / ${list.length} · ${p}%` })),
-        barLine(p, true),
-        nextOne ? h('p', { class: 'note', text: `${T.msNext}: ${nextOne.title}${nextOne.due_date ? ` · ${fmtDate(nextOne.due_date)}` : ''}` }) : h('p', { class: 'note', text: T.msAllDone })) : null,
+      h('h2', { text: T.msTitle }), h('p', { class: 'note', text: T.msLeadTasks }),
       h('div', { class: canEdit ? 'pgrid' : null },
-        list.length ? h('ol', { class: 'pmslist' }, items) : h('p', { class: 'pempty', text: T.msEmpty }),
-        canEdit ? simpleForm(T.msAdd, msFields({}), async (f, note) => {
+        groups.length ? h('div', { class: 'ptltasks' }, groups.map(([w, ms]) => card(w, ms))) : h('p', { class: 'pempty', text: T.msEmpty }),
+        canEdit ? simpleForm(T.msAdd, msFields({}, work), async (f, note) => {
           if (!val(f, 'title')) return msg(note, T.required);
-          const { error } = await sb.from('milestones').insert(Object.assign({ client_id: cid }, msRecord(f)));
+          const { error } = await sb.from('milestones').insert(Object.assign({ client_id: cid }, msRecord(f, work)));
           if (error) return msg(note, T.failed);
           reload(); return true;
         }) : null));
   }
-  const msFields = m => [
+  const msFields = (m, work) => [
+    (work || []).length ? field(T.msTask, select('work_item_id', [['', T.msGeneral], ...work.map(w => [w.id, w.title])], m.work_item_id || '')) : null,
     field(T.msName, h('input', { name: 'title', required: true, maxlength: '200', value: m.title || '' })),
     field(T.msDue, h('input', { type: 'date', name: 'due_date', value: m.due_date || '' })),
     m.id ? field(T.msDoneOn, h('input', { type: 'date', name: 'done_on', value: m.done_on || '' })) : null,
     projField(m.id ? (m.project_id || '') : undefined)
   ];
-  const msRecord = f => Object.assign({ title: val(f, 'title'), due_date: val(f, 'due_date') || null },
-    f.elements.done_on ? { done_on: val(f, 'done_on') || null } : {}, projRec(f));
+  // a step on a task takes the task's project
+  const msRecord = (f, work) => {
+    const wid = f.elements.work_item_id ? val(f, 'work_item_id') || null : undefined;
+    const w = wid ? (work || []).find(x => x.id === wid) : null;
+    return Object.assign({ title: val(f, 'title'), due_date: val(f, 'due_date') || null },
+      f.elements.done_on ? { done_on: val(f, 'done_on') || null } : {}, projRec(f),
+      wid !== undefined ? { work_item_id: wid } : {}, w ? { project_id: w.project_id || null } : {});
+  };
 
   // --- statement of account: invoices and payments in date order with a running balance ----
   // One table per currency. Cancelled invoices are left out. Opens in place of the tab, ready to print.
