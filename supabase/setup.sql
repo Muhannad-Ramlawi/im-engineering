@@ -48,6 +48,9 @@ create table if not exists public.portal_access (
 );
 -- Added later: a team member may be kept from seeing fees, invoices and payments,
 -- and the admin may let a team member sign in with an email outside @imengineering.net.
+-- Added later: moderators, who see and do what the admin does except managing accounts.
+alter table public.portal_access drop constraint if exists portal_access_role_check;
+alter table public.portal_access add constraint portal_access_role_check check (role in ('admin', 'moderator', 'staff', 'client'));
 alter table public.portal_access add column if not exists can_money boolean not null default true;
 alter table public.portal_access add column if not exists outside_email boolean not null default false;
 alter table public.portal_access drop constraint if exists staff_use_company_domain;
@@ -256,9 +259,14 @@ create or replace function public.is_admin()
 returns boolean language sql stable security definer set search_path = ''
 as $$ select coalesce((select role = 'admin' from public.my_access()), false) $$;
 
+-- admin or moderator: sees and does everything except managing accounts and companies
+create or replace function public.is_manager()
+returns boolean language sql stable security definer set search_path = ''
+as $$ select coalesce((select role in ('admin', 'moderator') from public.my_access()), false) $$;
+
 create or replace function public.is_staff()
 returns boolean language sql stable security definer set search_path = ''
-as $$ select coalesce((select role in ('admin', 'staff') from public.my_access()), false) $$;
+as $$ select coalesce((select role in ('admin', 'moderator', 'staff') from public.my_access()), false) $$;
 
 create or replace function public.my_client_id()
 returns uuid language sql stable security definer set search_path = ''
@@ -272,7 +280,7 @@ returns boolean language sql stable security definer set search_path = ''
 as $$
   select coalesce((
     select case
-      when a.role = 'admin' then exists (select 1 from public.clients c where c.id::text = cid)
+      when a.role in ('admin', 'moderator') then exists (select 1 from public.clients c where c.id::text = cid)
       when a.role <> 'staff' then false
       when not (a.all_clients and exists (select 1 from public.clients c where c.id::text = cid))
            and not exists (select 1 from public.staff_clients s where s.email = a.email and s.client_id::text = cid)
@@ -292,7 +300,7 @@ $$;
 
 create or replace function public.staff_internal()
 returns boolean language sql stable security definer set search_path = ''
-as $$ select coalesce((select role = 'admin' or (role = 'staff' and can_internal) from public.my_access()), false) $$;
+as $$ select coalesce((select role in ('admin', 'moderator') or (role = 'staff' and can_internal) from public.my_access()), false) $$;
 
 -- What the page shows after sign-in: role, name, company and permissions.
 drop function if exists public.portal_me();
@@ -303,11 +311,11 @@ returns table (email text, full_name text, role text, client_id uuid, client_nam
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
-         a.role = 'admin' or a.all_clients,
-         a.role = 'admin' or a.can_work, a.role = 'admin' or a.can_files,
-         a.role = 'admin' or (a.can_finance and a.can_money), a.role = 'admin' or a.can_requests,
-         a.role = 'admin' or a.can_internal, a.role <> 'staff' or a.can_money,
-         a.role = 'admin' or (a.role = 'staff' and a.can_contacts)
+         a.role in ('admin', 'moderator') or a.all_clients,
+         a.role in ('admin', 'moderator') or a.can_work, a.role in ('admin', 'moderator') or a.can_files,
+         a.role in ('admin', 'moderator') or (a.can_finance and a.can_money), a.role in ('admin', 'moderator') or a.can_requests,
+         a.role in ('admin', 'moderator') or a.can_internal, a.role <> 'staff' or a.can_money,
+         a.role in ('admin', 'moderator') or (a.role = 'staff' and a.can_contacts)
   from public.my_access() a
   left join public.clients c on c.id = a.client_id
 $$;
@@ -337,10 +345,10 @@ $$;
 create or replace function public.ping()
 returns text language sql stable as $$ select 'ok'::text $$;
 
-revoke all on function public.my_access(), public.portal_role(), public.is_admin(), public.is_staff(),
+revoke all on function public.my_access(), public.portal_role(), public.is_admin(), public.is_manager(), public.is_staff(),
   public.my_client_id(), public.staff_can(text, text), public.staff_internal(), public.portal_me(),
   public.portal_access_list() from public, anon;
-grant execute on function public.my_access(), public.portal_role(), public.is_admin(), public.is_staff(),
+grant execute on function public.my_access(), public.portal_role(), public.is_admin(), public.is_manager(), public.is_staff(),
   public.my_client_id(), public.staff_can(text, text), public.staff_internal(), public.portal_me(),
   public.portal_access_list() to authenticated;
 grant execute on function public.ping() to anon, authenticated;
@@ -478,7 +486,7 @@ create policy comments_read on public.document_comments for select to authentica
 create policy comments_insert on public.document_comments for insert to authenticated
   with check (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
 create policy comments_delete on public.document_comments for delete to authenticated
-  using (public.is_admin() or author_email = (select email from public.my_access()));
+  using (public.is_manager() or author_email = (select email from public.my_access()));
 
 -- a client asks for new work; the team answers if allowed
 create policy requests_read on public.client_requests for select to authenticated
@@ -489,7 +497,7 @@ create policy requests_update on public.client_requests for update to authentica
   using (public.staff_can(client_id::text, 'requests'))
   with check (public.staff_can(client_id::text, 'requests'));
 create policy requests_delete on public.client_requests for delete to authenticated
-  using (public.is_admin());
+  using (public.is_manager());
 
 -- the team asks a client for data; the client sees its own requests
 create policy data_requests_read on public.data_requests for select to authenticated
@@ -635,7 +643,7 @@ create or replace function public.quote_request_guard()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
-  if not public.is_admin() then
+  if not public.is_manager() then
     new.status := 'new'; new.admin_note := null; new.created_at := now();
     if (select count(*) from public.quote_requests where created_at > now() - interval '1 hour') >= 30 then
       raise exception 'too many enquiries just now, please try again later';
@@ -655,7 +663,7 @@ drop policy if exists quotes_send on public.quote_requests;
 drop policy if exists quotes_admin on public.quote_requests;
 create policy quotes_send on public.quote_requests for insert to anon, authenticated with check (true);
 create policy quotes_admin on public.quote_requests for all to authenticated
-  using (public.is_admin()) with check (public.is_admin());
+  using (public.is_manager()) with check (public.is_manager());
 
 -- 4d. Work submittals ---------------------------------------------------------------
 -- The team sends a company drawings, materials and method statements for approval.
@@ -982,7 +990,7 @@ as $$ select coalesce(array_agg(distinct a.email), '{}') from public.portal_acce
 create or replace function public.team_emails(cid uuid)
 returns text[] language sql stable security definer set search_path = ''
 as $$ select coalesce(array_agg(distinct a.email), '{}') from public.portal_access a
-      where a.active and (a.role = 'admin'
+      where a.active and (a.role in ('admin', 'moderator')
         or (a.role = 'staff' and (a.all_clients
             or exists (select 1 from public.staff_clients s where s.email = a.email and s.client_id = cid)))) $$;
 
@@ -1001,7 +1009,7 @@ begin
     perform set_config('portal.sec', 'enquiries', true);
     perform set_config('portal.noemail', 'on', true);  -- the Contact form already emails info@
     perform public.portal_email(
-      (select coalesce(array_agg(email), '{}') from public.portal_access where active and role = 'admin'),
+      (select coalesce(array_agg(email), '{}') from public.portal_access where active and role in ('admin', 'moderator')),
       'New enquiry from ' || new.name || coalesce(' (' || nullif(new.company, '') || ')', ''),
       'A new enquiry came in through the website.',
       coalesce(nullif(new.service, '') || ': ', '') || left(coalesce(new.message, ''), 300));
@@ -1166,7 +1174,7 @@ language sql stable security definer set search_path = ''
 as $$
   select coalesce((select sum((o.metadata ->> 'size')::bigint) from storage.objects o where o.bucket_id = 'portal'), 0)::bigint,
          pg_catalog.pg_database_size(pg_catalog.current_database())::bigint
-  where public.is_admin()
+  where public.is_manager()
 $$;
 revoke all on function public.portal_storage_used() from public, anon;
 grant execute on function public.portal_storage_used() to authenticated;
@@ -1197,7 +1205,7 @@ returns boolean language sql stable security definer set search_path = ''
 as $$
   select coalesce((
     select case
-      when a.role = 'admin' then true
+      when a.role in ('admin', 'moderator') then true
       when not exists (select 1 from public.access_projects x where x.email = a.email and x.client_id = cid) then true
       else pid is not null and exists (select 1 from public.access_projects x
                                        where x.email = a.email and x.client_id = cid and x.project_id = pid)
@@ -1250,7 +1258,7 @@ begin
   if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
   cid := split_part(path, '/', 2)::uuid;
   if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
-                 where x.client_id = cid and a.role <> 'admin') then return true; end if;
+                 where x.client_id = cid and a.role not in ('admin', 'moderator')) then return true; end if;
   return exists (select 1 from public.clients c where c.id = cid and c.logo_path = path)
       or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
                  where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
@@ -1290,12 +1298,12 @@ returns table (email text, full_name text, role text, client_id uuid, client_nam
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
-         a.role = 'admin' or a.all_clients,
-         a.role = 'admin' or a.can_work, a.role = 'admin' or a.can_files,
-         a.role = 'admin' or (a.can_finance and a.can_money), a.role = 'admin' or a.can_requests,
-         a.role = 'admin' or a.can_internal, a.role <> 'staff' or a.can_money,
-         a.role = 'admin' or (a.role = 'staff' and a.can_contacts),
-         case when a.role = 'admin' then '{}'::uuid[]
+         a.role in ('admin', 'moderator') or a.all_clients,
+         a.role in ('admin', 'moderator') or a.can_work, a.role in ('admin', 'moderator') or a.can_files,
+         a.role in ('admin', 'moderator') or (a.can_finance and a.can_money), a.role in ('admin', 'moderator') or a.can_requests,
+         a.role in ('admin', 'moderator') or a.can_internal, a.role <> 'staff' or a.can_money,
+         a.role in ('admin', 'moderator') or (a.role = 'staff' and a.can_contacts),
+         case when a.role in ('admin', 'moderator') then '{}'::uuid[]
               else coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}') end
   from public.my_access() a
   left join public.clients c on c.id = a.client_id
@@ -1360,7 +1368,7 @@ begin
   if tg_op = 'INSERT' then
     new.from_client := (my_role = 'client');
     new.asked_by := me;
-    new.asked_name := (select full_name from public.portal_access where email = me);
+    new.asked_name := (select case when role in ('admin', 'moderator') then 'Admin' else full_name end from public.portal_access where email = me);
     new.status := 'open'; new.answer := null; new.answered_by := null; new.answered_at := null;
     perform pg_advisory_xact_lock(hashtext('rfi:' || new.client_id::text));
     new.ref := 'RFI-' || lpad((coalesce((select max(nullif(regexp_replace(r.ref, '\D', '', 'g'), '')::int)
@@ -1444,7 +1452,8 @@ as $$
 declare me text := lower(auth.jwt() ->> 'email');
 begin
   new.author_email := me;
-  new.author_name := (select full_name from public.portal_access where email = me);
+  -- the admin and moderators write as "Admin"
+  new.author_name := (select case when role in ('admin', 'moderator') then 'Admin' else full_name end from public.portal_access where email = me);
   new.from_client := (public.portal_role() = 'client');
   new.created_at := now();
   -- a thread message takes its company and project from what it is about
@@ -1479,7 +1488,7 @@ create policy messages_add on public.messages for insert to authenticated
     when 'rfi' then exists (select 1 from public.rfis r where r.id = item_id)
     else false end);
 create policy messages_remove on public.messages for delete to authenticated
-  using (public.is_admin() or (author_email = lower(auth.jwt() ->> 'email') and created_at > now() - interval '15 minutes'));
+  using (public.is_manager() or (author_email = lower(auth.jwt() ->> 'email') and created_at > now() - interval '15 minutes'));
 create policy messages_by_project on public.messages as restrictive for all to authenticated
   using (public.project_ok(client_id, project_id)) with check (public.project_ok(client_id, project_id));
 
@@ -1493,7 +1502,7 @@ begin
   if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
   cid := split_part(path, '/', 2)::uuid;
   if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
-                 where x.client_id = cid and a.role <> 'admin') then return true; end if;
+                 where x.client_id = cid and a.role not in ('admin', 'moderator')) then return true; end if;
   return exists (select 1 from public.clients c where c.id = cid and c.logo_path = path)
       or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
                  where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
@@ -1579,7 +1588,7 @@ alter table public.activity_log enable row level security;
 revoke all on public.activity_log from anon, authenticated;
 grant select on public.activity_log to authenticated;
 drop policy if exists activity_admin on public.activity_log;
-create policy activity_admin on public.activity_log for select to authenticated using (public.is_admin());
+create policy activity_admin on public.activity_log for select to authenticated using (public.is_manager());
 
 create or replace function public.log_activity()
 returns trigger language plpgsql security definer set search_path = ''
@@ -1629,7 +1638,7 @@ create or replace function public.portal_set_config(p_email_alerts boolean)
 returns void language plpgsql security definer set search_path = ''
 as $$
 begin
-  if not public.is_admin() then raise exception 'not admin'; end if;
+  if not public.is_manager() then raise exception 'not admin'; end if;
   update public.portal_config set email_alerts = coalesce(p_email_alerts, true), updated_at = now() where id;
 end $$;
 revoke all on function public.portal_set_config(boolean) from public, anon;
@@ -1640,7 +1649,7 @@ create or replace function public.portal_email_ready()
 returns boolean language plpgsql stable security definer set search_path = ''
 as $$
 begin
-  if not public.is_admin() then return null; end if;
+  if not public.is_manager() then return null; end if;
   return exists (select 1 from vault.decrypted_secrets where name = 'resend_api_key' and coalesce(decrypted_secret, '') <> '');
 exception when others then
   return false;
@@ -1683,7 +1692,7 @@ as $$
     ) x order by k limit 1
   ) ref on true
   left join public.projects p on p.id = ref.pid
-  where public.is_admin()
+  where public.is_manager()
   order by f.size_bytes desc
 $$;
 revoke all on function public.portal_files() from public, anon;
@@ -1695,7 +1704,7 @@ returns void language plpgsql security definer set search_path = ''
 as $$
 declare i int;
 begin
-  if not public.is_admin() then raise exception 'not admin'; end if;
+  if not public.is_manager() then raise exception 'not admin'; end if;
   delete from public.documents where storage_path = p_path;
   update public.invoices set file_path = null where file_path = p_path;
   update public.site_updates set photos = array_remove(photos, p_path) where p_path = any (photos);

@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=33';
+import { STR } from './strings.js?v=34';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -134,6 +134,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if ((err && err.name === 'AuthSessionMissingError') || m.includes('session')) return T.linkBad;
     return T.passFail;
   };
+  // the admin or a moderator
+  const isManager = me => !!me && (me.role === 'admin' || me.role === 'moderator');
   const firstName = me => {
     const n = String(me.full_name || '').trim().split(/\s+/)[0];
     if (n) return n;
@@ -559,7 +561,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- welcome tour: a few short cards on someone's first sign-in on a device -----------
   const tourKey = me => `im-portal-tour:${me.email}`;
   function showTour(me) {
-    const steps = me.role === 'client' ? T.tourClient : me.role === 'admin' ? [...T.tourTeam, ...T.tourAdmin] : T.tourTeam;
+    const steps = me.role === 'client' ? T.tourClient : isManager(me) ? [...T.tourTeam, ...T.tourAdmin] : T.tourTeam;
     const old = doc.querySelector('.ptour');
     if (old) old.remove();
     let i = 0;
@@ -677,8 +679,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       passBlock(),
       h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
         h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
-      me.role === 'admin' ? emailSwitchBlock() : null,
-      me.role === 'admin' ? storageBlock() : null));
+      isManager(me) ? emailSwitchBlock() : null,
+      isManager(me) ? storageBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
     box.disabled = !!(r && r.error);
@@ -2400,9 +2402,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function viewStaff(me) {
     isClientView = false;
     const isAdmin = me.role === 'admin';
+    const isMgr = isManager(me);
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
-    if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts], ['storage', T.tabStorage], ['activity', T.tabActivity]);
+    // a moderator sees what the admin sees, except the accounts
+    if (isMgr) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries]);
+    if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
+    if (isMgr) tabs.push(['storage', T.tabStorage], ['activity', T.tabActivity]);
     tabs.push(['notes', T.tabNotes], ['settings', T.tabSettings]);
     let newEnq = 0;
     let unread = 0;
@@ -2440,7 +2446,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     drawTabs(); show();
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
-    if (isAdmin && current !== 'enquiries') {
+    if (isMgr && current !== 'enquiries') {
       sb.from('quote_requests').select('id', { count: 'exact', head: true }).eq('status', 'new')
         .then(r => { if (r && !r.error && r.count) setEnq(r.count); }, () => {});
     }
@@ -2474,13 +2480,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         workDashboard(cw, { limit: 6 }));
     });
     clear(panel).append(
-      printHead(me.role === 'admin' || me.all_clients ? T.allClients : T.yourCompanies, null),
+      printHead(isManager(me) || me.all_clients ? T.allClients : T.yourCompanies, null),
       h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
       h('div', { class: 'pstats' },
         [[T.companiesCount, String(clients.length)], [T.activeWork, String(all.active)], [T.overallProgress, `${all.avg}%`],
           [T.newRequests, String(newReqs), newReqs > 0]]
           .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v })))),
-      me.role === 'admin' ? storageBlock(true) : null,
+      isManager(me) ? storageBlock(true) : null,
       ...cards);
   }
 
@@ -2757,7 +2763,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       // one form to add someone or change their access
       const email = h('input', { name: 'email', type: 'email', required: true, dir: 'ltr' });
       const fullName = h('input', { name: 'full_name' });
-      const roleSel = select('role', [['client', T.roles.client], ['staff', T.roles.staff], ['admin', T.roles.admin]], 'client');
+      const roleSel = select('role', [['client', T.roles.client], ['staff', T.roles.staff], ['moderator', T.roles.moderator], ['admin', T.roles.admin]], 'client');
       const coSel = select('client_id', clients.map(c => [c.id, (AR && c.name_ar) || c.name]), clients[0] && clients[0].id);
       const coField = field(T.company, coSel);
       const box = (name, label, checked) => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name, checked: checked ? true : null }), label);
@@ -2776,11 +2782,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       }).filter(Boolean);
       const projPart = h('div', { class: 'pprojaccess' }, h('b', { class: 'psub', text: T.accProjTitle }),
         h('span', { class: 'hint', text: T.accProjNote }), projGroups, h('p', { class: 'note pprojnone', text: T.accProjNone }));
+      const modNote = h('p', { class: 'note', text: T.roleModNote, hidden: true });
       const staffPart = h('fieldset', { class: 'pfield' },
         h('legend', { text: T.perms }), outsideBox, h('span', { class: 'hint', text: T.pOutsideNote }), Object.values(perms),
         h('b', { class: 'psub', text: T.assigned }), allBox, coBoxes,
         h('span', { class: 'hint', text: T.permsNote }));
       const sync = () => {
+        modNote.hidden = roleSel.value !== 'moderator';
         coField.hidden = roleSel.value !== 'client';
         staffPart.hidden = roleSel.value !== 'staff';
         const all = allBox.querySelector('input').checked;
@@ -2790,7 +2798,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           : roleSel.value === 'staff' ? (all ? clients.map(c => c.id) : coBoxes.map(b => b.querySelector('input')).filter(i => i.checked).map(i => i.value)) : [];
         let shown = 0;
         projGroups.forEach(g => { const on = cos.includes(g.dataset.cid); g.hidden = !on; if (on) shown++; });
-        projPart.hidden = roleSel.value === 'admin';
+        projPart.hidden = roleSel.value === 'admin' || roleSel.value === 'moderator';
         projPart.querySelector('.pprojnone').hidden = shown > 0;
         projPart.querySelectorAll('.pprojgroup .psubhead').forEach(x => { x.hidden = roleSel.value === 'client'; });
         const mon = perms.money.querySelector('input'), fin = perms.finance.querySelector('input');
@@ -2805,14 +2813,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const personForm = simpleForm(T.addPerson, [
         field(T.email, email), field(T.personName, fullName),
-        field(T.role, roleSel, T.staffDomain), coField, staffPart, projPart
+        field(T.role, roleSel, T.staffDomain), modNote, coField, staffPart, projPart
       ], async (f, note) => {
         const em = email.value.trim().toLowerCase();
         const role = roleSel.value;
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return msg(note, T.required);
         const flag = k => f.elements[k] && f.elements[k].checked;
         const outside = role === 'staff' && flag('outside_email') && !em.endsWith('@imengineering.net');
-        if (role !== 'client' && !em.endsWith('@imengineering.net') && !outside) return msg(note, role === 'admin' ? T.adminDomain : T.staffDomain);
+        if (role !== 'client' && !em.endsWith('@imengineering.net') && !outside) return msg(note, role === 'admin' || role === 'moderator' ? T.adminDomain : T.staffDomain);
         if (role === 'client' && !coSel.value) return msg(note, T.noCompanies);
         const row = { email: em, full_name: fullName.value.trim() || null, role, active: true,
           client_id: role === 'client' ? coSel.value : null,
@@ -2888,7 +2896,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const projNames = p => (p.project_ids || []).map(id => projName(allProjects.find(x => x.id === id))).filter(Boolean);
       const permText = p => {
-        if (p.role === 'admin') return T.roles.admin;
+        if (p.role === 'admin' || p.role === 'moderator') return T.roles[p.role];
         if (p.role === 'client') {
           const pn = projNames(p);
           return pn.length ? [h('b', { text: p.client_name || coName(p.client_id) || '-' }), h('small', { text: `${T.accOnly}: ${pn.join(', ')}` })]
