@@ -1662,6 +1662,7 @@ grant execute on function public.portal_email_ready() to authenticated;
 -- 4j. Team chat -------------------------------------------------------------------
 -- A chat only for the IM Engineering team: the admin, moderators and team members.
 -- Clients never see it. A message goes to the whole team, or privately to one person.
+-- The admin can read every message, private ones included.
 create table if not exists public.team_messages (
   id           uuid primary key default gen_random_uuid(),
   to_email     text,           -- empty: the whole team; otherwise one team member
@@ -1698,8 +1699,8 @@ drop policy if exists team_messages_read on public.team_messages;
 drop policy if exists team_messages_add on public.team_messages;
 drop policy if exists team_messages_remove on public.team_messages;
 create policy team_messages_read on public.team_messages for select to authenticated
-  using (public.is_staff() and (to_email is null or to_email = lower(auth.jwt() ->> 'email')
-         or author_email = lower(auth.jwt() ->> 'email')));
+  using (public.is_admin() or (public.is_staff() and (to_email is null or to_email = lower(auth.jwt() ->> 'email')
+         or author_email = lower(auth.jwt() ->> 'email'))));
 create policy team_messages_add on public.team_messages for insert to authenticated
   with check (public.is_staff());
 create policy team_messages_remove on public.team_messages for delete to authenticated

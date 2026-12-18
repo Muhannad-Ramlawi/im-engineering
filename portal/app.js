@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=36';
+import { STR } from './strings.js?v=37';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2117,11 +2117,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (error) throw error;
       people = (data || []).filter(p => p.email !== myEmail);
     } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    const isAdmin = me.role === 'admin';
     const toSel = h('select', { name: 'to_email' },
       h('option', { value: '', text: T.tcEveryone }),
+      isAdmin ? h('option', { value: '*', text: T.tcAllPrivate }) : null,
       people.map(p => h('option', { value: p.email, text: `${p.email} · ${teamRole(p.role)}${p.full_name ? ` · ${p.full_name}` : ''}` })));
     const saved = sessionStorageGet('tc');
-    if (saved && people.some(p => p.email === saved)) toSel.value = saved;
+    if (saved && (people.some(p => p.email === saved) || (isAdmin && saved === '*'))) toSel.value = saved;
     const listBox = h('div', { class: 'pchat' });
     const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
@@ -2129,6 +2131,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let all = [];
     const view = () => {
       const to = toSel.value;
+      if (to === '*') return all.filter(m => m.to_email);
       return to ? all.filter(m => (m.to_email === to && m.author_email === myEmail) || (m.to_email === myEmail && m.author_email === to))
         : all.filter(m => !m.to_email);
     };
@@ -2142,9 +2145,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(listBox).append(list.length ? h('ul', { class: 'pthread' }, list.map(m => h('li', { class: 'team' + (m.author_email === myEmail ? ' mine' : '') },
         h('div', { class: 'meta' }, h('b', { dir: 'ltr', text: m.author_email || '' }),
           ` · ${teamRole(m.author_role)}${m.author_name ? ` · ${m.author_name}` : ''} · ${fmtWhen(m.created_at)}`,
-          m.to_email ? h('span', { class: 'ppriv', text: ` · ${T.tcPrivate}` }) : null),
+          m.to_email ? h('span', { class: 'ppriv', text: ` · ${T.tcPrivate}` }) : null,
+          m.to_email && toSel.value === '*' ? h('span', { dir: 'ltr', text: ` → ${m.to_email}` }) : null),
         h('p', { text: m.body }))))
-        : h('p', { class: 'pempty', text: toSel.value ? T.tcEmptyOne : T.tcEmpty }));
+        : h('p', { class: 'pempty', text: toSel.value === '*' ? T.tcEmptyAll : toSel.value ? T.tcEmptyOne : T.tcEmpty }));
+      form.hidden = toSel.value === '*';
       if (force || atEnd) listBox.scrollTop = listBox.scrollHeight;
     };
     let timer = 0;
