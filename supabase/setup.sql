@@ -1649,6 +1649,76 @@ revoke all on function public.portal_email_ready() from public, anon;
 grant execute on function public.portal_email_ready() to authenticated;
 
 
+-- 4i. Storage clean-up, for the admin ------------------------------------------------
+-- Every file in the portal's storage, with its size, date, company, where it was uploaded
+-- and what it belongs to, so the admin can clear space before the free plan's 1 GB fills.
+create or replace function public.portal_files()
+returns table (path text, size_bytes bigint, uploaded_at timestamptz, client_id uuid, client_name text,
+               place text, item_title text, item_date timestamptz, project_name text, uploaded_by text)
+language sql stable security definer set search_path = ''
+as $$
+  with f as (
+    select o.name as path, coalesce((o.metadata ->> 'size')::bigint, 0) as size_bytes, o.created_at as uploaded_at,
+           case when split_part(o.name, '/', 1) = 'clients' and split_part(o.name, '/', 2) ~ '^[0-9a-f-]{36}$'
+                then split_part(o.name, '/', 2)::uuid end as cid
+    from storage.objects o where o.bucket_id = 'portal'
+  )
+  select f.path, f.size_bytes, f.uploaded_at, f.cid, c.name,
+         coalesce(ref.place, case when f.path like 'internal/%' then 'team_files' else 'unused' end),
+         ref.title, ref.at, p.name, ref.who
+  from f
+  left join public.clients c on c.id = f.cid
+  left join lateral (
+    select * from (
+      select case when d.request_id is not null then 'data_request' when d.category = 'contract' then 'contract'
+                  when d.area = 'internal' then 'team_files' else 'files' end as place,
+             d.title, d.created_at as at, d.project_id as pid, d.uploaded_by as who, 1 as k
+        from public.documents d where d.storage_path = f.path
+      union all select 'invoice', i.invoice_no, i.created_at, i.project_id, null, 2 from public.invoices i where i.file_path = f.path
+      union all select 'site_update', u.title, u.created_at, u.project_id, u.posted_by, 3 from public.site_updates u where f.path = any (u.photos)
+      union all select 'submittal', coalesce(s.ref || ' ', '') || s.title, s.created_at, s.project_id, s.submitted_by, 4 from public.submittals s where f.path = any (s.files)
+      union all select 'rfi', r.ref || ' ' || r.subject, r.created_at, r.project_id, r.asked_by, 5 from public.rfis r where f.path = any (r.files)
+      union all select 'logo', cl.name, null, null, null, 6 from public.clients cl where cl.logo_path = f.path
+      union all select 'project_cover', pr.name, pr.created_at, pr.id, null, 7 from public.projects pr where pr.cover_path = f.path
+    ) x order by k limit 1
+  ) ref on true
+  left join public.projects p on p.id = ref.pid
+  where public.is_admin()
+  order by f.size_bytes desc
+$$;
+revoke all on function public.portal_files() from public, anon;
+grant execute on function public.portal_files() to authenticated;
+
+-- Before the admin deletes a file, take it out of whatever points to it.
+create or replace function public.portal_file_forget(p_path text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare i int;
+begin
+  if not public.is_admin() then raise exception 'not admin'; end if;
+  delete from public.documents where storage_path = p_path;
+  update public.invoices set file_path = null where file_path = p_path;
+  update public.site_updates set photos = array_remove(photos, p_path) where p_path = any (photos);
+  update public.clients set logo_path = null where logo_path = p_path;
+  update public.projects set cover_path = null where cover_path = p_path;
+  -- submittals and RFIs keep their file names in step with their files
+  update public.submittals s set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select s2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.submittals s2, unnest(s2.files, s2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (s2.files) group by s2.id) x
+    where s.id = x.id;
+  update public.rfis r set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select r2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.rfis r2, unnest(r2.files, r2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (r2.files) group by r2.id) x
+    where r.id = x.id;
+end $$;
+revoke all on function public.portal_file_forget(text) from public, anon;
+grant execute on function public.portal_file_forget(text) to authenticated;
+
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

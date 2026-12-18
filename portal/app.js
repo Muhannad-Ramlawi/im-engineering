@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=32';
+import { STR } from './strings.js?v=33';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2101,6 +2101,92 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('p', { class: 'note', text: mode === 'client' ? T.chatLeadClient : T.chatLead }), listBox, form);
   }
 
+  // --- admin: every uploaded file, to clear space before the free 1 GB fills ----------
+  const sizeOr0 = n => (n ? fmtSize(n) : '0 KB');
+  async function tabStorage(panel) {
+    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    const { data, error } = await sb.rpc('portal_files');
+    if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
+    let files = data || [];
+    const coPick = select('client', [['', T.actAllCompanies]], sessionStorageGet('stc') || '');
+    const cos = [...new Map(files.filter(f => f.client_id).map(f => [f.client_id, f.client_name || '-'])).entries()];
+    cos.forEach(([id, name]) => coPick.append(h('option', { value: id, text: name })));
+    coPick.value = sessionStorageGet('stc') || '';
+    const places = Object.keys(T.fsPlaces);
+    const placePick = select('place', [['', T.actAllTypes], ...places.map(k => [k, T.fsPlaces[k]])], sessionStorageGet('stp') || '');
+    const sortPick = select('sort', [['size', T.fsSortSize], ['old', T.fsSortOld], ['new', T.fsSortNew]], sessionStorageGet('sts') || 'size');
+    const listBox = h('div');
+    const sumBox = h('div', { class: 'pstats' });
+    const note = h('p', { class: 'pmsg' });
+    const picked = new Set();
+    const delBtn = h('button', { class: 'btn red small', type: 'button', disabled: true });
+    const nameOf = f => f.path.split('/').pop().replace(/^\d{10,}-(\d+-)?/, '');
+    const shown = () => {
+      let list = files.filter(f => (!coPick.value || f.client_id === coPick.value) && (!placePick.value || f.place === placePick.value));
+      const by = sortPick.value;
+      list = list.slice().sort((a, b) => by === 'size' ? b.size_bytes - a.size_bytes
+        : by === 'old' ? String(a.uploaded_at).localeCompare(String(b.uploaded_at)) : String(b.uploaded_at).localeCompare(String(a.uploaded_at)));
+      return list;
+    };
+    const setDel = () => { delBtn.disabled = !picked.size; delBtn.textContent = `${T.fsDeletePicked} (${picked.size})`; };
+    const forget = async f => {
+      const r1 = await sb.rpc('portal_file_forget', { p_path: f.path });
+      if (r1.error) return false;
+      const r2 = await sb.storage.from(BUCKET).remove([f.path]);
+      return !r2.error;
+    };
+    const draw = () => {
+      const list = shown();
+      const total = list.reduce((a, f) => a + Number(f.size_bytes || 0), 0);
+      const all = files.reduce((a, f) => a + Number(f.size_bytes || 0), 0);
+      const unused = files.filter(f => f.place === 'unused');
+      clear(sumBox).append(...[[T.fsAll, sizeOr0(all)], [T.fsShown, `${list.length} · ${sizeOr0(total)}`],
+        [T.fsUnused, `${unused.length} · ${sizeOr0(unused.reduce((a, f) => a + Number(f.size_bytes || 0), 0))}`, unused.length > 0]]
+        .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v }))));
+      const rows = list.map(f => {
+        const box = h('input', { type: 'checkbox', 'aria-label': nameOf(f) });
+        box.checked = picked.has(f.path);
+        box.addEventListener('change', () => { if (box.checked) picked.add(f.path); else picked.delete(f.path); setDel(); });
+        const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
+        dl.addEventListener('click', () => download({ storage_path: f.path, file_name: nameOf(f) }, dl));
+        return h('tr', null,
+          h('td', null, box),
+          h('td', null, h('b', { dir: 'ltr', text: nameOf(f) }), h('small', { dir: 'ltr', text: f.path })),
+          h('td', { class: 'num', dir: 'ltr', text: fmtSize(Number(f.size_bytes) || 1) }),
+          h('td', { text: fmtDate(f.uploaded_at) }),
+          h('td', { text: f.client_name || (f.place === 'team_files' ? T.fsTeam : '-') }),
+          h('td', null, pill(f.place === 'unused' ? 'overdue' : 'in_progress', T.fsPlaces[f.place] || f.place),
+            f.item_title ? h('small', { text: f.item_title }) : null, f.project_name ? h('small', { text: f.project_name }) : null,
+            f.uploaded_by ? h('small', { dir: 'ltr', text: f.uploaded_by }) : null),
+          h('td', { class: 'acts' }, dl, h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async e => {
+            if (!win.confirm(T.fsConfirmOne.replace('{name}', nameOf(f)).replace('{where}', T.fsPlaces[f.place] || f.place))) return;
+            e.currentTarget.disabled = true;
+            if (!(await forget(f))) { e.currentTarget.disabled = false; return msg(note, T.failed); }
+            files = files.filter(x => x.path !== f.path); picked.delete(f.path); setDel(); draw();
+            msg(note, T.fsDeleted.replace('{n}', '1'), true);
+          } })));
+      });
+      clear(listBox).append(table(['', T.fsFile, T.fsSize, T.fsDate, T.colCompany, T.fsWhere, ''], rows, T.fsEmpty));
+    };
+    delBtn.addEventListener('click', async () => {
+      const list = files.filter(f => picked.has(f.path));
+      if (!list.length || !win.confirm(T.fsConfirmMany.replace('{n}', String(list.length)))) return;
+      delBtn.disabled = true; msg(note, T.fsDeleting, true);
+      let done = 0;
+      for (const f of list) { if (await forget(f)) { done++; files = files.filter(x => x.path !== f.path); picked.delete(f.path); } }
+      setDel(); draw();
+      msg(note, done === list.length ? T.fsDeleted.replace('{n}', String(done)) : T.failed, done === list.length);
+    });
+    const pickAll = h('button', { class: 'btn line small', type: 'button', text: T.fsPickShown, onclick: () => { shown().forEach(f => picked.add(f.path)); setDel(); draw(); } });
+    const pickNone = h('button', { class: 'btn line small', type: 'button', text: T.fsPickNone, onclick: () => { picked.clear(); setDel(); draw(); } });
+    [[coPick, 'stc'], [placePick, 'stp'], [sortPick, 'sts']].forEach(([el, k]) => el.addEventListener('change', () => { sessionStorageSet(k, el.value); draw(); }));
+    setDel();
+    clear(panel).append(storageBlock(true), section(T.fsTitle, h('p', { class: 'note', text: T.fsLead }), sumBox,
+      h('div', { class: 'row3 pnoprint' }, field(T.colCompany, coPick), field(T.fsWhere, placePick), field(T.fsSort, sortPick)),
+      h('div', { class: 'pdracts pnoprint' }, pickAll, pickNone, delBtn), note, listBox));
+    draw();
+  }
+
   // --- admin: who added, changed or removed what, and when ----------------------------
   async function tabActivity(panel) {
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
@@ -2316,7 +2402,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const isAdmin = me.role === 'admin';
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
-    if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts], ['activity', T.tabActivity]);
+    if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts], ['storage', T.tabStorage], ['activity', T.tabActivity]);
     tabs.push(['notes', T.tabNotes], ['settings', T.tabSettings]);
     let newEnq = 0;
     let unread = 0;
@@ -2348,7 +2434,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
-      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : tabAccounts(panel));
+      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();
