@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=31';
+import { STR } from './strings.js?v=32';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -617,6 +617,29 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return wrap;
   }
 
+  // Admin only: one switch for every portal email, and whether email is set up at all
+  function emailSwitchBlock() {
+    const note = h('p', { class: 'pmsg' });
+    const box = h('input', { type: 'checkbox', name: 'all_email', disabled: true });
+    const state = h('p', { class: 'note' });
+    box.addEventListener('change', async () => {
+      box.disabled = true; msg(note, '');
+      const { error } = await sb.rpc('portal_set_config', { p_email_alerts: box.checked });
+      box.disabled = false;
+      if (error) { box.checked = !box.checked; return msg(note, T.setFail); }
+      msg(note, box.checked ? T.allEmailOn : T.allEmailOff, true);
+    });
+    const steps = h('ol', { class: 'psteps', hidden: true }, T.emailSteps.map(t => h('li', { text: t })));
+    Promise.all([sb.from('portal_config').select('email_alerts').maybeSingle(), sb.rpc('portal_email_ready')]).then(([c, ready]) => {
+      if (c && !c.error && c.data) { box.checked = c.data.email_alerts !== false; box.disabled = false; }
+      const ok = ready && !ready.error && ready.data === true;
+      state.textContent = ok ? T.emailReady : T.emailNotReady;
+      steps.hidden = ok;
+    }, () => {});
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.allEmailTitle }), h('p', { class: 'note', text: T.allEmailLead }),
+      h('label', { class: 'pcheck' }, box, T.allEmailBox), note, state, steps);
+  }
+
   async function tabSettings(panel, me) {
     const emailNote = h('p', { class: 'pmsg' });
     const box = h('input', { type: 'checkbox', name: 'email_alerts', disabled: true });
@@ -654,6 +677,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       passBlock(),
       h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
         h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
+      me.role === 'admin' ? emailSwitchBlock() : null,
       me.role === 'admin' ? storageBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
@@ -789,12 +813,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       by(sb.from('data_requests').select('*')).order('created_at', { ascending: false }),
       by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false }),
       by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
-    const [pr, ms] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
-      by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })]);
+    const [pr, ms, rf, mg] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
+      by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }),
+      by(sb.from('rfis').select('*')).order('created_at', { ascending: false }),
+      by(sb.from('messages').select('*')).order('created_at', { ascending: false }).limit(1000)]);
     return { milestones: (ms && !ms.error && ms.data) || [], work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
       comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [],
       updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [],
-      projects: (pr && !pr.error && pr.data) || [] };
+      projects: (pr && !pr.error && pr.data) || [], rfis: (rf && !rf.error && rf.data) || [],
+      messages: ((mg && !mg.error && mg.data) || []).reverse() };
   }
 
   // --- projects: a company can have several; the page shows one or all of them ---------
@@ -832,7 +859,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const ids = new Set(invoices.map(i => i.id));
     return Object.assign({}, data, { work: data.work.filter(mine), invoices, payments: data.payments.filter(x => ids.has(x.invoice_id)),
       docs: data.docs.filter(mine), requests: data.requests.filter(mine), dataRequests: data.dataRequests.filter(mine),
-      updates: data.updates.filter(mine), submittals: data.submittals.filter(mine), milestones: data.milestones.filter(mine) });
+      updates: data.updates.filter(mine), submittals: data.submittals.filter(mine), milestones: data.milestones.filter(mine),
+      rfis: data.rfis.filter(mine), messages: data.messages.filter(x => x.kind !== 'chat' || !x.project_id || mine(x)) });
   }
   function projPicker(key, onchange) {
     if (!PROJ.list.length) return null;
@@ -1855,7 +1883,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           mode === 'team' && sm.submitted_by ? ` · ${T.sbBy}: ${sm.submitted_by}` : ''),
         sm.note ? h('p', { class: 'pdrdetails', text: sm.note }) : null,
         files.length ? h('div', { class: 'pdrfilesbox' }, h('b', { text: T.sbFiles }), h('ul', { class: 'pdrfiles' }, files)) : null,
-        review, acts, note);
+        review, acts, note, threadBox('submittal', sm, data.messages, reload));
       return card;
     });
   }
@@ -1892,6 +1920,218 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     canEdit ? opener(`+ ${T.sbAdd}`, submittalForm(cid, reload)) : null,
     data.submittals.length ? h('div', { class: 'pdrlist' }, submittalCards(data, mode, reload, canEdit))
       : h('p', { class: 'pempty', text: mode === 'client' ? T.sbEmptyClient : T.sbEmpty }));
+
+  // --- questions under a submittal or an RFI, open to both sides ----------------------
+  function msgList(list, mineSide) {
+    return h('ul', { class: 'pthread' }, list.map(m => h('li', { class: (m.from_client ? 'client' : 'team') + (m.from_client === mineSide ? ' mine' : '') },
+      h('div', { class: 'meta' }, h('b', { text: m.author_name || m.author_email || '' }),
+        ` · ${m.from_client ? T.fromClient : T.fromTeam} · ${fmtWhen(m.created_at)}`),
+      h('p', { text: m.body }))));
+  }
+  function threadBox(kind, item, all, reload) {
+    const list = (all || []).filter(m => m.kind === kind && m.item_id === item.id);
+    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.thPh });
+    const note = h('p', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn red small', type: 'submit', text: T.send });
+    const body = h('div', { class: 'pcomments pthreadbox' },
+      list.length ? msgList(list, isClientView) : h('p', { class: 'note', text: T.thEmpty }),
+      h('form', { class: 'pform slim pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        if (!text.value.trim()) return msg(note, T.required);
+        btn.disabled = true;
+        const { error } = await sb.from('messages').insert({ client_id: item.client_id, kind, item_id: item.id, body: text.value.trim() });
+        btn.disabled = false;
+        if (error) return msg(note, T.failed);
+        sessionStorageSet(`th:${item.id}`, '1');
+        reload();
+      } }, h('label', null, T.thAsk, text), btn, note));
+    const open = sessionStorageGet(`th:${item.id}`) === '1';
+    body.hidden = !open;
+    const toggle = h('button', { class: 'linkbtn pnoprint', type: 'button', text: `${T.thTitle} (${list.length})`, onclick: () => {
+      body.hidden = !body.hidden; sessionStorageSet(`th:${item.id}`, body.hidden ? '' : '1');
+    } });
+    return h('div', { class: 'pthreadwrap' }, toggle, body);
+  }
+  let isClientView = false;
+
+  // --- RFIs: a question either side raises on a project and the other side answers ---
+  async function uploadRfiFiles(cid, list, note) {
+    const paths = [];
+    for (let i = 0; i < list.length; i++) {
+      const f = await lighter(list[i]);
+      const path = `clients/${cid}/rfis/${Date.now()}-${i + 1}-${safeName(f.name)}`;
+      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+      if (up.error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return null; }
+      paths.push(path);
+    }
+    return paths;
+  }
+  function rfiForm(cid, reload) {
+    const pickF = h('input', { type: 'file', name: 'files', multiple: true });
+    return simpleForm(T.rfiAdd, [
+      field(T.rfiSubject, h('input', { name: 'subject', maxlength: '200', required: true })),
+      field(T.rfiQuestion, h('textarea', { name: 'question', rows: '4', maxlength: '4000', required: true })),
+      field(T.rfiDue, h('input', { name: 'due_date', type: 'date' })),
+      field(T.rfiFiles, pickF, T.sbFilesHint),
+      projField()
+    ], async (f, note) => {
+      const list = [...(pickF.files || [])];
+      if (!val(f, 'subject') || !val(f, 'question')) { msg(note, T.required); return false; }
+      if (!checkSubmittalFiles(list, note)) return false;
+      let paths = [];
+      if (list.length) { msg(note, T.sbSending, true); paths = await uploadRfiFiles(cid, list, note); if (!paths) return false; }
+      const { error } = await sb.from('rfis').insert({ client_id: cid, subject: val(f, 'subject'), question: val(f, 'question'),
+        due_date: val(f, 'due_date') || null, files: paths, file_names: list.map(x => x.name), ...projRec(f) });
+      if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
+      msg(note, '');
+      reload();
+      return true;
+    }, T.rfiSend);
+  }
+  const rfiStatePill = r => pill(r.status === 'closed' ? 'approved' : r.status === 'answered' ? 'in_progress' : 'r-new', T.rfiStatus[r.status] || r.status);
+  // does this RFI wait on the person looking at it?
+  const rfiWaitsOn = (r, mode) => r.status === 'open' && (mode === 'client' ? !r.from_client : r.from_client);
+  function rfiCards(data, mode, reload, canAct) {
+    return data.rfis.map(r => {
+      const note = h('p', { class: 'pmsg' });
+      const files = (r.files || []).map((path, i) => {
+        const d = { storage_path: path, file_name: (r.file_names || [])[i] || path.split('/').pop() };
+        const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
+        dl.addEventListener('click', () => download(d, dl));
+        return h('li', null, h('span', { dir: 'ltr', text: d.file_name }), dl);
+      });
+      // who answers: the side that did not ask
+      const mayAnswer = r.status !== 'closed' && (mode === 'client' ? !r.from_client : canAct && r.from_client);
+      const mayClose = r.status !== 'closed' && (mode === 'client' ? r.from_client : canAct);
+      const answerBox = r.answer ? h('div', { class: 'psbreview' }, h('b', { text: T.rfiAnswer }),
+        h('p', { class: 'pmsgtext', text: r.answer }),
+        h('small', { text: `${r.answered_at ? fmtWhen(r.answered_at) : ''}${mode === 'team' && r.answered_by ? ` · ${r.answered_by}` : ''}` })) : null;
+      let answerForm = null;
+      if (mayAnswer) {
+        const text = h('textarea', { rows: '3', maxlength: '4000' });
+        text.value = r.answer || '';
+        const btn = h('button', { class: 'btn red small', type: 'button', text: r.answer ? T.rfiUpdateAnswer : T.rfiSendAnswer });
+        btn.addEventListener('click', async () => {
+          if (!text.value.trim()) return msg(note, T.required);
+          btn.disabled = true;
+          const { error } = await sb.from('rfis').update({ answer: text.value.trim() }).eq('id', r.id);
+          btn.disabled = false;
+          if (error) return msg(note, T.failed);
+          reload();
+        });
+        answerForm = h('div', { class: 'pdracts pnoprint' }, h('label', { class: 'pdrwrite' }, r.answer ? T.rfiChangeAnswer : T.rfiYourAnswer, text), btn);
+      }
+      const acts = h('div', { class: 'pdracts pnoprint' },
+        mayClose ? h('button', { class: 'btn line small', type: 'button', text: T.rfiClose, onclick: async () => {
+          const { error } = await sb.from('rfis').update({ status: 'closed' }).eq('id', r.id);
+          if (error) return msg(note, T.failed);
+          reload();
+        } }) : null,
+        r.status === 'closed' && canAct ? h('button', { class: 'btn line small', type: 'button', text: T.rfiReopen, onclick: async () => {
+          const { error } = await sb.from('rfis').update({ status: r.answer ? 'answered' : 'open' }).eq('id', r.id);
+          if (error) return msg(note, T.failed);
+          reload();
+        } }) : null,
+        canAct ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemove)) return;
+          const { error } = await sb.from('rfis').delete().eq('id', r.id);
+          if (error) return msg(note, T.failed);
+          if ((r.files || []).length) await sb.storage.from(BUCKET).remove(r.files);
+          reload();
+        } }) : null);
+      const late = r.status === 'open' && r.due_date && r.due_date < today();
+      return h('article', { class: `pdr prfi ${r.status}` + (rfiWaitsOn(r, mode) ? ' waiting' : '') },
+        h('div', { class: 'pdrhead' },
+          h('h3', null, h('span', { class: 'psbref', dir: 'ltr', text: `${r.ref || 'RFI'} ` }), r.subject, projTag(r.project_id)),
+          rfiStatePill(r)),
+        h('p', { class: 'note' }, `${r.from_client ? T.rfiFromClient : T.rfiFromTeam}${r.asked_name ? ` (${r.asked_name})` : ''} · ${fmtDate(r.created_at)}`,
+          r.due_date ? h('span', { class: late ? 'pdue' : null, text: ` · ${T.rfiDueShort}: ${fmtDate(r.due_date)}` }) : null),
+        h('p', { class: 'pdrdetails', text: r.question }),
+        files.length ? h('div', { class: 'pdrfilesbox' }, h('b', { text: T.sbFiles }), h('ul', { class: 'pdrfiles' }, files)) : null,
+        answerBox, answerForm, acts, note, threadBox('rfi', r, data.messages, reload));
+    });
+  }
+  const rfiSection = (data, mode, reload, cid, canAct) => h('section', { class: 'psec' },
+    h('h2', { text: T.rfiTitle }), h('p', { class: 'note', text: mode === 'client' ? T.rfiLeadClient : T.rfiLead }),
+    canAct || mode === 'client' ? opener(`+ ${T.rfiAdd}`, rfiForm(cid, reload)) : null,
+    data.rfis.length ? h('div', { class: 'pdrlist' }, rfiCards(data, mode, reload, canAct))
+      : h('p', { class: 'pempty', text: T.rfiEmpty }));
+
+  // --- Messages: a chat between a company and the team members on it -----------------
+  function chatSection(data, mode, cid, reload) {
+    const listBox = h('div', { class: 'pchat' });
+    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.chatPh });
+    const note = h('p', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
+    let shown = data.messages.filter(m => m.kind === 'chat');
+    const paint = () => {
+      const atEnd = listBox.scrollHeight - listBox.scrollTop - listBox.clientHeight < 40;
+      clear(listBox).append(shown.length ? msgList(shown, mode === 'client') : h('p', { class: 'pempty', text: T.chatEmpty }));
+      if (atEnd || !listBox.dataset.done) { listBox.scrollTop = listBox.scrollHeight; listBox.dataset.done = '1'; }
+    };
+    // new messages show up while the tab is open
+    let timer = 0;
+    const later = ms => { win.clearTimeout(timer); timer = win.setTimeout(refresh, ms); };
+    const refresh = async () => {
+      if (!listBox.isConnected) return;
+      let q = sb.from('messages').select('*').eq('kind', 'chat').order('created_at', { ascending: false }).limit(300);
+      if (cid) q = q.eq('client_id', cid);
+      const { data: rows, error } = await q;
+      if (!error && rows) {
+        const list = rows.reverse().filter(m => !PROJ.cur || !m.project_id || m.project_id === PROJ.cur);
+        if (list.length !== shown.length || (list.length && list[list.length - 1].id !== shown[shown.length - 1].id)) { shown = list; paint(); }
+      }
+      later(doc.hidden ? 60000 : 15000);
+    };
+    const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      if (!text.value.trim()) return msg(note, T.required);
+      btn.disabled = true;
+      const { error } = await sb.from('messages').insert({ client_id: cid, kind: 'chat', body: text.value.trim(), ...projRec(form) });
+      btn.disabled = false;
+      if (error) return msg(note, T.failed);
+      text.value = ''; msg(note, '');
+      listBox.dataset.done = '';
+      win.clearTimeout(timer); refresh();
+    } }, h('label', null, T.chatWrite, text), PROJ.list.length ? projField() : null, btn, note);
+    text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+    win.setTimeout(paint, 0);
+    later(15000);
+    return h('section', { class: 'psec' }, h('h2', { text: T.chatTitle }),
+      h('p', { class: 'note', text: mode === 'client' ? T.chatLeadClient : T.chatLead }), listBox, form);
+  }
+
+  // --- admin: who added, changed or removed what, and when ----------------------------
+  async function tabActivity(panel) {
+    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    let clients = [];
+    try { clients = await getClients(); } catch (e) { /* names are optional */ }
+    const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
+    const coPick = select('client', [['', T.actAllCompanies], ...clients.map(c => [c.id, (AR && c.name_ar) || c.name])], sessionStorageGet('actc') || '');
+    const types = Object.keys(T.actTypes);
+    const typePick = select('type', [['', T.actAllTypes], ...types.map(k => [k, T.actTypes[k]])], sessionStorageGet('actt') || '');
+    const listBox = h('div');
+    const load = async () => {
+      clear(listBox).append(h('p', { class: 'pempty', text: T.loading }));
+      let q = sb.from('activity_log').select('*').order('at', { ascending: false }).limit(300);
+      if (coPick.value) q = q.eq('client_id', coPick.value);
+      if (typePick.value) q = q.eq('item_type', typePick.value);
+      const { data, error } = await q;
+      if (error) return clear(listBox).append(h('p', { class: 'pmsg err', text: T.loadFail }));
+      const rows = (data || []).map(a => h('tr', null,
+        h('td', { text: fmtWhen(a.at) }),
+        h('td', null, h('span', { dir: 'ltr', text: a.actor || T.actSystem })),
+        h('td', null, pill(a.action === 'insert' ? 'approved' : a.action === 'delete' ? 'declined' : 'in_progress', T.actActions[a.action] || a.action)),
+        h('td', null, h('b', { text: T.actTypes[a.item_type] || a.item_type }), a.title ? h('small', { text: a.title }) : null),
+        h('td', { text: a.client_id ? coName(a.client_id) || '-' : '-' })));
+      clear(listBox).append(table([T.actWhen, T.actWho, T.actWhat, T.actItem, T.colCompany], rows, T.actEmpty));
+    };
+    coPick.addEventListener('change', () => { sessionStorageSet('actc', coPick.value); load(); });
+    typePick.addEventListener('change', () => { sessionStorageSet('actt', typePick.value); load(); });
+    clear(panel).append(section(T.actTitle, h('p', { class: 'note', text: T.actLead }),
+      h('div', { class: 'row2 pnoprint' }, field(T.colCompany, coPick), field(T.actType, typePick)), listBox));
+    load();
+  }
 
   // --- admin: money across every company ----------------------------------------
   async function tabMoney(panel, goTab) {
@@ -1988,6 +2228,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   async function viewClient(me) {
+    isClientView = true;
     const reloadClient = () => viewClient(me);
     const company = (AR && me.client_name_ar) || me.client_name || '';
     const body = h('div');
@@ -2006,9 +2247,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let waiting = 0;
     let toReview = 0;
     const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
-      ['submittals', T.tabSubmittals], ['data', T.drTab],
-      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['notes', T.tabNotes], ['settings', T.tabSettings]];
-    const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})` : t);
+      ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['data', T.drTab],
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ['notes', T.tabNotes], ['settings', T.tabSettings]];
+    let rfiWait = 0;
+    const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})`
+      : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : t);
     let current = wantNotes() ? 'notes' : sessionStorageGet('ct') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     let unread = 0;
@@ -2023,6 +2266,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const draw = () => {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
+      rfiWait = data.rfis.filter(r => rfiWaitsOn(r, 'client')).length;
       drawBar();
       clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
       if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
@@ -2045,6 +2289,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty))]
         : current === 'updates' ? [updatesSection(data, false, reloadClient, null, T.updatesEmptyClient)]
         : current === 'submittals' ? [submittalsSection(data, 'client', reloadClient, null, false)]
+        : current === 'rfis' ? [rfiSection(data, 'client', reloadClient, me.client_id, false)]
+        : current === 'chat' ? [chatSection(data, 'client', me.client_id, reloadClient)]
         : current === 'data' ? [
           section(T.drClientTitle, h('p', { class: 'note', text: T.drClientLead }),
             data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(data, 'client', reloadClient))
@@ -2066,10 +2312,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- team view -------------------------------------------------------------
   async function viewStaff(me) {
+    isClientView = false;
     const isAdmin = me.role === 'admin';
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
-    if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts]);
+    if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts], ['activity', T.tabActivity]);
     tabs.push(['notes', T.tabNotes], ['settings', T.tabSettings]);
     let newEnq = 0;
     let unread = 0;
@@ -2101,7 +2348,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
-      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : tabAccounts(panel));
+      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();
@@ -2226,14 +2473,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       let data = scopeData(all, PROJ.cur);
       const sub = h('div', { class: 'ppanel' });
       const subs = [['overview', T.subOverview], ['projects', T.projTitle], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
-        ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle]];
+        ['rfis', T.tabRfis], ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle], ['chat', T.tabChat]];
       let cur = sessionStorageGet('pcs') || 'overview';
       if (!subs.some(x => x[0] === cur)) cur = 'overview';
       const subBar = h('div', { class: 'ptabs psubtabs pnoprint', role: 'tablist' });
       const label = (k, t) => {
         const n = k === 'data' ? data.dataRequests.filter(r => r.status === 'submitted').length
           : k === 'jobs' ? data.requests.filter(r => r.status === 'new').length
-          : k === 'submittals' ? data.submittals.filter(x => x.status === 'revise' || x.status === 'rejected').length : 0;
+          : k === 'submittals' ? data.submittals.filter(x => x.status === 'revise' || x.status === 'rejected').length
+          : k === 'rfis' ? data.rfis.filter(r => rfiWaitsOn(r, 'team')).length : 0;
         return n ? `${t} (${n})` : t;
       };
       const head = h('div');
@@ -2270,6 +2518,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)) : null]
           : cur === 'updates' ? [updatesSection(data, can.work, load, cid, T.updatesEmpty)]
           : cur === 'submittals' ? [submittalsSection(data, 'team', load, cid, can.work)]
+          : cur === 'rfis' ? [rfiSection(data, 'team', load, cid, can.work)]
+          : cur === 'chat' ? [chatSection(data, 'team', cid, load)]
           : cur === 'data' ? [
             section(T.drTitle, h('div', { class: 'pgrid' },
               data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(Object.assign({}, data, { canEdit: can.requests }), 'team', load))

@@ -940,6 +940,11 @@ begin
     end if;
   end if;
   if current_setting('portal.noemail', true) = 'on' then return; end if;
+  -- the admin can switch all portal emails off in Settings
+  begin
+    if exists (select 1 from public.portal_config where id and not email_alerts) then return; end if;
+  exception when others then null;
+  end;
   begin
     select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
   exception when others then
@@ -1317,6 +1322,331 @@ as $$
 $$;
 revoke all on function public.portal_me(), public.portal_access_list() from public, anon;
 grant execute on function public.portal_me(), public.portal_access_list() to authenticated;
+
+
+-- 4h. RFIs, messages, the activity log and the email switch -------------------------
+-- RFIs: a question on a project that either side can raise and the other side answers.
+create table if not exists public.rfis (
+  id           uuid primary key default gen_random_uuid(),
+  client_id    uuid not null references public.clients(id) on delete cascade,
+  project_id   uuid,
+  ref          text,
+  subject      text not null check (length(trim(subject)) between 1 and 200),
+  question     text not null check (length(trim(question)) between 1 and 4000),
+  files        text[] not null default '{}' check (cardinality(files) <= 10),
+  file_names   text[] not null default '{}' check (cardinality(file_names) <= 10),
+  due_date     date,
+  from_client  boolean not null default false,
+  asked_by     text default lower(auth.jwt() ->> 'email'),
+  asked_name   text,
+  status       text not null default 'open' check (status in ('open', 'answered', 'closed')),
+  answer       text check (answer is null or length(answer) <= 4000),
+  answered_by  text,
+  answered_at  timestamptz,
+  created_at   timestamptz not null default now(),
+  unique (id, client_id),
+  foreign key (project_id, client_id) references public.projects (id, client_id) on delete set null (project_id)
+);
+create index if not exists rfis_client_idx on public.rfis (client_id, created_at desc);
+
+-- who is asking, a numbered reference per company, and what each side may change
+create or replace function public.rfi_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := lower(auth.jwt() ->> 'email');
+  my_role text := public.portal_role();
+begin
+  if tg_op = 'INSERT' then
+    new.from_client := (my_role = 'client');
+    new.asked_by := me;
+    new.asked_name := (select full_name from public.portal_access where email = me);
+    new.status := 'open'; new.answer := null; new.answered_by := null; new.answered_at := null;
+    perform pg_advisory_xact_lock(hashtext('rfi:' || new.client_id::text));
+    new.ref := 'RFI-' || lpad((coalesce((select max(nullif(regexp_replace(r.ref, '\D', '', 'g'), '')::int)
+                 from public.rfis r where r.client_id = new.client_id), 0) + 1)::text, 3, '0');
+    return new;
+  end if;
+  -- the company, the reference, who asked and when never change
+  new.client_id := old.client_id; new.ref := old.ref; new.from_client := old.from_client;
+  new.asked_by := old.asked_by; new.asked_name := old.asked_name; new.created_at := old.created_at;
+  if my_role = 'client' then
+    -- a client answers questions from the team, and may close their own
+    if old.from_client then
+      new.subject := old.subject; new.question := old.question; new.files := old.files; new.file_names := old.file_names;
+      new.due_date := old.due_date; new.project_id := old.project_id;
+      new.answer := old.answer; new.answered_by := old.answered_by; new.answered_at := old.answered_at;
+      if new.status not in ('open', 'closed') then new.status := old.status; end if;
+    else
+      new.subject := old.subject; new.question := old.question; new.files := old.files; new.file_names := old.file_names;
+      new.due_date := old.due_date; new.project_id := old.project_id;
+      if new.status = 'closed' then new.status := old.status; end if;
+    end if;
+  end if;
+  if new.answer is distinct from old.answer then
+    new.answered_by := me; new.answered_at := now();
+    if new.answer is not null and new.status = 'open' then new.status := 'answered'; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists rfis_check on public.rfis;
+create trigger rfis_check before insert or update on public.rfis for each row execute function public.rfi_check();
+
+alter table public.rfis enable row level security;
+revoke all on public.rfis from anon;
+grant select, insert, update, delete on public.rfis to authenticated;
+drop policy if exists rfis_read on public.rfis;
+drop policy if exists rfis_add on public.rfis;
+drop policy if exists rfis_change on public.rfis;
+drop policy if exists rfis_remove on public.rfis;
+drop policy if exists rfis_by_project on public.rfis;
+create policy rfis_read on public.rfis for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy rfis_add on public.rfis for insert to authenticated
+  with check (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id());
+create policy rfis_change on public.rfis for update to authenticated
+  using (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id())
+  with check (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id());
+create policy rfis_remove on public.rfis for delete to authenticated
+  using (public.staff_can(client_id::text, 'work'));
+create policy rfis_by_project on public.rfis as restrictive for all to authenticated
+  using (public.project_ok(client_id, project_id)) with check (public.project_ok(client_id, project_id));
+
+-- RFI files sit in clients/<company id>/rfis/; both sides may add them
+drop policy if exists portal_files_rfis on storage.objects;
+create policy portal_files_rfis on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'rfis'
+              and (public.staff_can((storage.foldername(name))[2], 'view')
+                   or (storage.foldername(name))[2] = public.my_client_id()::text));
+
+-- Messages: the chat between a company and its team, and the question threads under
+-- each submittal and RFI. A message can be read by whoever can see what it belongs to.
+create table if not exists public.messages (
+  id           uuid primary key default gen_random_uuid(),
+  client_id    uuid not null references public.clients(id) on delete cascade,
+  project_id   uuid,
+  kind         text not null default 'chat' check (kind in ('chat', 'submittal', 'rfi')),
+  item_id      uuid,
+  body         text not null check (length(trim(body)) between 1 and 4000),
+  from_client  boolean not null default false,
+  author_email text default lower(auth.jwt() ->> 'email'),
+  author_name  text,
+  created_at   timestamptz not null default now(),
+  check ((kind = 'chat') = (item_id is null)),
+  foreign key (project_id, client_id) references public.projects (id, client_id) on delete set null (project_id)
+);
+create index if not exists messages_client_idx on public.messages (client_id, created_at);
+create index if not exists messages_item_idx on public.messages (item_id);
+
+create or replace function public.message_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare me text := lower(auth.jwt() ->> 'email');
+begin
+  new.author_email := me;
+  new.author_name := (select full_name from public.portal_access where email = me);
+  new.from_client := (public.portal_role() = 'client');
+  new.created_at := now();
+  -- a thread message takes its company and project from what it is about
+  if new.kind = 'submittal' then
+    select client_id, project_id into new.client_id, new.project_id from public.submittals where id = new.item_id;
+  elsif new.kind = 'rfi' then
+    select client_id, project_id into new.client_id, new.project_id from public.rfis where id = new.item_id;
+  end if;
+  if new.client_id is null then raise exception 'not found'; end if;
+  return new;
+end $$;
+drop trigger if exists messages_check on public.messages;
+create trigger messages_check before insert on public.messages for each row execute function public.message_check();
+
+alter table public.messages enable row level security;
+revoke all on public.messages from anon;
+grant select, insert, delete on public.messages to authenticated;
+drop policy if exists messages_read on public.messages;
+drop policy if exists messages_add on public.messages;
+drop policy if exists messages_remove on public.messages;
+drop policy if exists messages_by_project on public.messages;
+create policy messages_read on public.messages for select to authenticated
+  using (case kind
+    when 'chat' then public.staff_can(client_id::text, 'view') or client_id = public.my_client_id()
+    when 'submittal' then exists (select 1 from public.submittals s where s.id = item_id)
+    when 'rfi' then exists (select 1 from public.rfis r where r.id = item_id)
+    else false end);
+create policy messages_add on public.messages for insert to authenticated
+  with check (case kind
+    when 'chat' then public.staff_can(client_id::text, 'view') or client_id = public.my_client_id()
+    when 'submittal' then exists (select 1 from public.submittals s where s.id = item_id)
+    when 'rfi' then exists (select 1 from public.rfis r where r.id = item_id)
+    else false end);
+create policy messages_remove on public.messages for delete to authenticated
+  using (public.is_admin() or (author_email = lower(auth.jwt() ->> 'email') and created_at > now() - interval '15 minutes'));
+create policy messages_by_project on public.messages as restrictive for all to authenticated
+  using (public.project_ok(client_id, project_id)) with check (public.project_ok(client_id, project_id));
+
+-- files and notifications for these
+create or replace function public.file_ok(path text)
+returns boolean language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  cid uuid;
+begin
+  if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
+  cid := split_part(path, '/', 2)::uuid;
+  if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
+                 where x.client_id = cid and a.role <> 'admin') then return true; end if;
+  return exists (select 1 from public.clients c where c.id = cid and c.logo_path = path)
+      or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
+                 where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
+      or exists (select 1 from public.invoices i where i.file_path = path and public.project_ok(i.client_id, i.project_id))
+      or exists (select 1 from public.site_updates u where path = any (u.photos) and public.project_ok(u.client_id, u.project_id))
+      or exists (select 1 from public.submittals s where path = any (s.files) and public.project_ok(s.client_id, s.project_id))
+      or exists (select 1 from public.rfis f where path = any (f.files) and public.project_ok(f.client_id, f.project_id))
+      or exists (select 1 from public.projects p where p.cover_path = path and public.project_ok(p.client_id, p.id));
+end $$;
+
+create or replace function public.portal_alert2()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  co text;
+  t text;
+  who text;
+begin
+  perform set_config('portal.noemail', 'off', true);
+  perform set_config('portal.cid', new.client_id::text, true);
+  select name into co from public.clients where id = new.client_id;
+  if tg_table_name = 'rfis' then
+    perform set_config('portal.sec', 'rfis', true);
+    t := new.ref || ': ' || new.subject;
+    if tg_op = 'INSERT' then
+      if new.from_client then
+        perform public.portal_email(public.team_emails(new.client_id, new.project_id),
+          co || ' sent an RFI', co || ' raised an RFI in the portal.', t || ': ' || left(new.question, 400));
+      else
+        perform public.portal_email(public.client_emails(new.client_id, new.project_id),
+          'New RFI from IM Engineering', 'IM Engineering sent you an RFI to answer in the portal, under RFIs.', t || ': ' || left(new.question, 400));
+      end if;
+    elsif new.answer is distinct from old.answer and new.answer is not null then
+      if new.from_client then
+        perform public.portal_email(public.client_emails(new.client_id, new.project_id),
+          'IM Engineering answered your RFI', 'IM Engineering answered your RFI in the portal.', t || ': ' || left(new.answer, 400));
+      else
+        perform public.portal_email(public.team_emails(new.client_id, new.project_id),
+          co || ' answered an RFI', co || ' answered an RFI in the portal.', t || ': ' || left(new.answer, 400));
+      end if;
+    end if;
+  elsif tg_table_name = 'messages' then
+    perform set_config('portal.sec', case new.kind when 'chat' then 'chat' when 'rfi' then 'rfis' else 'submittals' end, true);
+    if new.kind = 'submittal' then select coalesce(ref || ' ', '') || title into t from public.submittals where id = new.item_id;
+    elsif new.kind = 'rfi' then select ref || ': ' || subject into t from public.rfis where id = new.item_id; end if;
+    who := coalesce(new.author_name, new.author_email);
+    if new.from_client then
+      perform public.portal_email(public.team_emails(new.client_id, new.project_id),
+        case new.kind when 'chat' then 'New message from ' || co else co || ' asked about ' || coalesce(t, 'an item') end,
+        who || ' (' || co || ') wrote in the portal.', left(new.body, 500));
+    else
+      -- the team's own other members do not need a copy of the team's messages
+      perform public.portal_email(public.client_emails(new.client_id, new.project_id),
+        case new.kind when 'chat' then 'New message from IM Engineering' else 'IM Engineering replied about ' || coalesce(t, 'an item') end,
+        who || ' from IM Engineering wrote in the portal.', left(new.body, 500));
+    end if;
+  end if;
+  return null;
+exception when others then
+  raise warning 'portal alert skipped: %', sqlerrm;
+  return null;
+end $$;
+drop trigger if exists rfis_alert on public.rfis;
+create trigger rfis_alert after insert or update on public.rfis for each row execute function public.portal_alert2();
+drop trigger if exists messages_alert on public.messages;
+create trigger messages_alert after insert on public.messages for each row execute function public.portal_alert2();
+revoke all on function public.portal_alert2(), public.rfi_check(), public.message_check() from public, anon, authenticated;
+
+-- The activity log: who added, changed or removed what, and when. Only the admin reads it.
+create table if not exists public.activity_log (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  actor      text,
+  action     text not null,
+  item_type  text not null,
+  item_id    text,
+  client_id  uuid,
+  title      text
+);
+create index if not exists activity_log_at_idx on public.activity_log (at desc);
+create index if not exists activity_log_client_idx on public.activity_log (client_id, at desc);
+alter table public.activity_log enable row level security;
+revoke all on public.activity_log from anon, authenticated;
+grant select on public.activity_log to authenticated;
+drop policy if exists activity_admin on public.activity_log;
+create policy activity_admin on public.activity_log for select to authenticated using (public.is_admin());
+
+create or replace function public.log_activity()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  r jsonb := to_jsonb(coalesce(new, old));
+  o jsonb := case when tg_op = 'UPDATE' then to_jsonb(old) else null end;
+begin
+  -- an edit that changes nothing a person would notice is not logged
+  if tg_op = 'UPDATE' and (r - 'updated_at' - 'last_seen') = (o - 'updated_at' - 'last_seen') then return null; end if;
+  insert into public.activity_log (actor, action, item_type, item_id, client_id, title)
+  values (lower(auth.jwt() ->> 'email'), lower(tg_op), tg_table_name, coalesce(r ->> 'id', r ->> 'email'),
+          case when tg_table_name = 'clients' then nullif(r ->> 'id', '')::uuid else nullif(r ->> 'client_id', '')::uuid end,
+          left(coalesce(r ->> 'title', r ->> 'subject', r ->> 'name', r ->> 'invoice_no', r ->> 'email',
+                        r ->> 'reference', r ->> 'body', r ->> 'amount'), 200));
+  if random() < 0.01 then delete from public.activity_log where at < now() - interval '365 days'; end if;
+  return null;
+exception when others then
+  return null;
+end $$;
+revoke all on function public.log_activity() from public, anon, authenticated;
+do $$
+declare t text;
+begin
+  foreach t in array array['clients', 'portal_access', 'projects', 'work_items', 'invoices', 'payments', 'documents',
+                           'site_updates', 'submittals', 'data_requests', 'client_requests', 'milestones', 'rfis',
+                           'client_contacts', 'messages', 'access_projects', 'staff_clients'] loop
+    execute format('drop trigger if exists %I on public.%I', t || '_log', t);
+    execute format('create trigger %I after insert or update or delete on public.%I for each row execute function public.log_activity()', t || '_log', t);
+  end loop;
+end $$;
+
+-- One switch for all portal emails, in the admin's Settings; each person still has their own.
+create table if not exists public.portal_config (
+  id           boolean primary key default true check (id),
+  email_alerts boolean not null default true,
+  updated_at   timestamptz not null default now()
+);
+insert into public.portal_config (id) values (true) on conflict (id) do nothing;
+alter table public.portal_config enable row level security;
+revoke all on public.portal_config from anon, authenticated;
+grant select on public.portal_config to authenticated;
+drop policy if exists config_read on public.portal_config;
+create policy config_read on public.portal_config for select to authenticated using (true);
+
+create or replace function public.portal_set_config(p_email_alerts boolean)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then raise exception 'not admin'; end if;
+  update public.portal_config set email_alerts = coalesce(p_email_alerts, true), updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_config(boolean) from public, anon;
+grant execute on function public.portal_set_config(boolean) to authenticated;
+
+-- For the admin's Settings: whether a Resend key is saved, so emails can go out (the key itself is never shown).
+create or replace function public.portal_email_ready()
+returns boolean language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then return null; end if;
+  return exists (select 1 from vault.decrypted_secrets where name = 'resend_api_key' and coalesce(decrypted_secret, '') <> '');
+exception when others then
+  return false;
+end $$;
+revoke all on function public.portal_email_ready() from public, anon;
+grant execute on function public.portal_email_ready() to authenticated;
 
 
 -- 5. First admin -----------------------------------------------------------------

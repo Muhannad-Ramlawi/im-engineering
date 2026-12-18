@@ -352,3 +352,16 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .pprojgroup{margin:6px 0 10px}
 .pprojgroup .psubhead{display:block;font-weight:600;font-size:14px;margin:8px 0 4px}
 .psubcheck{padding-inline-start:4px}
+/* questions under submittals and RFIs, and the chat */
+.pthreadwrap{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.pthread{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.pthread li{max-width:85%;padding:8px 12px;border-radius:10px;background:var(--mist)}
+.pthread li.mine{align-self:flex-end;background:var(--pink)}
+.pthread li .meta{font-size:12px;color:var(--soft)}
+.pthread li p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.pchat{max-height:60vh;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:#fff}
+.pchatform{margin-top:12px}
+.pdr.waiting{border-inline-start:4px solid var(--red)}
+.pdue{color:var(--red);font-weight:600}
+.psteps{margin:6px 0 0;padding-inline-start:20px;font-size:14px;color:var(--soft)}
+.psteps li{margin:4px 0}
