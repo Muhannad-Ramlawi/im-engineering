@@ -341,3 +341,8 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .pbarline.ok i{background:#2e8b57}.pbarline.warn i{background:#e0a100}.pbarline.full i{background:var(--red)}
 .pstorecard{background:var(--mist);border-radius:6px;padding:16px 20px;margin:0 0 24px}
 .pstorecard h3{margin:0 0 4px}
+.ppw{position:relative;display:block}
+.ppw input{width:100%;padding-inline-end:46px}
+.ppweye{position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);width:38px;height:38px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--soft);cursor:pointer}
+.ppweye:hover,.ppweye[aria-pressed=true]{color:var(--red)}
+.ppweye:focus-visible{outline:2px solid var(--red);outline-offset:1px}

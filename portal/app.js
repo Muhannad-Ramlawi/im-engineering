@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=29';
+import { STR } from './strings.js?v=30';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -23,8 +23,30 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       root.style.setProperty('--ptabh', `${main ? Math.round(main.getBoundingClientRect().height) : 0}px`);
     };
     let queued = false;
+    // an eye button on every password box, to show or hide what is typed
+    const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+    const EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17.4 17.4 0 0 0 2 12s3.6 7 10 7a9.9 9.9 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+    const addEyes = () => {
+      for (const inp of root.querySelectorAll('input[type=password]:not([data-pw])')) {
+        inp.dataset.pw = '1';
+        const wrap = doc.createElement('span'); wrap.className = 'ppw';
+        const btn = doc.createElement('button');
+        btn.type = 'button'; btn.className = 'ppweye'; btn.innerHTML = EYE;
+        btn.setAttribute('aria-label', T.showPass); btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', () => {
+          const show = inp.type === 'password';
+          inp.type = show ? 'text' : 'password';
+          btn.innerHTML = show ? EYE_OFF : EYE;
+          btn.setAttribute('aria-label', show ? T.hidePass : T.showPass); btn.setAttribute('aria-pressed', String(show));
+          inp.focus();
+        });
+        // hide it again when the form is sent, so the browser saves it as a password
+        if (inp.form) inp.form.addEventListener('submit', () => { if (inp.type === 'text') btn.click(); }, true);
+        inp.replaceWith(wrap); wrap.append(inp, btn);
+      }
+    };
     const centre = () => {
-      queued = false; setTop();
+      queued = false; setTop(); addEyes();
       for (const bar of root.querySelectorAll('.ptabs')) {
         const on = bar.querySelector('[aria-selected=true]');
         if (!on || bar.dataset.on === on.textContent) continue;
@@ -190,7 +212,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // It is cleared when the form is sent, after a day, and when the person signs out.
   const DRAFT_KEY = 'im-portal-drafts';
   const DRAFT_DAY = 24 * 3600 * 1000;
-  const draftSkip = el => !el.name || el.disabled || ['password', 'file', 'hidden', 'submit', 'button'].includes(el.type);
+  const draftSkip = el => !el.name || el.disabled || (el.dataset && el.dataset.pw) || ['password', 'file', 'hidden', 'submit', 'button'].includes(el.type);
   const readDrafts = () => {
     try {
       const all = JSON.parse(win.localStorage.getItem(DRAFT_KEY) || '{}');
@@ -509,21 +531,28 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // The Settings tab: email alerts on or off, notifications on this device, Biometric Sign-in on this device.
   function passBlock() {
     const note = h('p', { class: 'pmsg' });
+    const p0 = h('input', { type: 'password', name: 'pw_current', autocomplete: 'current-password', dir: 'ltr' });
     const p1 = h('input', { type: 'password', name: 'pw_new', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
     const p2 = h('input', { type: 'password', name: 'pw_again', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
     const btn = h('button', { class: 'btn line small', type: 'submit', text: T.savePass });
     return h('div', { class: 'psetblock' }, h('h3', { text: T.setPwTitle }), h('p', { class: 'note', text: T.setPwLead }),
       h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
         e.preventDefault();
+        if (!p0.value) return msg(note, T.passNeedCurrent);
         if (p1.value.length < 8) return msg(note, T.passShort);
         if (p1.value !== p2.value) return msg(note, T.passMismatch);
+        if (p1.value === p0.value) return msg(note, T.passSame);
         btn.disabled = true;
+        // the current password has to be right before it can be changed
+        const email = (curSession && curSession.user && curSession.user.email) || '';
+        const check = await sb.auth.signInWithPassword({ email, password: p0.value });
+        if (check.error) { btn.disabled = false; return msg(note, T.passWrongCurrent); }
         const { error } = await sb.auth.updateUser({ password: p1.value });
         btn.disabled = false;
         if (error) return msg(note, passErr(error));
-        p1.value = ''; p2.value = '';
+        p0.value = ''; p1.value = ''; p2.value = '';
         msg(note, T.passSaved, true);
-      } }, field(T.newPass, p1), field(T.newPass2, p2), btn, note));
+      } }, field(T.curPass, p0), field(T.newPass, p1), field(T.newPass2, p2), btn, note));
   }
 
   // --- welcome tour: a few short cards on someone's first sign-in on a device -----------

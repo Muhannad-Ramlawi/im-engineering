@@ -1,6 +1,6 @@
 // IM Engineering portal app: keeps the portal's own pages on the device so the app opens fast
 // and still shows its sign-in page without a connection. Account data (Supabase) is never stored here.
-const CACHE = 'im-portal-v27';
+const CACHE = 'im-portal-v28';
 const OK_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', () => self.skipWaiting());
