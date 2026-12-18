@@ -1817,6 +1817,389 @@ revoke all on function public.portal_file_forget(text) from public, anon;
 grant execute on function public.portal_file_forget(text) to authenticated;
 
 
+-- 4k. Variation orders and the snag list ----------------------------------------------
+-- Variation orders: the team raises a change to the scope with its cost and time, and the
+-- client approves or rejects it. Only those who see fees see variations; adding one needs
+-- the right to add invoices and payments.
+create table if not exists public.variations (
+  id             uuid primary key default gen_random_uuid(),
+  client_id      uuid not null references public.clients(id) on delete cascade,
+  project_id     uuid,
+  ref            text,
+  title          text not null check (length(trim(title)) between 1 and 200),
+  description    text check (description is null or length(description) <= 4000),
+  amount         numeric(14, 2),
+  currency       text not null default 'EGP' check (currency in ('EGP', 'SAR', 'USD')),
+  days           integer check (days is null or days between -3650 and 3650),
+  files          text[] not null default '{}' check (cardinality(files) <= 10),
+  file_names     text[] not null default '{}' check (cardinality(file_names) <= 10),
+  status         text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'withdrawn')),
+  client_comment text check (client_comment is null or length(client_comment) <= 4000),
+  decided_by     text,
+  decided_at     timestamptz,
+  raised_by      text default lower(auth.jwt() ->> 'email'),
+  created_at     timestamptz not null default now(),
+  unique (id, client_id),
+  foreign key (project_id, client_id) references public.projects (id, client_id) on delete set null (project_id)
+);
+create index if not exists variations_client_idx on public.variations (client_id, created_at desc);
+
+create or replace function public.variation_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := lower(auth.jwt() ->> 'email');
+begin
+  if tg_op = 'INSERT' then
+    new.raised_by := me; new.status := 'pending'; new.client_comment := null; new.decided_by := null; new.decided_at := null;
+    perform pg_advisory_xact_lock(hashtext('vo:' || new.client_id::text));
+    new.ref := 'VO-' || lpad((coalesce((select max(nullif(regexp_replace(v.ref, '\D', '', 'g'), '')::int)
+                 from public.variations v where v.client_id = new.client_id), 0) + 1)::text, 3, '0');
+    return new;
+  end if;
+  new.client_id := old.client_id; new.ref := old.ref; new.raised_by := old.raised_by; new.created_at := old.created_at;
+  if public.portal_role() = 'client' then
+    -- a client only approves or rejects a pending variation, with a comment
+    new.title := old.title; new.description := old.description; new.amount := old.amount; new.currency := old.currency;
+    new.days := old.days; new.files := old.files; new.file_names := old.file_names; new.project_id := old.project_id;
+    if old.status <> 'pending' or new.status not in ('approved', 'rejected') then
+      raise exception 'only a pending variation can be approved or rejected';
+    end if;
+  end if;
+  if new.status is distinct from old.status then
+    if new.status in ('approved', 'rejected') then new.decided_by := me; new.decided_at := now();
+    else new.decided_by := null; new.decided_at := null; end if;
+  else
+    new.decided_by := old.decided_by; new.decided_at := old.decided_at;
+  end if;
+  return new;
+end $$;
+drop trigger if exists variations_check on public.variations;
+create trigger variations_check before insert or update on public.variations for each row execute function public.variation_check();
+
+alter table public.variations enable row level security;
+revoke all on public.variations from anon;
+grant select, insert, update, delete on public.variations to authenticated;
+drop policy if exists variations_read on public.variations;
+drop policy if exists variations_add on public.variations;
+drop policy if exists variations_change on public.variations;
+drop policy if exists variations_remove on public.variations;
+drop policy if exists variations_by_project on public.variations;
+create policy variations_read on public.variations for select to authenticated
+  using (public.staff_can(client_id::text, 'money') or client_id = public.my_client_id());
+create policy variations_add on public.variations for insert to authenticated
+  with check (public.staff_can(client_id::text, 'finance'));
+create policy variations_change on public.variations for update to authenticated
+  using (public.staff_can(client_id::text, 'finance') or client_id = public.my_client_id())
+  with check (public.staff_can(client_id::text, 'finance') or client_id = public.my_client_id());
+create policy variations_remove on public.variations for delete to authenticated
+  using (public.staff_can(client_id::text, 'finance'));
+create policy variations_by_project on public.variations as restrictive for all to authenticated
+  using (public.project_ok(client_id, project_id)) with check (public.project_ok(client_id, project_id));
+
+-- Snag list: defects to fix, with photos. Both sides add them; the team marks them fixed;
+-- either side closes a fixed one, or reopens it.
+create table if not exists public.snags (
+  id           uuid primary key default gen_random_uuid(),
+  client_id    uuid not null references public.clients(id) on delete cascade,
+  project_id   uuid,
+  ref          text,
+  title        text not null check (length(trim(title)) between 1 and 200),
+  location     text check (location is null or length(location) <= 200),
+  details      text check (details is null or length(details) <= 4000),
+  photos       text[] not null default '{}' check (cardinality(photos) <= 10),
+  priority     text not null default 'medium' check (priority in ('low', 'medium', 'high')),
+  assigned_to  text check (assigned_to is null or length(assigned_to) <= 200),
+  due_date     date,
+  status       text not null default 'open' check (status in ('open', 'fixed', 'closed')),
+  from_client  boolean not null default false,
+  raised_by    text default lower(auth.jwt() ->> 'email'),
+  raised_name  text,
+  fixed_at     timestamptz,
+  closed_at    timestamptz,
+  created_at   timestamptz not null default now(),
+  unique (id, client_id),
+  foreign key (project_id, client_id) references public.projects (id, client_id) on delete set null (project_id)
+);
+create index if not exists snags_client_idx on public.snags (client_id, created_at desc);
+
+create or replace function public.snag_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := lower(auth.jwt() ->> 'email');
+  is_client boolean := (public.portal_role() = 'client');
+begin
+  if tg_op = 'INSERT' then
+    new.from_client := is_client; new.raised_by := me;
+    new.raised_name := (select case when role in ('admin', 'moderator') then 'Admin' else full_name end from public.portal_access where email = me);
+    new.status := 'open'; new.fixed_at := null; new.closed_at := null;
+    if is_client then new.assigned_to := null; end if;
+    perform pg_advisory_xact_lock(hashtext('snag:' || new.client_id::text));
+    new.ref := 'SN-' || lpad((coalesce((select max(nullif(regexp_replace(x.ref, '\D', '', 'g'), '')::int)
+                 from public.snags x where x.client_id = new.client_id), 0) + 1)::text, 3, '0');
+    return new;
+  end if;
+  new.client_id := old.client_id; new.ref := old.ref; new.from_client := old.from_client;
+  new.raised_by := old.raised_by; new.raised_name := old.raised_name; new.created_at := old.created_at;
+  if is_client then
+    -- a client may edit a snag they raised while it is open, and close or reopen a fixed one
+    if not (old.from_client and old.status = 'open') then
+      new.title := old.title; new.location := old.location; new.details := old.details; new.photos := old.photos;
+      new.priority := old.priority; new.project_id := old.project_id;
+    end if;
+    new.assigned_to := old.assigned_to; new.due_date := old.due_date;
+    if new.status is distinct from old.status and not (old.status = 'fixed' and new.status in ('open', 'closed')) then
+      new.status := old.status;
+    end if;
+  end if;
+  if new.status is distinct from old.status then
+    if new.status = 'fixed' then new.fixed_at := now(); new.closed_at := null;
+    elsif new.status = 'closed' then new.closed_at := now();
+    else new.fixed_at := null; new.closed_at := null; end if;
+  else
+    new.fixed_at := old.fixed_at; new.closed_at := old.closed_at;
+  end if;
+  return new;
+end $$;
+drop trigger if exists snags_check on public.snags;
+create trigger snags_check before insert or update on public.snags for each row execute function public.snag_check();
+
+alter table public.snags enable row level security;
+revoke all on public.snags from anon;
+grant select, insert, update, delete on public.snags to authenticated;
+drop policy if exists snags_read on public.snags;
+drop policy if exists snags_add on public.snags;
+drop policy if exists snags_change on public.snags;
+drop policy if exists snags_remove on public.snags;
+drop policy if exists snags_by_project on public.snags;
+create policy snags_read on public.snags for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy snags_add on public.snags for insert to authenticated
+  with check (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id());
+create policy snags_change on public.snags for update to authenticated
+  using (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id())
+  with check (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id());
+create policy snags_remove on public.snags for delete to authenticated
+  using (public.staff_can(client_id::text, 'work') or (client_id = public.my_client_id() and from_client and status = 'open'));
+create policy snags_by_project on public.snags as restrictive for all to authenticated
+  using (public.project_ok(client_id, project_id)) with check (public.project_ok(client_id, project_id));
+
+-- their files: clients/<company id>/variations/ (team only) and clients/<company id>/snags/ (both sides)
+drop policy if exists portal_files_variations on storage.objects;
+create policy portal_files_variations on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'variations'
+              and public.staff_can((storage.foldername(name))[2], 'finance'));
+drop policy if exists portal_files_snags on storage.objects;
+create policy portal_files_snags on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'snags'
+              and (public.staff_can((storage.foldername(name))[2], 'view')
+                   or (storage.foldername(name))[2] = public.my_client_id()::text));
+
+-- someone limited to some projects reads only these items' files
+create or replace function public.file_ok(path text)
+returns boolean language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  cid uuid;
+begin
+  if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
+  cid := split_part(path, '/', 2)::uuid;
+  -- variation files only for those who see fees
+  if split_part(path, '/', 3) = 'variations' and not (public.staff_can(cid::text, 'money') or cid = public.my_client_id()) then
+    return false;
+  end if;
+  if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
+                 where x.client_id = cid and a.role not in ('admin', 'moderator')) then return true; end if;
+  return exists (select 1 from public.clients c where c.id = cid and c.logo_path = path)
+      or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
+                 where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
+      or exists (select 1 from public.invoices i where i.file_path = path and public.project_ok(i.client_id, i.project_id))
+      or exists (select 1 from public.site_updates u where path = any (u.photos) and public.project_ok(u.client_id, u.project_id))
+      or exists (select 1 from public.submittals s where path = any (s.files) and public.project_ok(s.client_id, s.project_id))
+      or exists (select 1 from public.rfis f where path = any (f.files) and public.project_ok(f.client_id, f.project_id))
+      or exists (select 1 from public.variations v where path = any (v.files) and public.project_ok(v.client_id, v.project_id))
+      or exists (select 1 from public.snags g where path = any (g.photos) and public.project_ok(g.client_id, g.project_id))
+      or exists (select 1 from public.projects p where p.cover_path = path and public.project_ok(p.client_id, p.id));
+end $$;
+
+-- notifications for variations and snags
+create or replace function public.portal_alert3()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  co text;
+  t text := new.ref || ': ' || new.title;
+begin
+  perform set_config('portal.noemail', 'off', true);
+  perform set_config('portal.cid', new.client_id::text, true);
+  select name into co from public.clients where id = new.client_id;
+  if tg_table_name = 'variations' then
+    perform set_config('portal.sec', 'variations', true);
+    if tg_op = 'INSERT' then
+      perform public.portal_email(public.client_emails(new.client_id, new.project_id),
+        'New variation order from IM Engineering', 'IM Engineering sent a variation order for your approval, under Variations.', t);
+    elsif new.status is distinct from old.status and new.status in ('approved', 'rejected') then
+      -- only team members who see fees hear about variations
+      perform public.portal_email((select array_agg(e) from unnest(public.team_emails(new.client_id, new.project_id)) e
+                                   join public.portal_access a on a.email = e where a.role in ('admin', 'moderator') or a.can_money),
+        co || ' ' || new.status || ' ' || new.ref, co || ' ' || new.status || ' a variation order in the portal.',
+        t || coalesce(': ' || left(new.client_comment, 400), ''));
+    end if;
+  else
+    perform set_config('portal.sec', 'snags', true);
+    if tg_op = 'INSERT' then
+      if new.from_client then
+        perform public.portal_email(public.team_emails(new.client_id, new.project_id),
+          co || ' added a snag', co || ' added a snag to fix in the portal.', t || coalesce(' (' || new.location || ')', ''));
+      else
+        perform public.portal_email(public.client_emails(new.client_id, new.project_id),
+          'New snag from IM Engineering', 'IM Engineering added a snag to your list in the portal.', t || coalesce(' (' || new.location || ')', ''));
+      end if;
+    elsif new.status is distinct from old.status then
+      if new.status = 'fixed' then
+        perform public.portal_email(public.client_emails(new.client_id, new.project_id),
+          'Snag fixed: ' || new.ref, 'IM Engineering marked a snag as fixed. You can check it and close it in the portal.', t);
+      elsif public.portal_role() = 'client' then
+        perform public.portal_email(public.team_emails(new.client_id, new.project_id),
+          co || case when new.status = 'closed' then ' closed ' else ' reopened ' end || new.ref,
+          co || case when new.status = 'closed' then ' closed a snag in the portal.' else ' reopened a snag in the portal.' end, t);
+      end if;
+    end if;
+  end if;
+  return null;
+exception when others then
+  raise warning 'portal alert skipped: %', sqlerrm;
+  return null;
+end $$;
+drop trigger if exists variations_alert on public.variations;
+create trigger variations_alert after insert or update on public.variations for each row execute function public.portal_alert3();
+drop trigger if exists snags_alert on public.snags;
+create trigger snags_alert after insert or update on public.snags for each row execute function public.portal_alert3();
+revoke all on function public.portal_alert3(), public.variation_check(), public.snag_check() from public, anon, authenticated;
+drop trigger if exists variations_log on public.variations;
+create trigger variations_log after insert or update or delete on public.variations for each row execute function public.log_activity();
+drop trigger if exists snags_log on public.snags;
+create trigger snags_log after insert or update or delete on public.snags for each row execute function public.log_activity();
+
+-- the admin's Storage tab knows these files too
+create or replace function public.portal_files()
+returns table (path text, size_bytes bigint, uploaded_at timestamptz, client_id uuid, client_name text,
+               place text, item_title text, item_date timestamptz, project_name text, uploaded_by text)
+language sql stable security definer set search_path = ''
+as $$
+  with f as (
+    select o.name as path, coalesce((o.metadata ->> 'size')::bigint, 0) as size_bytes, o.created_at as uploaded_at,
+           case when split_part(o.name, '/', 1) = 'clients' and split_part(o.name, '/', 2) ~ '^[0-9a-f-]{36}$'
+                then split_part(o.name, '/', 2)::uuid end as cid
+    from storage.objects o where o.bucket_id = 'portal'
+  )
+  select f.path, f.size_bytes, f.uploaded_at, f.cid, c.name,
+         coalesce(ref.place, case when f.path like 'internal/%' then 'team_files' else 'unused' end),
+         ref.title, ref.at, p.name, ref.who
+  from f
+  left join public.clients c on c.id = f.cid
+  left join lateral (
+    select * from (
+      select case when d.request_id is not null then 'data_request' when d.category = 'contract' then 'contract'
+                  when d.area = 'internal' then 'team_files' else 'files' end as place,
+             d.title, d.created_at as at, d.project_id as pid, d.uploaded_by as who, 1 as k
+        from public.documents d where d.storage_path = f.path
+      union all select 'invoice', i.invoice_no, i.created_at, i.project_id, null, 2 from public.invoices i where i.file_path = f.path
+      union all select 'site_update', u.title, u.created_at, u.project_id, u.posted_by, 3 from public.site_updates u where f.path = any (u.photos)
+      union all select 'submittal', coalesce(s.ref || ' ', '') || s.title, s.created_at, s.project_id, s.submitted_by, 4 from public.submittals s where f.path = any (s.files)
+      union all select 'rfi', r.ref || ' ' || r.subject, r.created_at, r.project_id, r.asked_by, 5 from public.rfis r where f.path = any (r.files)
+      union all select 'variation', v.ref || ' ' || v.title, v.created_at, v.project_id, v.raised_by, 6 from public.variations v where f.path = any (v.files)
+      union all select 'snag', g.ref || ' ' || g.title, g.created_at, g.project_id, g.raised_by, 7 from public.snags g where f.path = any (g.photos)
+      union all select 'logo', cl.name, null, null, null, 8 from public.clients cl where cl.logo_path = f.path
+      union all select 'project_cover', pr.name, pr.created_at, pr.id, null, 9 from public.projects pr where pr.cover_path = f.path
+    ) x order by k limit 1
+  ) ref on true
+  left join public.projects p on p.id = ref.pid
+  where public.is_manager()
+  order by f.size_bytes desc
+$$;
+revoke all on function public.portal_files() from public, anon;
+grant execute on function public.portal_files() to authenticated;
+
+create or replace function public.portal_file_forget(p_path text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_manager() then raise exception 'not admin'; end if;
+  delete from public.documents where storage_path = p_path;
+  update public.invoices set file_path = null where file_path = p_path;
+  update public.site_updates set photos = array_remove(photos, p_path) where p_path = any (photos);
+  update public.snags set photos = array_remove(photos, p_path) where p_path = any (photos);
+  update public.clients set logo_path = null where logo_path = p_path;
+  update public.projects set cover_path = null where cover_path = p_path;
+  -- submittals, RFIs and variations keep their file names in step with their files
+  update public.submittals s set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select s2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.submittals s2, unnest(s2.files, s2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (s2.files) group by s2.id) x
+    where s.id = x.id;
+  update public.rfis r set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select r2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.rfis r2, unnest(r2.files, r2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (r2.files) group by r2.id) x
+    where r.id = x.id;
+  update public.variations v set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select v2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.variations v2, unnest(v2.files, v2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (v2.files) group by v2.id) x
+    where v.id = x.id;
+end $$;
+revoke all on function public.portal_file_forget(text) from public, anon;
+grant execute on function public.portal_file_forget(text) to authenticated;
+
+-- Search: one box over what the signed-in person can already see. It runs as that person,
+-- so the same rules decide what it finds.
+create or replace function public.portal_search(q text)
+returns table (kind text, id text, client_id uuid, project_id uuid, title text, snippet text, at timestamptz)
+language sql stable security invoker set search_path = ''
+as $$
+  with w as (select '%' || replace(replace(replace(trim(q), '\', '\\'), '%', '\%'), '_', '\_') || '%' as p
+             where length(trim(coalesce(q, ''))) >= 2)
+  select * from (
+    select case when d.category = 'contract' then 'contract' else 'file' end, d.id::text, d.client_id, d.project_id, d.title,
+           coalesce(d.file_name, left(d.body, 160)), d.created_at
+      from public.documents d, w where d.area = 'client' and d.request_id is null and (d.title ilike w.p or d.file_name ilike w.p or d.body ilike w.p)
+    union all select 'team_file', d.id::text, null, null, d.title, coalesce(d.file_name, left(d.body, 160)), d.created_at
+      from public.documents d, w where d.area = 'internal' and (d.title ilike w.p or d.file_name ilike w.p or d.body ilike w.p)
+    union all select 'rfi', r.id::text, r.client_id, r.project_id, r.ref || ' ' || r.subject, left(coalesce(r.question, ''), 160), r.created_at
+      from public.rfis r, w where r.ref ilike w.p or r.subject ilike w.p or r.question ilike w.p or r.answer ilike w.p
+    union all select 'submittal', s.id::text, s.client_id, s.project_id, coalesce(s.ref || ' ', '') || s.title, left(coalesce(s.note, ''), 160), s.created_at
+      from public.submittals s, w where s.ref ilike w.p or s.title ilike w.p or s.note ilike w.p or s.client_comment ilike w.p
+    union all select 'invoice', i.id::text, i.client_id, i.project_id, i.invoice_no, left(coalesce(i.description, ''), 160), i.created_at
+      from public.invoices i, w where i.invoice_no ilike w.p or i.description ilike w.p
+    union all select 'variation', v.id::text, v.client_id, v.project_id, v.ref || ' ' || v.title, left(coalesce(v.description, ''), 160), v.created_at
+      from public.variations v, w where v.ref ilike w.p or v.title ilike w.p or v.description ilike w.p
+    union all select 'snag', g.id::text, g.client_id, g.project_id, g.ref || ' ' || g.title, left(concat_ws(' · ', g.location, g.details), 160), g.created_at
+      from public.snags g, w where g.ref ilike w.p or g.title ilike w.p or g.location ilike w.p or g.details ilike w.p
+    union all select 'update', u.id::text, u.client_id, u.project_id, u.title, left(coalesce(u.note, ''), 160), u.created_at
+      from public.site_updates u, w where u.title ilike w.p or u.note ilike w.p
+    union all select 'work', k.id::text, k.client_id, k.project_id, k.title, left(coalesce(k.details, ''), 160), k.created_at
+      from public.work_items k, w where k.title ilike w.p or k.details ilike w.p
+    union all select 'data', x.id::text, x.client_id, x.project_id, x.title, left(coalesce(x.details, ''), 160), x.created_at
+      from public.data_requests x, w where x.title ilike w.p or x.details ilike w.p
+    union all select 'job', j.id::text, j.client_id, j.project_id, j.title, left(coalesce(j.details, ''), 160), j.created_at
+      from public.client_requests j, w where j.title ilike w.p or j.details ilike w.p
+    union all select 'message', m.id::text, m.client_id, m.project_id, coalesce(m.author_name, m.author_email), left(m.body, 160), m.created_at
+      from public.messages m, w where m.kind = 'chat' and m.body ilike w.p
+    union all select 'teamchat', t.id::text, null, null, t.author_email, left(t.body, 160), t.created_at
+      from public.team_messages t, w where t.body ilike w.p
+  ) r (kind, id, client_id, project_id, title, snippet, at)
+  order by at desc
+  limit 80
+$$;
+revoke all on function public.portal_search(text) from public, anon;
+grant execute on function public.portal_search(text) to authenticated;
+
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

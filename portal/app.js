@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=37';
+import { STR } from './strings.js?v=38';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -815,6 +815,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       by(sb.from('data_requests').select('*')).order('created_at', { ascending: false }),
       by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false }),
       by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
+    const [vo, sn] = await Promise.all([by(sb.from('variations').select('*')).order('created_at', { ascending: false }),
+      by(sb.from('snags').select('*')).order('created_at', { ascending: false })]);
     const [pr, ms, rf, mg] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
       by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }),
       by(sb.from('rfis').select('*')).order('created_at', { ascending: false }),
@@ -823,6 +825,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [],
       updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [],
       projects: (pr && !pr.error && pr.data) || [], rfis: (rf && !rf.error && rf.data) || [],
+      variations: (vo && !vo.error && vo.data) || [], snags: (sn && !sn.error && sn.data) || [],
       messages: ((mg && !mg.error && mg.data) || []).reverse() };
   }
 
@@ -862,7 +865,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return Object.assign({}, data, { work: data.work.filter(mine), invoices, payments: data.payments.filter(x => ids.has(x.invoice_id)),
       docs: data.docs.filter(mine), requests: data.requests.filter(mine), dataRequests: data.dataRequests.filter(mine),
       updates: data.updates.filter(mine), submittals: data.submittals.filter(mine), milestones: data.milestones.filter(mine),
-      rfis: data.rfis.filter(mine), messages: data.messages.filter(x => x.kind !== 'chat' || !x.project_id || mine(x)) });
+      rfis: data.rfis.filter(mine), variations: data.variations.filter(mine), snags: data.snags.filter(mine), messages: data.messages.filter(x => x.kind !== 'chat' || !x.project_id || mine(x)) });
   }
   function projPicker(key, onchange) {
     if (!PROJ.list.length) return null;
@@ -1923,6 +1926,253 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     data.submittals.length ? h('div', { class: 'pdrlist' }, submittalCards(data, mode, reload, canEdit))
       : h('p', { class: 'pempty', text: mode === 'client' ? T.sbEmptyClient : T.sbEmpty }));
 
+  // --- Variation orders: a change to the scope with its cost and time, approved by the client
+  const fileList = (paths, names) => (paths || []).map((path, i) => {
+    const d = { storage_path: path, file_name: (names || [])[i] || path.split('/').pop() };
+    const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
+    dl.addEventListener('click', () => download(d, dl));
+    return h('li', null, h('span', { dir: 'ltr', text: d.file_name }), dl);
+  });
+  const signed = n => (Number(n) > 0 ? '+' : '') + fmtNum(n);
+  function voForm(cid, reload) {
+    const pickF = h('input', { type: 'file', name: 'files', multiple: true });
+    return simpleForm(T.voAdd, [
+      field(T.voTitleF, h('input', { name: 'title', maxlength: '200', required: true })),
+      field(T.voDesc, h('textarea', { name: 'description', rows: '4', maxlength: '4000' })),
+      h('div', { class: 'row3' },
+        field(T.voAmount, h('input', { name: 'amount', inputmode: 'decimal' }), T.voAmountHint),
+        field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP')),
+        field(T.voDays, h('input', { name: 'days', type: 'number', step: '1' }), T.voDaysHint)),
+      field(T.sbFiles, pickF, T.sbFilesHint),
+      projField()
+    ], async (f, note) => {
+      const list = [...(pickF.files || [])];
+      const amount = val(f, 'amount') ? num(val(f, 'amount')) : null;
+      const days = val(f, 'days') ? Math.round(Number(val(f, 'days'))) : null;
+      if (!val(f, 'title') || Number.isNaN(amount) || Number.isNaN(days)) { msg(note, T.required); return false; }
+      if (!checkSubmittalFiles(list, note)) return false;
+      let paths = [];
+      if (list.length) { msg(note, T.sbSending, true); paths = await uploadTo(cid, 'variations', list, note); if (!paths) return false; }
+      const { error } = await sb.from('variations').insert({ client_id: cid, title: val(f, 'title'), description: val(f, 'description') || null,
+        amount, currency: val(f, 'currency'), days, files: paths, file_names: list.map(x => x.name), ...projRec(f) });
+      if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
+      msg(note, '');
+      reload();
+      return true;
+    }, T.voSend);
+  }
+  const voPill = v => pill(v.status === 'approved' ? 'sb-approved' : v.status === 'rejected' ? 'sb-rejected' : v.status === 'withdrawn' ? 'cancelled' : 'sb-submitted',
+    T.voStatus[v.status] || v.status);
+  function voTotals(list) {
+    const ok = list.filter(v => v.status === 'approved');
+    if (!ok.length) return null;
+    const sums = new Map();
+    ok.forEach(v => { if (v.amount != null) sums.set(v.currency, (sums.get(v.currency) || 0) + Number(v.amount)); });
+    const days = ok.reduce((n, v) => n + (Number(v.days) || 0), 0);
+    return h('div', { class: 'pstats' },
+      h('div', null, h('span', { text: T.voApprovedCount }), h('b', { text: String(ok.length) })),
+      ...[...sums].map(([c, n]) => h('div', null, h('span', { text: T.voApprovedCost }), h('b', { text: `${signed(n)} ${curLabel(c)}` }))),
+      h('div', null, h('span', { text: T.voApprovedDays }), h('b', { text: `${signed(days)} ${T.voDaysUnit}` })));
+  }
+  function voCards(data, mode, reload, canAct) {
+    return data.variations.map(v => {
+      const note = h('p', { class: 'pmsg' });
+      const files = fileList(v.files, v.file_names);
+      const impact = [v.amount != null ? `${T.voCost}: ${signed(v.amount)} ${curLabel(v.currency)}` : null,
+        v.days != null ? `${T.voTime}: ${signed(v.days)} ${T.voDaysUnit}` : null].filter(Boolean).join(' · ');
+      let decide = null;
+      if (mode === 'client' && v.status === 'pending') {
+        const text = h('textarea', { rows: '2', maxlength: '4000', placeholder: T.voCommentPh });
+        const go = async status => {
+          if (status === 'rejected' && !text.value.trim()) return msg(note, T.voRejectWhy);
+          if (!win.confirm(status === 'approved' ? T.voConfirmApprove : T.voConfirmReject)) return;
+          const { error } = await sb.from('variations').update({ status, client_comment: text.value.trim() || null }).eq('id', v.id);
+          if (error) return msg(note, T.failed);
+          reload();
+        };
+        decide = h('div', { class: 'pdracts pnoprint' }, h('label', { class: 'pdrwrite' }, T.voYourComment, text),
+          h('button', { class: 'btn red small', type: 'button', text: T.voApprove, onclick: () => go('approved') }),
+          h('button', { class: 'btn line small', type: 'button', text: T.voReject, onclick: () => go('rejected') }));
+      }
+      const decision = (v.status === 'approved' || v.status === 'rejected') ? h('div', { class: 'psbreview' },
+        h('b', { text: v.status === 'approved' ? T.voApprovedOn : T.voRejectedOn }),
+        h('small', { text: ` ${v.decided_at ? fmtWhen(v.decided_at) : ''}${mode === 'team' && v.decided_by ? ` · ${v.decided_by}` : ''}` }),
+        v.client_comment ? h('p', { class: 'pmsgtext', text: v.client_comment }) : null) : null;
+      const acts = canAct ? h('div', { class: 'pdracts pnoprint' },
+        v.status === 'pending' ? h('button', { class: 'btn line small', type: 'button', text: T.voWithdraw, onclick: async () => {
+          const { error } = await sb.from('variations').update({ status: 'withdrawn' }).eq('id', v.id);
+          if (error) return msg(note, T.failed);
+          reload();
+        } }) : null,
+        v.status === 'withdrawn' ? h('button', { class: 'btn line small', type: 'button', text: T.voResend, onclick: async () => {
+          const { error } = await sb.from('variations').update({ status: 'pending' }).eq('id', v.id);
+          if (error) return msg(note, T.failed);
+          reload();
+        } }) : null,
+        h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemove)) return;
+          const { error } = await sb.from('variations').delete().eq('id', v.id);
+          if (error) return msg(note, T.failed);
+          if ((v.files || []).length) await sb.storage.from(BUCKET).remove(v.files);
+          reload();
+        } })) : null;
+      return h('article', { class: `pdr pvo ${v.status}` + (mode === 'client' && v.status === 'pending' ? ' waiting' : '') },
+        h('div', { class: 'pdrhead' },
+          h('h3', null, h('span', { class: 'psbref', dir: 'ltr', text: `${v.ref || 'VO'} ` }), v.title, projTag(v.project_id)), voPill(v)),
+        h('p', { class: 'note', text: `${T.voRaised} ${fmtDate(v.created_at)}` }),
+        impact ? h('p', { class: 'pvoimpact', text: impact }) : null,
+        v.description ? h('p', { class: 'pdrdetails', text: v.description }) : null,
+        files.length ? h('div', { class: 'pdrfilesbox' }, h('b', { text: T.sbFiles }), h('ul', { class: 'pdrfiles' }, files)) : null,
+        decision, decide, acts, note);
+    });
+  }
+  const voSection = (data, mode, reload, cid, canAct) => h('section', { class: 'psec' },
+    h('h2', { text: T.voTitle }), h('p', { class: 'note', text: mode === 'client' ? T.voLeadClient : T.voLead }),
+    voTotals(data.variations),
+    canAct ? opener(`+ ${T.voAdd}`, voForm(cid, reload)) : null,
+    data.variations.length ? h('div', { class: 'pdrlist' }, voCards(data, mode, reload, canAct))
+      : h('p', { class: 'pempty', text: mode === 'client' ? T.voEmptyClient : T.voEmpty }));
+
+  // --- Snag list: defects to fix, with photos, until both sides close them ------------
+  function snagForm(cid, reload, mode, s0) {
+    const pickF = h('input', { type: 'file', name: 'photos', multiple: true, accept: 'image/*' });
+    const e = s0 || {};
+    const fields = [
+      field(T.snTitleF, h('input', { name: 'title', maxlength: '200', required: true, value: e.title || '' })),
+      h('div', { class: 'row3' },
+        field(T.snLocation, h('input', { name: 'location', maxlength: '200', value: e.location || '' }), T.snLocationHint),
+        field(T.snPriority, select('priority', ['high', 'medium', 'low'].map(k => [k, T.snPriorities[k]]), e.priority || 'medium')),
+        mode === 'team' ? field(T.snDue, h('input', { name: 'due_date', type: 'date', value: e.due_date || '' })) : null),
+      mode === 'team' ? field(T.snAssigned, h('input', { name: 'assigned_to', maxlength: '200', value: e.assigned_to || '' }), T.snAssignedHint) : null,
+      field(T.snDetails, h('textarea', { name: 'details', rows: '3', maxlength: '4000' }, e.details || '')),
+      s0 ? null : field(T.snPhotos, pickF, T.snPhotosHint),
+      s0 ? null : projField()
+    ];
+    return simpleForm(s0 ? T.snEdit : T.snAdd, fields, async (f, note) => {
+      if (!val(f, 'title')) { msg(note, T.required); return false; }
+      const rec = { title: val(f, 'title'), location: val(f, 'location') || null, details: val(f, 'details') || null, priority: val(f, 'priority') };
+      if (mode === 'team') Object.assign(rec, { assigned_to: val(f, 'assigned_to') || null, due_date: val(f, 'due_date') || null });
+      if (s0) {
+        const { error } = await sb.from('snags').update(rec).eq('id', s0.id);
+        if (error) { msg(note, T.failed); return false; }
+        reload(); return true;
+      }
+      const list = [...(pickF.files || [])];
+      if (list.length > 10) { msg(note, T.sbTooMany); return false; }
+      if (list.some(x => !/^image\//.test(x.type || ''))) { msg(note, T.snOnlyPhotos); return false; }
+      let paths = [];
+      if (list.length) { msg(note, T.sbSending, true); paths = await uploadTo(cid, 'snags', list, note); if (!paths) return false; }
+      const { error } = await sb.from('snags').insert({ client_id: cid, ...rec, photos: paths, ...projRec(f) });
+      if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
+      msg(note, '');
+      reload();
+      return true;
+    }, s0 ? T.save : T.snSend);
+  }
+  const snPill = x => pill(x.status === 'closed' ? 'approved' : x.status === 'fixed' ? 'sb-submitted' : 'r-new', T.snStatus[x.status] || x.status);
+  // what waits on whom: the team fixes open snags, the client checks fixed ones
+  const snWaitsOn = (x, mode) => (mode === 'client' ? x.status === 'fixed' : x.status === 'open');
+  function snagCards(list, mode, reload, canAct) {
+    return list.map(x => {
+      const note = h('p', { class: 'pmsg' });
+      const set = status => async () => {
+        const { error } = await sb.from('snags').update({ status }).eq('id', x.id);
+        if (error) return msg(note, T.failed);
+        reload();
+      };
+      const mayEdit = mode === 'team' ? canAct : x.from_client && x.status === 'open';
+      const editBox = h('div', { class: 'pedit', hidden: true });
+      const acts = h('div', { class: 'pdracts pnoprint' },
+        mode === 'team' && canAct && x.status === 'open' ? h('button', { class: 'btn red small', type: 'button', text: T.snMarkFixed, onclick: set('fixed') }) : null,
+        x.status === 'fixed' && (mode === 'client' || canAct) ? h('button', { class: 'btn red small', type: 'button', text: T.snClose, onclick: set('closed') }) : null,
+        x.status === 'fixed' && (mode === 'client' || canAct) ? h('button', { class: 'btn line small', type: 'button', text: T.snNotFixed, onclick: set('open') }) : null,
+        mode === 'team' && canAct && x.status === 'closed' ? h('button', { class: 'btn line small', type: 'button', text: T.snReopen, onclick: set('open') }) : null,
+        mayEdit ? h('button', { class: 'linkbtn', type: 'button', text: T.edit, onclick: () => {
+          if (editBox.hidden) clear(editBox).append(snagForm(x.client_id, reload, mode, x));
+          editBox.hidden = !editBox.hidden;
+        } }) : null,
+        (mode === 'team' ? canAct : x.from_client && x.status === 'open') ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.confirmRemove)) return;
+          const { error } = await sb.from('snags').delete().eq('id', x.id);
+          if (error) return msg(note, T.failed);
+          if ((x.photos || []).length) await sb.storage.from(BUCKET).remove(x.photos);
+          reload();
+        } }) : null);
+      const late = x.status === 'open' && x.due_date && x.due_date < today();
+      const who = x.from_client ? `${T.snFromClient}${x.raised_name ? ` (${x.raised_name})` : ''}` : `${T.snFromTeam} (${teamName(x.raised_name, mode === 'client')})`;
+      return h('article', { class: `pdr psnag ${x.status}` + (snWaitsOn(x, mode) ? ' waiting' : '') },
+        h('div', { class: 'pdrhead' },
+          h('h3', null, h('span', { class: 'psbref', dir: 'ltr', text: `${x.ref || 'SN'} ` }), x.title, projTag(x.project_id)),
+          h('span', null, h('span', { class: `ppri ${x.priority}`, text: T.snPriorities[x.priority] || '' }), ' ', snPill(x))),
+        h('p', { class: 'note' }, `${who} · ${fmtDate(x.created_at)}`,
+          x.location ? ` · ${x.location}` : '',
+          x.due_date ? h('span', { class: late ? 'pdue' : null, text: ` · ${T.snDueShort}: ${fmtDate(x.due_date)}` }) : null),
+        x.assigned_to ? h('p', { class: 'note', text: `${T.snAssignedShort}: ${x.assigned_to}` }) : null,
+        x.details ? h('p', { class: 'pdrdetails', text: x.details }) : null,
+        (x.photos || []).length ? photoGrid(x.photos) : null,
+        x.status === 'fixed' && x.fixed_at ? h('p', { class: 'note', text: `${T.snFixedOn} ${fmtWhen(x.fixed_at)}` }) : null,
+        x.status === 'closed' && x.closed_at ? h('p', { class: 'note', text: `${T.snClosedOn} ${fmtWhen(x.closed_at)}` }) : null,
+        acts, editBox, note);
+    });
+  }
+  function snagSection(data, mode, reload, cid, canAct) {
+    const counts = { open: 0, fixed: 0, closed: 0 };
+    data.snags.forEach(x => { counts[x.status] = (counts[x.status] || 0) + 1; });
+    let show = sessionStorageGet('snf') || 'active';
+    const listBox = h('div');
+    const bar = h('div', { class: 'pfilters pnoprint' });
+    const draw = () => {
+      clear(bar).append(...[['active', `${T.snActive} (${counts.open + counts.fixed})`], ['open', `${T.snStatus.open} (${counts.open})`],
+        ['fixed', `${T.snStatus.fixed} (${counts.fixed})`], ['closed', `${T.snStatus.closed} (${counts.closed})`], ['all', `${T.snAll} (${data.snags.length})`]]
+        .map(([k, t]) => h('button', { type: 'button', class: 'btn small ' + (k === show ? 'red' : 'line'), text: t,
+          onclick: () => { show = k; sessionStorageSet('snf', k); draw(); } })));
+      const list = data.snags.filter(x => show === 'all' || (show === 'active' ? x.status !== 'closed' : x.status === show));
+      clear(listBox).append(list.length ? h('div', { class: 'pdrlist' }, snagCards(list, mode, reload, canAct))
+        : h('p', { class: 'pempty', text: data.snags.length ? T.snNoneHere : (mode === 'client' ? T.snEmptyClient : T.snEmpty) }));
+    };
+    draw();
+    return h('section', { class: 'psec' }, h('h2', { text: T.snTitle }), h('p', { class: 'note', text: mode === 'client' ? T.snLeadClient : T.snLead }),
+      canAct || mode === 'client' ? opener(`+ ${T.snAdd}`, snagForm(cid, reload, mode)) : null,
+      data.snags.length ? bar : null, listBox);
+  }
+
+  // --- Search: one box over everything the signed-in person can see ------------------
+  const searchKinds = () => ({ file: T.srFile, contract: T.tabContract, team_file: T.tabInternal, rfi: T.tabRfis, submittal: T.tabSubmittals,
+    invoice: T.srInvoice, variation: T.voTitle, snag: T.snTitle, update: T.tabUpdates, work: T.srWork, data: T.drTab, job: T.reqTitle,
+    message: T.tabChat, teamchat: T.tabTeamChat });
+  // where an item lives in the portal: the tab of the company page it opens
+  const searchSection = k => ({ file: 'files', contract: 'contract', rfi: 'rfis', submittal: 'submittals', invoice: 'work', variation: 'variations',
+    snag: 'snags', update: 'updates', work: 'work', data: 'data', job: 'jobs', message: 'chat' })[k];
+  function tabSearch(panel, openItem, coName) {
+    const box = h('input', { type: 'search', name: 'q', maxlength: '100', placeholder: T.srPh, autocomplete: 'off' });
+    const out = h('div', { class: 'psearchout' });
+    let n = 0, t = 0;
+    const run = async () => {
+      const q = box.value.trim();
+      sessionStorageSet('sq', q);
+      const me = ++n;
+      if (q.length < 2) return clear(out).append(h('p', { class: 'note', text: T.srHint }));
+      clear(out).append(h('p', { class: 'pempty', text: T.loading }));
+      const { data, error } = await sb.rpc('portal_search', { q });
+      if (me !== n) return;
+      if (error) return clear(out).append(h('p', { class: 'pmsg err', text: T.loadFail }));
+      const kinds = searchKinds();
+      clear(out).append(!(data || []).length ? h('p', { class: 'pempty', text: T.srNone })
+        : h('ul', { class: 'psearch' }, data.map(r => h('li', null,
+          h('div', null, h('span', { class: 'psrkind', text: kinds[r.kind] || r.kind }),
+            h('b', { text: r.title || '' }),
+            h('small', { text: [coName && r.client_id ? coName(r.client_id) : '', projName(projById(r.project_id)), fmtDate(r.at)].filter(Boolean).join(' · ') }),
+            r.snippet ? h('p', { class: 'note', text: r.snippet }) : null),
+          h('button', { class: 'btn line small', type: 'button', text: T.srOpen, onclick: () => openItem(r) })))));
+    };
+    box.addEventListener('input', () => { win.clearTimeout(t); t = win.setTimeout(run, 350); });
+    box.value = sessionStorageGet('sq') || '';
+    clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabSearch }), h('p', { class: 'note', text: T.srLead }),
+      h('label', { class: 'psearchbox', 'aria-label': T.tabSearch }, box), out));
+    run();
+    win.setTimeout(() => box.focus(), 0);
+  }
+
   // --- questions under a submittal or an RFI, open to both sides ----------------------
   // the team writes as "Team member"; the IM team also sees which member it was
   const teamName = (name, clientView) => name === 'Admin' ? 'Admin'
@@ -1960,11 +2210,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   let isClientView = false;
 
   // --- RFIs: a question either side raises on a project and the other side answers ---
-  async function uploadRfiFiles(cid, list, note) {
+  const uploadRfiFiles = (cid, list, note) => uploadTo(cid, 'rfis', list, note);
+  async function uploadTo(cid, folder, list, note) {
     const paths = [];
     for (let i = 0; i < list.length; i++) {
       const f = await lighter(list[i]);
-      const path = `clients/${cid}/rfis/${Date.now()}-${i + 1}-${safeName(f.name)}`;
+      const path = `clients/${cid}/${folder}/${Date.now()}-${i + 1}-${safeName(f.name)}`;
       const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
       if (up.error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return null; }
       paths.push(path);
@@ -2409,11 +2660,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let waiting = 0;
     let toReview = 0;
     const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
-      ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['data', T.drTab],
-      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ['notes', T.tabNotes], ['settings', T.tabSettings]];
-    let rfiWait = 0;
+      ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ['search', T.tabSearch], ['notes', T.tabNotes], ['settings', T.tabSettings]];
+    let rfiWait = 0, voWait = 0, snWait = 0;
     const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})`
-      : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : t);
+      : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : k === 'variations' && voWait ? `${t} (${voWait})`
+      : k === 'snags' && snWait ? `${t} (${snWait})` : t);
     let current = wantNotes() ? 'notes' : sessionStorageGet('ct') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     let unread = 0;
@@ -2429,10 +2681,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
       rfiWait = data.rfis.filter(r => rfiWaitsOn(r, 'client')).length;
+      voWait = data.variations.filter(v => v.status === 'pending').length;
+      snWait = data.snags.filter(x => snWaitsOn(x, 'client')).length;
       drawBar();
       clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
       if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
+      if (current === 'search') return tabSearch(panel, r => {
+        sessionStorageSet('cp', '');
+        const k = searchSection(r.kind);
+        if (r.project_id !== undefined && PROJ.cur && r.project_id !== PROJ.cur) { PROJ.cur = ''; data = scopeData(all, ''); }
+        go(tabs.some(t => t[0] === k) ? k : 'dash');
+      });
       const others = data.docs.filter(d => d.category !== 'contract' && !d.request_id);
       const contracts = contractDocs(data);
       clear(panel).append(...(
@@ -2452,6 +2712,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         : current === 'updates' ? [updatesSection(data, false, reloadClient, null, T.updatesEmptyClient)]
         : current === 'submittals' ? [submittalsSection(data, 'client', reloadClient, null, false)]
         : current === 'rfis' ? [rfiSection(data, 'client', reloadClient, me.client_id, false)]
+        : current === 'variations' ? [voSection(data, 'client', reloadClient, me.client_id, false)]
+        : current === 'snags' ? [snagSection(data, 'client', reloadClient, me.client_id, false)]
         : current === 'chat' ? [chatSection(data, 'client', me.client_id, reloadClient)]
         : current === 'data' ? [
           section(T.drClientTitle, h('p', { class: 'note', text: T.drClientLead }),
@@ -2478,7 +2740,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const isAdmin = me.role === 'admin';
     const isMgr = isManager(me);
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
-    tabs.push(['teamchat', T.tabTeamChat]);
+    tabs.push(['teamchat', T.tabTeamChat], ['search', T.tabSearch]);
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     // a moderator sees what the admin sees, except the accounts
     if (isMgr) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries]);
@@ -2510,13 +2772,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
       goTab('dash');
     };
+    const searchStaff = async () => {
+      try { coNames = new Map((await getClients()).map(c => [c.id, (AR && c.name_ar) || c.name])); } catch (e) { /* names are optional */ }
+      return tabSearch(panel, r => {
+        if (r.kind === 'teamchat') return goTab('teamchat');
+        if (r.kind === 'team_file') return goTab(tabs.some(t => t[0] === 'internal') ? 'internal' : 'dash');
+        if (!r.client_id) return goTab('dash');
+        const k = searchSection(r.kind);
+        sessionStorageSet('pc', r.client_id); sessionStorageSet(`pp:${r.client_id}`, '');
+        sessionStorageSet('pcs', k === 'contract' ? 'files' : k || 'overview');
+        goTab('clients');
+      }, id => coNames.get(id) || '');
+    };
     const notes = async () => {
       try { coNames = new Map((await getClients()).map(c => [c.id, (AR && c.name_ar) || c.name])); } catch (e) { /* names are optional */ }
       return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
-      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
+      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();
@@ -2641,7 +2915,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       let data = scopeData(all, PROJ.cur);
       const sub = h('div', { class: 'ppanel' });
       const subs = [['overview', T.subOverview], ['projects', T.projTitle], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
-        ['rfis', T.tabRfis], ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle], ['chat', T.tabChat]];
+        ['rfis', T.tabRfis], ...(can.money ? [['variations', T.voTitle]] : []), ['snags', T.snTitle],
+        ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle], ['chat', T.tabChat]];
       let cur = sessionStorageGet('pcs') || 'overview';
       if (!subs.some(x => x[0] === cur)) cur = 'overview';
       const subBar = h('div', { class: 'ptabs psubtabs pnoprint', role: 'tablist' });
@@ -2649,7 +2924,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const n = k === 'data' ? data.dataRequests.filter(r => r.status === 'submitted').length
           : k === 'jobs' ? data.requests.filter(r => r.status === 'new').length
           : k === 'submittals' ? data.submittals.filter(x => x.status === 'revise' || x.status === 'rejected').length
-          : k === 'rfis' ? data.rfis.filter(r => rfiWaitsOn(r, 'team')).length : 0;
+          : k === 'rfis' ? data.rfis.filter(r => rfiWaitsOn(r, 'team')).length
+          : k === 'snags' ? data.snags.filter(x => snWaitsOn(x, 'team')).length : 0;
         return n ? `${t} (${n})` : t;
       };
       const head = h('div');
@@ -2687,6 +2963,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           : cur === 'updates' ? [updatesSection(data, can.work, load, cid, T.updatesEmpty)]
           : cur === 'submittals' ? [submittalsSection(data, 'team', load, cid, can.work)]
           : cur === 'rfis' ? [rfiSection(data, 'team', load, cid, can.work)]
+          : cur === 'variations' ? [voSection(data, 'team', load, cid, can.finance)]
+          : cur === 'snags' ? [snagSection(data, 'team', load, cid, can.work)]
           : cur === 'chat' ? [chatSection(data, 'team', cid, load)]
           : cur === 'data' ? [
             section(T.drTitle, h('div', { class: 'pgrid' },
