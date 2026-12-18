@@ -452,3 +452,59 @@ html.psigned .phead .pco b{overflow-wrap:break-word}
 @media(min-width:601px){html.psigned .phead .pco{width:max-content;flex:0 0 auto}html.psigned .phead .pco b,html.psigned .phead .pco .kicker{white-space:nowrap}html.psigned .phead .pco>div{flex:0 0 auto;min-width:0}}
 @media(min-width:980px){html.psigned .phead{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}html.psigned .phead .pco{margin-top:0}}
 html.psigned .phead .pco .plogo{width:120px;height:52px;max-width:none}
+
+/* ---- Phones (Dec 2026): app-style layout like Facebook's: company on top, bar at the bottom, More menu ---- */
+.pmnavwrap,.pbarorg{display:none}
+@media(max-width:979px){
+  html.psigned #portal>.band{padding-top:8px;padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+  /* top bar: badge, company name, then the person's name; bell on the right */
+  html.psigned .pbar{position:sticky;top:var(--ptop,0px);z-index:20;flex-wrap:nowrap;border-radius:0 0 14px 14px;margin:-8px calc(-1*clamp(16px,4vw,32px)) 12px;padding:10px clamp(16px,4vw,32px)}
+  html.psigned .pbar .pbarorg{display:block;font-size:17px;font-weight:800;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}
+  html.psigned .pbar .pbarname{font-weight:500;font-size:13px;color:var(--soft)}
+  html.psigned .pbar .pwho small{display:none}
+  html.psigned .pbar .pbarbtns{flex-basis:auto;margin-inline-start:auto}
+  html.psigned .pbar .pbarbtns .pkbtn,html.psigned .pbar .pbarbtns>.btn.line{display:none}
+  html.psigned .phead{display:none}
+  /* the side menu gives way to the bottom bar */
+  html.psigned .playout>.ptabs:not(.psubtabs){display:none}
+  html.psigned .pmnavwrap{display:block}
+  .pmnav{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(5,1fr);background:#fff;
+    box-shadow:0 -1px 0 var(--line),0 -6px 16px rgba(0,0,0,.06);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px))}
+  .pmnav button{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;background:none;border:0;padding:6px 2px;
+    font:inherit;font-size:11px;font-weight:600;color:var(--soft);cursor:pointer;border-radius:10px;transition:color .2s,background .2s}
+  .pmnav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pmnav button.on{color:var(--red)}
+  .pmnav button.on::before{content:"";position:absolute;top:-6px;inset-inline:22%;height:3px;border-radius:0 0 3px 3px;background:var(--red)}
+  .pmnav button:active{background:#f0f2f5}
+  .pmnav .ptabicon svg{width:24px;height:24px}
+  .pmdot{position:absolute;top:2px;inset-inline-start:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;
+    font-style:normal;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+  .pmdot:empty{min-width:10px;width:10px;height:10px;padding:0;top:4px}
+  /* the More menu slides up from the bottom */
+  .pmsheet{position:fixed;inset:0;z-index:60}
+  .pmsheet[hidden]{display:none}
+  .pmsheetbg{position:absolute;inset:0;background:rgba(0,0,0,.35);animation:pmfade .2s ease}
+  .pmsheetbox{position:absolute;inset-inline:0;bottom:0;max-height:82vh;overflow-y:auto;background:#f0f2f5;border-radius:18px 18px 0 0;
+    padding:14px clamp(14px,4vw,24px) calc(18px + env(safe-area-inset-bottom,0px));animation:pmup .25s var(--ease)}
+  .pmsheethead{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .pmsheethead b{font-size:22px}
+  .pmsheetgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .pmtile{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:8px;background:#fff;border:0;border-radius:12px;
+    box-shadow:0 1px 2px rgba(0,0,0,.1);padding:12px;font:inherit;font-weight:600;color:var(--ink);text-align:start;cursor:pointer}
+  .pmtile .ptabicon{width:36px;height:36px;border-radius:50%;background:#e4e6eb}
+  .pmtile.on{outline:2px solid var(--red)}
+  .pmtile.on .ptabicon{background:var(--red);color:#fff}
+  .pmtile .pmdot{top:10px;inset-inline-start:auto;inset-inline-end:10px}
+  .pmsignout{width:100%;margin-top:14px;background:#fff}
+  html.pmsheet-open{overflow:hidden}
+  /* a company's sections sit as a row above its page */
+  html.psigned .psubtabs{top:calc(var(--ptop,0px) + var(--pbarh,64px));margin-inline:calc(-1*clamp(16px,4vw,32px));padding-inline:clamp(16px,4vw,32px)}
+}
+@keyframes pmup{from{transform:translateY(100%)}to{transform:none}}
+@keyframes pmfade{from{opacity:0}to{opacity:1}}
+@media print{.pmnavwrap{display:none!important}}
+@media(max-width:979px){
+  html.psigned .pmain .ptitlebar h2{font-size:22px}
+  html.psigned .pmain .ptitlebar .pco{gap:10px}
+  html.psigned .pmain .ptitlebar .plogo{max-height:40px;max-width:96px}
+}

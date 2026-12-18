@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=41';
+import { STR } from './strings.js?v=42';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -21,6 +21,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const main = root.querySelector('.ptabs:not(.psubtabs)');
       root.style.setProperty('--ptop', `${Math.round(hh)}px`);
       root.style.setProperty('--ptabh', `${main ? Math.round(main.getBoundingClientRect().height) : 0}px`);
+      const pb = root.querySelector('.pbar');
+      root.style.setProperty('--pbarh', `${pb ? Math.round(pb.getBoundingClientRect().height) : 0}px`);
     };
     let queued = false;
     // an eye button on every password box, to show or hide what is typed
@@ -175,6 +177,38 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     i.setAttribute('aria-hidden', 'true');
     i.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="${ICON_PATHS[k] || ICON_PATHS.files}"/></svg>`;
     return i;
+  }
+  // phones: a bar fixed at the bottom with the main tabs and More; More opens every other tab
+  const MORE_ICON = 'M4 6h16M4 12h16M4 18h16';
+  function drawMobileNav(holder, tabs, current, labelOf, pick, primary) {
+    const main = primary.filter(k => tabs.some(t => t[0] === k));
+    const rest = tabs.filter(t => !main.includes(t[0]));
+    const restOn = rest.some(t => t[0] === current);
+    const dot = label => /\(\d+\)$/.test(label);
+    const short = label => label.replace(/\s*\(\d+\)$/, '');
+    const sheet = h('div', { class: 'pmsheet', hidden: true, role: 'dialog', 'aria-label': T.navMore });
+    const close = () => { sheet.hidden = true; doc.documentElement.classList.remove('pmsheet-open'); };
+    const open = () => { sheet.hidden = false; doc.documentElement.classList.add('pmsheet-open'); };
+    const go = k => { close(); pick(k); win.scrollTo({ top: 0, behavior: 'smooth' }); };
+    clear(sheet).append(h('div', { class: 'pmsheetbg', onclick: close }),
+      h('div', { class: 'pmsheetbox' },
+        h('div', { class: 'pmsheethead' }, h('b', { text: T.navMore }), h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: close })),
+        h('div', { class: 'pmsheetgrid' }, rest.map(([k, t]) => {
+          const label = labelOf(k, t);
+          return h('button', { type: 'button', class: 'pmtile' + (k === current ? ' on' : ''), onclick: () => go(k) },
+            tabIcon(k), h('span', { text: short(label) }), dot(label) ? h('i', { class: 'pmdot', text: label.match(/\((\d+)\)$/)[1] }) : null);
+        })),
+        h('button', { class: 'btn line pmsignout', type: 'button', text: T.signOut, onclick: () => { close(); signOut(); } })));
+    const bar = h('nav', { class: 'pmnav pnoprint', 'aria-label': T.navMain },
+      ...main.map(k => {
+        const t = tabs.find(x => x[0] === k)[1]; const label = labelOf(k, t);
+        return h('button', { type: 'button', class: k === current ? 'on' : '', 'aria-current': k === current ? 'page' : null, onclick: () => go(k) },
+          tabIcon(k), h('span', { text: short(label) }), dot(label) ? h('i', { class: 'pmdot', text: label.match(/\((\d+)\)$/)[1] }) : null);
+      }),
+      h('button', { type: 'button', class: restOn ? 'on' : '', onclick: open },
+        (() => { const i = tabIcon('x'); i.querySelector('path').setAttribute('d', MORE_ICON); return i; })(),
+        h('span', { text: T.navMore }), rest.some(([k, t]) => dot(labelOf(k, t))) ? h('i', { class: 'pmdot', text: '' }) : null));
+    clear(holder).append(bar, sheet);
   }
   const tabBtn = (k, label, on, go) => h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', onclick: go },
     tabIcon(k), h('span', { class: 'ptablabel', text: label }));
@@ -403,7 +437,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     } }) : null;
     return h('div', { class: 'pbar' },
       h('span', { class: 'pwho' }, h('span', { class: 'pavatar', 'aria-hidden': 'true', text: initials(me) }),
-        h('span', null, h('b', { text: me.full_name || firstName(me) }),
+        h('span', null, h('b', { class: 'pbarname', text: me.full_name || firstName(me) }),
+          h('b', { class: 'pbarorg', text: me.role === 'client' ? ((AR && me.client_name_ar) || me.client_name || '') : 'IM Engineering' }),
           h('small', null, h('span', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`))),
       h('span', { class: 'pbarbtns' }, bellButton(), pk,
         h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
@@ -2799,8 +2834,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawBar(); } };
     bellGo = () => go('notes'); bellCount = setUnread;
-    const drawBar = () => clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, k === 'notes' && unread ? `${t} (${unread})` : counted(k, t),
-      k === current, () => go(k))));
+    const mnav = h('div', { class: 'pmnavwrap' });
+    const clientLabel = (k, t) => (k === 'notes' && unread ? `${t} (${unread})` : counted(k, t));
+    const drawBar = () => {
+      clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, clientLabel(k, t), k === current, () => go(k))));
+      drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'work', 'chat', 'notes']);
+    };
     const draw = () => {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
@@ -2853,7 +2892,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       ).filter(Boolean));
     };
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
-    clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[picker, coverSlot, panel].filter(Boolean))));
+    clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[picker, coverSlot, panel].filter(Boolean))), mnav);
     draw();
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
@@ -2880,9 +2919,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let current = wantNotes() ? 'notes' : sessionStorageGet('pt') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
+    const mnav = h('div', { class: 'pmnavwrap' });
+    const staffLabel = (k, t) => (k === 'enquiries' ? enqLabel() : k === 'notes' && unread ? `${t} (${unread})` : t);
     const drawTabs = () => {
-      clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, k === 'enquiries' ? enqLabel() : k === 'notes' && unread ? `${t} (${unread})` : t,
+      clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, staffLabel(k, t),
         k === current, () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); })));
+      drawMobileNav(mnav, tabs, current, staffLabel, k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }, ['dash', 'clients', 'teamchat', 'notes']);
     };
     const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
     const setEnq = n => { if (n !== newEnq) { newEnq = n; drawTabs(); } };
@@ -2916,7 +2958,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
-      h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, panel)))));
+      h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, panel)), mnav)));
     drawTabs(); show();
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});

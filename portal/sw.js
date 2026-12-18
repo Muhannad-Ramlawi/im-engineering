@@ -1,6 +1,6 @@
 // IM Engineering portal app: keeps the portal's own pages on the device so the app opens fast
 // and still shows its sign-in page without a connection. Account data (Supabase) is never stored here.
-const CACHE = 'im-portal-v39';
+const CACHE = 'im-portal-v40';
 const OK_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -14,7 +14,11 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin && !OK_HOSTS.includes(url.hostname)) return;
   // newest copy first, the stored copy only when offline
-  e.respondWith(fetch(req).then(res => {
+  // the portal's own files are checked with the server each time, so a new version shows at once
+  const fresh = url.origin !== self.location.origin ? fetch(req)
+    : req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+    : fetch(req, { cache: 'no-cache' });
+  e.respondWith(fresh.then(res => {
     if (res.ok && (res.type === 'basic' || res.type === 'cors')) {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(req, copy));
