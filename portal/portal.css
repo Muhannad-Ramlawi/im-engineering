@@ -367,3 +367,4 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .psteps li{margin:4px 0}
 .row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @media(max-width:700px){.row3{grid-template-columns:1fr}}
+.pthread .ppriv { color: var(--red); font-weight: 600; }

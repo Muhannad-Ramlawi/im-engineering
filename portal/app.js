@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=35';
+import { STR } from './strings.js?v=36';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2106,6 +2106,72 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('p', { class: 'note', text: mode === 'client' ? T.chatLeadClient : T.chatLead }), listBox, form);
   }
 
+  // --- Team chat: only the admin, moderators and team members, to everyone or to one person
+  const teamRole = r => (r === 'admin' ? T.roles.admin : r === 'moderator' ? T.roles.moderator : T.teamMember);
+  async function tabTeamChat(panel, me) {
+    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    const myEmail = (me.email || '').toLowerCase();
+    let people = [];
+    try {
+      const { data, error } = await sb.rpc('team_directory');
+      if (error) throw error;
+      people = (data || []).filter(p => p.email !== myEmail);
+    } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    const toSel = h('select', { name: 'to_email' },
+      h('option', { value: '', text: T.tcEveryone }),
+      people.map(p => h('option', { value: p.email, text: `${p.email} · ${teamRole(p.role)}${p.full_name ? ` · ${p.full_name}` : ''}` })));
+    const saved = sessionStorageGet('tc');
+    if (saved && people.some(p => p.email === saved)) toSel.value = saved;
+    const listBox = h('div', { class: 'pchat' });
+    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.tcPh });
+    const note = h('p', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
+    let all = [];
+    const view = () => {
+      const to = toSel.value;
+      return to ? all.filter(m => (m.to_email === to && m.author_email === myEmail) || (m.to_email === myEmail && m.author_email === to))
+        : all.filter(m => !m.to_email);
+    };
+    let lastKey = '';
+    const paint = force => {
+      const list = view();
+      const key = toSel.value + '|' + list.length + '|' + (list.length ? list[list.length - 1].id : '');
+      if (!force && key === lastKey) return;
+      lastKey = key;
+      const atEnd = listBox.scrollHeight - listBox.scrollTop - listBox.clientHeight < 40;
+      clear(listBox).append(list.length ? h('ul', { class: 'pthread' }, list.map(m => h('li', { class: 'team' + (m.author_email === myEmail ? ' mine' : '') },
+        h('div', { class: 'meta' }, h('b', { dir: 'ltr', text: m.author_email || '' }),
+          ` · ${teamRole(m.author_role)}${m.author_name ? ` · ${m.author_name}` : ''} · ${fmtWhen(m.created_at)}`,
+          m.to_email ? h('span', { class: 'ppriv', text: ` · ${T.tcPrivate}` }) : null),
+        h('p', { text: m.body }))))
+        : h('p', { class: 'pempty', text: toSel.value ? T.tcEmptyOne : T.tcEmpty }));
+      if (force || atEnd) listBox.scrollTop = listBox.scrollHeight;
+    };
+    let timer = 0;
+    const later = ms => { win.clearTimeout(timer); timer = win.setTimeout(refresh, ms); };
+    const refresh = async () => {
+      if (!listBox.isConnected) return;
+      const { data, error } = await sb.from('team_messages').select('*').order('created_at', { ascending: false }).limit(500);
+      if (!error && data) { all = data.reverse(); paint(false); }
+      later(doc.hidden ? 60000 : 15000);
+    };
+    toSel.addEventListener('change', () => { sessionStorageSet('tc', toSel.value); paint(true); });
+    const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      if (!text.value.trim()) return msg(note, T.required);
+      btn.disabled = true;
+      const { error } = await sb.from('team_messages').insert({ body: text.value.trim(), to_email: toSel.value || null });
+      btn.disabled = false;
+      if (error) return msg(note, T.failed);
+      text.value = ''; msg(note, '');
+      win.clearTimeout(timer); await refresh(); paint(true);
+    } }, h('label', null, T.tcWrite, text), btn, note);
+    text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+    clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabTeamChat }),
+      h('p', { class: 'note', text: T.tcLead }), field(T.tcTo, toSel), listBox, form));
+    await refresh(); paint(true);
+  }
+
   // --- admin: every uploaded file, to clear space before the free 1 GB fills ----------
   const sizeOr0 = n => (n ? fmtSize(n) : '0 KB');
   async function tabStorage(panel) {
@@ -2407,6 +2473,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const isAdmin = me.role === 'admin';
     const isMgr = isManager(me);
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
+    tabs.push(['teamchat', T.tabTeamChat]);
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     // a moderator sees what the admin sees, except the accounts
     if (isMgr) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries]);
@@ -2434,6 +2501,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let coNames = new Map();
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
+      if (n.section === 'teamchat') return goTab('teamchat');
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
       goTab('dash');
     };
@@ -2443,7 +2511,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
-      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
+      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();

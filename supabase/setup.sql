@@ -1659,6 +1659,93 @@ revoke all on function public.portal_email_ready() from public, anon;
 grant execute on function public.portal_email_ready() to authenticated;
 
 
+-- 4j. Team chat -------------------------------------------------------------------
+-- A chat only for the IM Engineering team: the admin, moderators and team members.
+-- Clients never see it. A message goes to the whole team, or privately to one person.
+create table if not exists public.team_messages (
+  id           uuid primary key default gen_random_uuid(),
+  to_email     text,           -- empty: the whole team; otherwise one team member
+  body         text not null check (length(trim(body)) between 1 and 4000),
+  author_email text default lower(auth.jwt() ->> 'email'),
+  author_role  text,
+  author_name  text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists team_messages_time_idx on public.team_messages (created_at desc);
+
+create or replace function public.team_message_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare me text := lower(auth.jwt() ->> 'email');
+begin
+  new.author_email := me;
+  select role, full_name into new.author_role, new.author_name from public.my_access();
+  new.to_email := nullif(lower(trim(coalesce(new.to_email, ''))), '');
+  if new.to_email is not null and not exists (select 1 from public.portal_access a
+       where a.email = new.to_email and a.active and a.role <> 'client') then
+    raise exception 'not a team member';
+  end if;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists team_messages_check on public.team_messages;
+create trigger team_messages_check before insert on public.team_messages for each row execute function public.team_message_check();
+
+alter table public.team_messages enable row level security;
+revoke all on public.team_messages from anon;
+grant select, insert, delete on public.team_messages to authenticated;
+drop policy if exists team_messages_read on public.team_messages;
+drop policy if exists team_messages_add on public.team_messages;
+drop policy if exists team_messages_remove on public.team_messages;
+create policy team_messages_read on public.team_messages for select to authenticated
+  using (public.is_staff() and (to_email is null or to_email = lower(auth.jwt() ->> 'email')
+         or author_email = lower(auth.jwt() ->> 'email')));
+create policy team_messages_add on public.team_messages for insert to authenticated
+  with check (public.is_staff());
+create policy team_messages_remove on public.team_messages for delete to authenticated
+  using (public.is_staff() and author_email = lower(auth.jwt() ->> 'email') and created_at > now() - interval '15 minutes');
+
+-- who is on the team, so anyone on it can pick a person to write to
+create or replace function public.team_directory()
+returns table (email text, full_name text, role text)
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role from public.portal_access a
+  where public.is_staff() and a.active and a.role <> 'client'
+  order by case a.role when 'admin' then 0 when 'moderator' then 1 else 2 end, a.email
+$$;
+revoke all on function public.team_directory() from public, anon;
+grant execute on function public.team_directory() to authenticated;
+
+-- a note in the Notifications tab and on phones; no email for chat
+create or replace function public.team_message_alert()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  who text := coalesce(nullif(new.author_name, ''), new.author_email);
+  rcpt text[];
+begin
+  perform set_config('portal.noemail', 'on', true);
+  perform set_config('portal.cid', '', true);
+  perform set_config('portal.sec', 'teamchat', true);
+  if new.to_email is not null then
+    rcpt := array[new.to_email];
+  else
+    select array_agg(a.email) into rcpt from public.portal_access a
+    where a.active and a.role <> 'client' and a.email <> new.author_email;
+  end if;
+  perform public.portal_email(rcpt,
+    case when new.to_email is null then 'Team chat: ' || who else 'Private message from ' || who end,
+    who || ' wrote in the team chat.', left(new.body, 500));
+  return null;
+exception when others then
+  raise warning 'team chat alert not sent: %', sqlerrm;
+  return null;
+end $$;
+drop trigger if exists team_messages_alert on public.team_messages;
+create trigger team_messages_alert after insert on public.team_messages for each row execute function public.team_message_alert();
+
+
 -- 4i. Storage clean-up, for the admin ------------------------------------------------
 -- Every file in the portal's storage, with its size, date, company, where it was uploaded
 -- and what it belongs to, so the admin can clear space before the free plan's 1 GB fills.
