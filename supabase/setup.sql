@@ -2200,6 +2200,77 @@ revoke all on function public.portal_search(text) from public, anon;
 grant execute on function public.portal_search(text) to authenticated;
 
 
+-- 4l. The admin's private messages, to anyone ---------------------------------------
+-- From Accounts the admin can start a private chat with any account, a client included.
+-- A client can read only their own private messages and answer the admin who wrote.
+create or replace function public.team_message_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := lower(auth.jwt() ->> 'email');
+  my_role text := public.portal_role();
+  to_role text;
+begin
+  new.author_email := me;
+  select role, full_name into new.author_role, new.author_name from public.my_access();
+  new.to_email := nullif(lower(trim(coalesce(new.to_email, ''))), '');
+  if new.to_email is not null then
+    select a.role into to_role from public.portal_access a where a.email = new.to_email and a.active;
+    if to_role is null then raise exception 'no such account'; end if;
+  end if;
+  if my_role = 'client' then
+    -- a client writes only to an admin
+    if to_role is distinct from 'admin' then raise exception 'clients write only to the admin'; end if;
+  elsif to_role = 'client' and my_role is distinct from 'admin' then
+    raise exception 'only the admin writes privately to a client';
+  end if;
+  new.created_at := now();
+  return new;
+end $$;
+
+drop policy if exists team_messages_read on public.team_messages;
+drop policy if exists team_messages_add on public.team_messages;
+create policy team_messages_read on public.team_messages for select to authenticated
+  using (public.is_admin()
+         or (public.is_staff() and to_email is null)
+         or to_email = lower(auth.jwt() ->> 'email')
+         or author_email = lower(auth.jwt() ->> 'email'));
+create policy team_messages_add on public.team_messages for insert to authenticated
+  with check (public.is_staff() or (public.portal_role() = 'client' and to_email is not null));
+drop policy if exists team_messages_remove on public.team_messages;
+create policy team_messages_remove on public.team_messages for delete to authenticated
+  using (author_email = lower(auth.jwt() ->> 'email') and created_at > now() - interval '15 minutes');
+
+create or replace function public.team_message_alert()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  who text := coalesce(nullif(new.author_name, ''), new.author_email);
+  rcpt text[];
+  to_role text;
+begin
+  perform set_config('portal.noemail', 'on', true);
+  perform set_config('portal.cid', '', true);
+  perform set_config('portal.sec', 'teamchat', true);
+  if new.to_email is not null then
+    rcpt := array[new.to_email];
+    select role into to_role from public.portal_access where email = new.to_email;
+    -- clients see the admin as "Admin"
+    if to_role = 'client' then who := 'Admin, IM Engineering'; end if;
+  else
+    select array_agg(a.email) into rcpt from public.portal_access a
+    where a.active and a.role <> 'client' and a.email <> new.author_email;
+  end if;
+  perform public.portal_email(rcpt,
+    case when new.to_email is null then 'Team chat: ' || who else 'Private message from ' || who end,
+    who || ' wrote to you in the portal.', left(new.body, 500));
+  return null;
+exception when others then
+  raise warning 'team chat alert not sent: %', sqlerrm;
+  return null;
+end $$;
+
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

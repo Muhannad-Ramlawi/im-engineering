@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=39';
+import { STR } from './strings.js?v=40';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2185,7 +2185,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     message: T.tabChat, teamchat: T.tabTeamChat });
   // where an item lives in the portal: the tab of the company page it opens
   const searchSection = k => ({ file: 'files', contract: 'contract', rfi: 'rfis', submittal: 'submittals', invoice: 'work', variation: 'variations',
-    snag: 'snags', update: 'updates', work: 'work', data: 'data', job: 'jobs', message: 'chat' })[k];
+    snag: 'snags', update: 'updates', work: 'work', data: 'data', job: 'jobs', message: 'chat', teamchat: 'teamchat' })[k];
   function tabSearch(panel, openItem, coName) {
     const box = h('input', { type: 'search', name: 'q', maxlength: '100', placeholder: T.srPh, autocomplete: 'off' });
     const out = h('div', { class: 'psearchout' });
@@ -2401,21 +2401,23 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   // --- Team chat: only the admin, moderators and team members, to everyone or to one person
-  const teamRole = r => (r === 'admin' ? T.roles.admin : r === 'moderator' ? T.roles.moderator : T.teamMember);
+  const teamRole = r => (r === 'admin' ? T.roles.admin : r === 'moderator' ? T.roles.moderator : r === 'client' ? T.roles.client : T.teamMember);
   async function tabTeamChat(panel, me) {
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
     const myEmail = (me.email || '').toLowerCase();
+    const isAdmin = me.role === 'admin';
     let people = [];
     try {
-      const { data, error } = await sb.rpc('team_directory');
+      // the admin can write to every account, clients included; the team to the team
+      const { data, error } = await sb.rpc(isAdmin ? 'portal_access_list' : 'team_directory');
       if (error) throw error;
-      people = (data || []).filter(p => p.email !== myEmail);
+      people = (data || []).filter(p => p.email !== myEmail && p.active !== false);
     } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
-    const isAdmin = me.role === 'admin';
     const toSel = h('select', { name: 'to_email' },
       h('option', { value: '', text: T.tcEveryone }),
       isAdmin ? h('option', { value: '*', text: T.tcAllPrivate }) : null,
-      people.map(p => h('option', { value: p.email, text: `${p.email} · ${teamRole(p.role)}${p.full_name ? ` · ${p.full_name}` : ''}` })));
+      people.map(p => h('option', { value: p.email,
+        text: `${p.email} · ${teamRole(p.role)}${p.role === 'client' && p.client_name ? ` · ${p.client_name}` : ''}${p.full_name ? ` · ${p.full_name}` : ''}` })));
     const saved = sessionStorageGet('tc');
     if (saved && (people.some(p => p.email === saved) || (isAdmin && saved === '*'))) toSel.value = saved;
     const listBox = h('div', { class: 'pchat' });
@@ -2469,6 +2471,44 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabTeamChat }),
       h('p', { class: 'note', text: T.tcLead }), field(T.tcTo, toSel), listBox, form));
     await refresh(); paint(true);
+  }
+
+  // --- a client's private messages with the admin -------------------------------------
+  async function tabClientPrivate(panel, me) {
+    const myEmail = (me.email || '').toLowerCase();
+    const listBox = h('div', { class: 'pchat' });
+    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.tcPh });
+    const note = h('p', { class: 'pmsg' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
+    let all = [];
+    const admin = () => { const m = [...all].reverse().find(x => x.author_email !== myEmail); return m ? m.author_email : null; };
+    const paint = () => {
+      clear(listBox).append(all.length ? h('ul', { class: 'pthread' }, all.map(m => h('li', { class: m.author_email === myEmail ? 'client mine' : 'team' },
+        h('div', { class: 'meta' }, h('b', { text: m.author_email === myEmail ? (m.author_name || m.author_email) : 'Admin' }), ` · ${fmtWhen(m.created_at)}`),
+        h('p', { text: m.body })))) : h('p', { class: 'pempty', text: T.tcEmptyOne }));
+      listBox.scrollTop = listBox.scrollHeight;
+      form.hidden = !admin();
+    };
+    let timer = 0;
+    const refresh = async () => {
+      if (!listBox.isConnected) return;
+      const { data, error } = await sb.from('team_messages').select('*').order('created_at', { ascending: false }).limit(300);
+      if (!error && data) { const n = data.reverse(); if (n.length !== all.length) { all = n; paint(); } }
+      win.clearTimeout(timer); timer = win.setTimeout(refresh, doc.hidden ? 60000 : 15000);
+    };
+    const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      if (!text.value.trim()) return msg(note, T.required);
+      btn.disabled = true;
+      const { error } = await sb.from('team_messages').insert({ body: text.value.trim(), to_email: admin() });
+      btn.disabled = false;
+      if (error) return msg(note, T.failed);
+      text.value = ''; msg(note, '');
+      all = []; refresh();
+    } }, h('label', null, T.tcWrite, text), btn, note);
+    clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabPrivate }),
+      h('p', { class: 'note', text: T.tcLeadClient }), listBox, form));
+    await refresh();
   }
 
   // --- admin: every uploaded file, to clear space before the free 1 GB fills ----------
@@ -2703,9 +2743,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let data = scopeData(all, PROJ.cur);
     let waiting = 0;
     let toReview = 0;
+    let hasDm = false;
+    try { const r = await sb.from('team_messages').select('id', { count: 'exact', head: true }); hasDm = !r.error && r.count > 0; } catch (e) { /* none */ }
     const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
       ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
-      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ['search', T.tabSearch], ['notes', T.tabNotes], ['settings', T.tabSettings]];
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['settings', T.tabSettings]];
     let rfiWait = 0, voWait = 0, snWait = 0;
     const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})`
       : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : k === 'variations' && voWait ? `${t} (${voWait})`
@@ -2731,6 +2773,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
       if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
+      if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
         sessionStorageSet('cp', '');
         const k = searchSection(r.kind);
@@ -2832,7 +2875,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
-      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
+      : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, panel)))));
     drawTabs(); show();
@@ -3140,7 +3183,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return error ? T.failed : null;
   }
 
-  async function tabAccounts(panel) {
+  async function tabAccounts(panel, goTab, myAdminEmail) {
     let loginFlash = '';
     const load = async () => {
       const flash = loginFlash; loginFlash = '';
@@ -3316,6 +3359,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           p.last_sign_in ? h('small', { text: `${T.colLast}: ${fmtDate(p.last_sign_in)}` }) : null),
         h('td', null, pill(p.active ? 'approved' : 'on_hold', p.active ? T.active : T.paused)),
         h('td', { class: 'acts' },
+          p.active && p.email !== myAdminEmail ? h('button', { class: 'btn red small', type: 'button', text: T.tcMessage, onclick: () => {
+            sessionStorageSet('tc', p.email); goTab('teamchat');
+          } }) : null,
           h('button', { class: 'btn line small', type: 'button', text: T.edit, onclick: () => fillForm(p) }),
           h('button', { class: 'linkbtn', type: 'button', text: p.active ? T.pause : T.resume, onclick: async () => {
             const { error } = await sb.from('portal_access').update({ active: !p.active }).eq('email', p.email);
