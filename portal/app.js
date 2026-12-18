@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=20';
+import { STR } from './strings.js?v=21';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -147,8 +147,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   });
 
   let routeId = 0;
+  let curSession = null;
   sb.auth.onAuthStateChange((event, session) => {
     if (event === 'PASSWORD_RECOVERY') mode = 'setpass';
+    // Coming back to the tab makes the library report SIGNED_IN again for the same person.
+    // Redrawing then would wipe anything typed but not saved, so only keep the fresh session.
+    if (event === 'SIGNED_IN' && session && curSession && session.user && curSession.user
+      && session.user.id === curSession.user.id && mode !== 'setpass') { curSession = session; return; }
+    if (event === 'TOKEN_REFRESHED' && session) { curSession = session; return; }
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY') {
       // let the library finish before calling it again
       win.setTimeout(() => route(session), 0);
@@ -157,6 +163,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   sb.auth.getSession().then(({ data }) => route(data && data.session));
 
   async function route(session) {
+    curSession = session || null;
     const id = ++routeId;
     if (!session) return viewSignIn();
     if (mode === 'setpass') return viewSetPass();
@@ -172,16 +179,35 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // Fingerprint or face sign-in (passkeys). Shown only where the browser supports it.
   const canPasskey = () => !!(win.PublicKeyCredential && sb.auth.registerPasskey && sb.auth.signInWithPasskey);
+  // This device is remembered once Biometric Sign-in is on here, so the setup button stops showing.
+  const PK_KEY = 'im-pk-device';
+  const pkDeviceOn = () => { try { return win.localStorage.getItem(PK_KEY) === '1'; } catch (e) { return false; } };
+  const pkRemember = () => { try { win.localStorage.setItem(PK_KEY, '1'); } catch (e) { /* ignore */ } };
+  const signedInWithPasskey = () => {
+    try {
+      const tok = curSession && curSession.access_token;
+      if (!tok) return false;
+      const claims = JSON.parse(atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      return (claims.amr || []).some(a => /passkey|webauthn/i.test(typeof a === 'string' ? a : (a && a.method) || ''));
+    } catch (e) { return false; }
+  };
+  const pkAlreadyThere = err => {
+    const code = String((err && (err.code || err.error_code)) || '');
+    const text = `${(err && err.name) || ''} ${(err && err.message) || ''}`;
+    return code === 'webauthn_credential_exists' || /InvalidStateError|already (been )?registered|already exists|excludeCredentials/i.test(text);
+  };
   const bar = me => {
     const note = h('p', { class: 'pmsg ppknote' });
-    const pk = canPasskey() ? h('button', { class: 'btn line small', type: 'button', text: T.pkSetup, onclick: async e => {
+    if (signedInWithPasskey()) pkRemember();
+    const pk = canPasskey() && !pkDeviceOn() ? h('button', { class: 'btn line small', type: 'button', text: T.pkSetup, onclick: async e => {
       const b = e.currentTarget; b.disabled = true; msg(note, T.pkWaiting, true);
       let error;
       try { ({ error } = await sb.auth.registerPasskey()); } catch (err) { error = err; }
       b.disabled = false;
-      if (!error) { b.remove(); return msg(note, T.pkOn, true); }
-      const code = error.code || error.error_code || '';
-      msg(note, code === 'webauthn_credential_exists' ? T.pkExists : T.pkSetupFail, code === 'webauthn_credential_exists');
+      if (!error) { pkRemember(); b.remove(); return msg(note, T.pkOn, true); }
+      if (pkAlreadyThere(error)) { pkRemember(); b.remove(); return msg(note, T.pkExists, true); }
+      if (/NotAllowedError|AbortError/.test(`${error.name || ''} ${error.message || ''}`)) return msg(note, '');
+      msg(note, T.pkSetupFail);
     } }) : null;
     return h('div', { class: 'pbar' },
       h('span', null, `${T.signedInAs} `, h('b', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`),
@@ -190,7 +216,120 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       note);
   };
 
-  async function signOut() { mode = null; await sb.auth.signOut(); }
+  async function signOut() {
+    mode = null;
+    // this device stops getting the signed-out person's notifications
+    try {
+      const sub = await pushSub();
+      if (sub) { await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    } catch (e) { /* ignore */ }
+    await sb.auth.signOut();
+  }
+
+  // --- notifications -----------------------------------------------------------
+  const PUSH_URL = `${cfg.url}/functions/v1/portal-push`;
+  const nav = win.navigator || {};
+  const pushSupported = () => !!(nav.serviceWorker && win.PushManager && win.Notification);
+  const isIos = () => /iPhone|iPad|iPod/.test(nav.userAgent || '') && !win.MSStream;
+  const isStandalone = () => !!((win.matchMedia && win.matchMedia('(display-mode: standalone)').matches) || nav.standalone);
+  const pushSub = async () => {
+    if (!pushSupported()) return null;
+    const reg = await nav.serviceWorker.getRegistration();
+    return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+  };
+  const keyBytes = b64 => {
+    const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+    const raw = win.atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, c => c.charCodeAt(0));
+  };
+  const setBadge = n => { try { if (nav.setAppBadge) (n ? nav.setAppBadge(n) : nav.clearAppBadge()).catch(() => {}); } catch (e) { /* ignore */ } };
+  const unreadCount = async () => {
+    const r = await sb.from('portal_notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
+    return r && !r.error ? r.count || 0 : 0;
+  };
+  const fmtWhen = d => {
+    const dt = new Date(d);
+    return isNaN(dt) ? '-' : dt.toLocaleString(AR ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  };
+
+  function pushControls() {
+    const note = h('p', { class: 'pmsg' });
+    const wrap = h('div', { class: 'ppush pnoprint' });
+    if (!pushSupported()) {
+      wrap.append(h('p', { class: 'note', text: isIos() && !isStandalone() ? T.pushIos : T.pushNone }));
+      return wrap;
+    }
+    const btn = h('button', { class: 'btn line small', type: 'button', text: T.pushOn });
+    const draw = async () => {
+      let sub = null;
+      try { sub = await pushSub(); } catch (e) { sub = null; }
+      const on = !!sub && win.Notification.permission === 'granted';
+      btn.textContent = on ? T.pushOff : T.pushOn;
+      btn.onclick = on ? turnOff : turnOn;
+    };
+    async function turnOn() {
+      btn.disabled = true; msg(note, T.pushWaiting, true);
+      try {
+        const perm = await win.Notification.requestPermission();
+        if (perm !== 'granted') { btn.disabled = false; return msg(note, T.pushDenied); }
+        const reg = await nav.serviceWorker.ready;
+        const res = await win.fetch(PUSH_URL);
+        const { publicKey } = await res.json();
+        if (!publicKey) throw new Error('no key');
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+        const j = sub.toJSON();
+        const { error } = await sb.rpc('portal_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: AR ? 'ar' : 'en' });
+        if (error) { await sub.unsubscribe(); throw error; }
+        msg(note, T.pushDone, true);
+      } catch (e) { msg(note, T.pushFail); }
+      btn.disabled = false; draw();
+    }
+    async function turnOff() {
+      btn.disabled = true;
+      try {
+        const sub = await pushSub();
+        if (sub) { await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+        msg(note, T.pushStopped, true);
+      } catch (e) { msg(note, T.pushFail); }
+      btn.disabled = false; draw();
+    }
+    if (win.Notification.permission === 'denied') msg(note, T.pushDenied);
+    wrap.append(btn, note);
+    draw();
+    return wrap;
+  }
+
+  // The Notifications tab: everything new for this person, newest first. Opening it marks all as read.
+  async function tabNotes(panel, open, onCount, companyName) {
+    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    const r = await sb.from('portal_notifications').select('*').order('created_at', { ascending: false }).limit(100);
+    if (r.error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
+    const rows = r.data || [];
+    const list = rows.length ? h('ul', { class: 'pnotes' }, rows.map(n => h('li', { class: n.read_at ? '' : 'unread' },
+      h('div', { class: 'pnotetext' },
+        h('b', { text: n.title }),
+        n.body ? h('p', { text: n.body }) : null,
+        h('span', { class: 'pnotemeta' }, n.read_at ? null : h('span', { class: 'pnew', text: T.notesNew }),
+          companyName && n.client_id ? `${companyName(n.client_id)} · ` : '', fmtWhen(n.created_at))),
+      n.section ? h('button', { class: 'btn line small', type: 'button', text: T.notesOpen, onclick: () => open(n) }) : null)))
+      : h('p', { class: 'pempty', text: T.notesEmpty });
+    clear(panel).append(section(T.tabNotes, h('p', { class: 'note', text: T.notesLead }), pushControls(), list));
+    if (rows.some(n => !n.read_at)) {
+      await sb.from('portal_notifications').update({ read_at: new Date().toISOString() }).is('read_at', null);
+    }
+    onCount(0);
+  }
+  // ?open=notes, from a tapped notification, opens the Notifications tab once
+  const wantNotes = () => {
+    try {
+      const u = new URL(win.location.href);
+      if (u.searchParams.get('open') !== 'notes') return false;
+      u.searchParams.delete('open');
+      win.history.replaceState(null, '', u.pathname + u.search + u.hash);
+      return true;
+    } catch (e) { return false; }
+  };
 
   function viewError() {
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'pmsg err', text: T.loadFail }))));
@@ -212,7 +351,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         let error;
         try { ({ error } = await sb.auth.signInWithPasskey()); } catch (err) { error = err; }
         b.disabled = false;
-        if (error) msg(note, T.pkSignInFail); else msg(note, '');
+        if (error) msg(note, T.pkSignInFail); else { pkRemember(); msg(note, ''); }
       } });
       const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
@@ -1208,15 +1347,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const toReview = data.submittals.filter(x => x.status === 'submitted').length;
     const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
       ['submittals', toReview ? `${T.tabSubmittals} (${toReview})` : T.tabSubmittals], ['data', waiting ? `${T.drTab} (${waiting})` : T.drTab],
-      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle]];
-    let current = sessionStorageGet('ct') || 'dash';
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['notes', T.tabNotes]];
+    let current = wantNotes() ? 'notes' : sessionStorageGet('ct') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
+    let unread = 0;
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const panel = h('div', { class: 'ppanel' });
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
+    const setUnread = n => { setBadge(n); if (n !== unread) { unread = n; drawBar(); } };
+    const drawBar = () => clear(tabBar).append(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
+      'aria-selected': k === current ? 'true' : 'false', text: k === 'notes' && unread ? `${t} (${unread})` : t, onclick: () => go(k) })));
     const draw = () => {
-      clear(tabBar).append(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
-        'aria-selected': k === current ? 'true' : 'false', text: t, onclick: () => go(k) })));
+      drawBar();
+      if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread);
       const others = data.docs.filter(d => d.category !== 'contract' && !d.request_id);
       const contracts = contractDocs(data);
       clear(panel).append(...(
@@ -1247,6 +1390,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     clear(body).append(tabBar, panel);
     draw();
+    if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
 
   // --- team view -------------------------------------------------------------
@@ -1255,26 +1399,41 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts]);
+    tabs.push(['notes', T.tabNotes]);
     let newEnq = 0;
+    let unread = 0;
     const enqLabel = () => (newEnq ? `${T.tabEnquiries} (${newEnq})` : T.tabEnquiries);
     const panel = h('div', { class: 'ppanel' });
-    let current = sessionStorageGet('pt') || 'dash';
+    let current = wantNotes() ? 'notes' : sessionStorageGet('pt') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const drawTabs = () => {
       clear(tabBar).append(...tabs.map(([k, t]) => h('button', {
-        type: 'button', role: 'tab', 'aria-selected': k === current ? 'true' : 'false', text: k === 'enquiries' ? enqLabel() : t,
+        type: 'button', role: 'tab', 'aria-selected': k === current ? 'true' : 'false',
+        text: k === 'enquiries' ? enqLabel() : k === 'notes' && unread ? `${t} (${unread})` : t,
         onclick: () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }
       })));
     };
     const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
     const setEnq = n => { if (n !== newEnq) { newEnq = n; drawTabs(); } };
-    const show = () => (current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
+    const setUnread = n => { setBadge(n); if (n !== unread) { unread = n; drawTabs(); } };
+    let coNames = new Map();
+    const openNote = n => {
+      if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
+      if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
+      goTab('dash');
+    };
+    const notes = async () => {
+      try { coNames = new Map((await getClients()).map(c => [c.id, (AR && c.name_ar) || c.name])); } catch (e) { /* names are optional */ }
+      return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '');
+    };
+    const show = () => (current === 'notes' ? notes() : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();
+    if (current !== 'notes') unreadCount().then(setUnread, () => {});
     if (isAdmin && current !== 'enquiries') {
       sb.from('quote_requests').select('id', { count: 'exact', head: true }).eq('status', 'new')
         .then(r => { if (r && !r.error && r.count) setEnq(r.count); }, () => {});

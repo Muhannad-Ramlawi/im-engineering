@@ -762,6 +762,74 @@ create or replace function public.html_text(t text)
 returns text language sql immutable set search_path = ''
 as $$ select replace(replace(replace(replace(coalesce(t, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;') $$;
 
+-- Notifications: every alert also lands in the person's Notifications tab, and on the phones
+-- and computers where they turned notifications on. The portal-push Edge Function sends those.
+create table if not exists public.portal_notifications (
+  id bigserial primary key,
+  email text not null,
+  client_id uuid references public.clients (id) on delete cascade,
+  title text not null,
+  body text,
+  section text,
+  created_at timestamptz not null default now(),
+  read_at timestamptz,
+  pushed_at timestamptz
+);
+create index if not exists portal_notifications_email_idx on public.portal_notifications (email, created_at desc);
+alter table public.portal_notifications enable row level security;
+revoke all on public.portal_notifications from anon, authenticated;
+grant select, delete on public.portal_notifications to authenticated;
+grant update (read_at) on public.portal_notifications to authenticated;
+drop policy if exists notes_own on public.portal_notifications;
+create policy notes_own on public.portal_notifications for all to authenticated
+  using (email = lower(auth.jwt() ->> 'email')) with check (email = lower(auth.jwt() ->> 'email'));
+
+create table if not exists public.push_subscriptions (
+  endpoint text primary key,
+  email text not null,
+  p256dh text not null,
+  auth text not null,
+  lang text not null default 'en',
+  created_at timestamptz not null default now()
+);
+alter table public.push_subscriptions enable row level security;
+revoke all on public.push_subscriptions from anon, authenticated;
+grant select on public.push_subscriptions to authenticated;
+drop policy if exists push_own on public.push_subscriptions;
+create policy push_own on public.push_subscriptions for select to authenticated
+  using (email = lower(auth.jwt() ->> 'email'));
+
+-- the key the portal-push function signs notifications with; only that function reads it
+create table if not exists public.push_keys (
+  id int primary key check (id = 1),
+  public_key text not null,
+  private_jwk text not null
+);
+alter table public.push_keys enable row level security;
+revoke all on public.push_keys from anon, authenticated;
+
+create or replace function public.portal_push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_lang text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare me text := lower(auth.jwt() ->> 'email');
+begin
+  if me is null or not exists (select 1 from public.portal_access where email = me and active) then
+    raise exception 'no access';
+  end if;
+  if p_endpoint !~ '^https://' or length(p_endpoint) > 1000 or length(p_p256dh) > 200 or length(p_auth) > 100 then
+    raise exception 'bad subscription';
+  end if;
+  insert into public.push_subscriptions (endpoint, email, p256dh, auth, lang)
+  values (p_endpoint, me, p_p256dh, p_auth, case when p_lang = 'ar' then 'ar' else 'en' end)
+  on conflict (endpoint) do update set email = excluded.email, p256dh = excluded.p256dh,
+    auth = excluded.auth, lang = excluded.lang, created_at = now();
+end $$;
+create or replace function public.portal_push_unsubscribe(p_endpoint text)
+returns void language sql security definer set search_path = ''
+as $$ delete from public.push_subscriptions where endpoint = p_endpoint and email = lower(auth.jwt() ->> 'email') $$;
+revoke all on function public.portal_push_subscribe(text, text, text, text), public.portal_push_unsubscribe(text) from public, anon;
+grant execute on function public.portal_push_subscribe(text, text, text, text), public.portal_push_unsubscribe(text) to authenticated;
+
 create or replace function public.portal_email(recipients text[], subject text, intro text, item text)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -769,7 +837,30 @@ declare
   api_key text;
   r text;
   html text;
+  ids bigint[];
 begin
+  -- the Notifications tab and phone notifications first, whether or not email is set up
+  if coalesce(cardinality(recipients), 0) > 0 then
+    with ins as (
+      insert into public.portal_notifications (email, client_id, title, body, section)
+      select distinct lower(x), nullif(current_setting('portal.cid', true), '')::uuid, subject,
+        coalesce(nullif(item, ''), intro), nullif(current_setting('portal.sec', true), '')
+      from unnest(recipients) x
+      returning id)
+    select array_agg(id) into ids from ins;
+    delete from public.portal_notifications where created_at < now() - interval '120 days';
+    if ids is not null then
+      begin
+        perform net.http_post(
+          url := 'https://jazfkxzepvhjmrovdzub.supabase.co/functions/v1/portal-push',
+          headers := jsonb_build_object('Content-Type', 'application/json'),
+          body := jsonb_build_object('ids', to_jsonb(ids)));
+      exception when others then
+        raise warning 'portal push not sent: %', sqlerrm;
+      end;
+    end if;
+  end if;
+  if current_setting('portal.noemail', true) = 'on' then return; end if;
   begin
     select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
   exception when others then
@@ -817,6 +908,26 @@ declare
   who_role text;
   t text;
 begin
+  perform set_config('portal.noemail', 'off', true);
+  if tg_table_name = 'quote_requests' then
+    perform set_config('portal.cid', '', true);
+    perform set_config('portal.sec', 'enquiries', true);
+    perform set_config('portal.noemail', 'on', true);  -- the Contact form already emails info@
+    perform public.portal_email(
+      (select coalesce(array_agg(email), '{}') from public.portal_access where active and role = 'admin'),
+      'New enquiry from ' || new.name || coalesce(' (' || nullif(new.company, '') || ')', ''),
+      'A new enquiry came in through the website.',
+      coalesce(nullif(new.service, '') || ': ', '') || left(coalesce(new.message, ''), 300));
+    perform set_config('portal.noemail', 'off', true);
+    return null;
+  end if;
+  perform set_config('portal.cid', coalesce(new.client_id::text, ''), true);
+  perform set_config('portal.sec', case tg_table_name when 'invoices' then 'work' when 'documents' then 'files'
+    when 'data_requests' then 'data' when 'submittals' then 'submittals' when 'site_updates' then 'updates'
+    when 'client_requests' then 'jobs' else 'files' end, true);
+  if tg_table_name = 'documents' then
+    if new.request_id is not null then perform set_config('portal.sec', 'data', true); end if;
+  end if;
   select name into co from public.clients where id = new.client_id;
   if tg_table_name = 'invoices' then
     if not new.cancelled then
@@ -900,7 +1011,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['invoices', 'documents', 'data_requests', 'site_updates', 'client_requests', 'document_comments'] loop
+  foreach t in array array['invoices', 'documents', 'data_requests', 'site_updates', 'client_requests', 'document_comments', 'quote_requests'] loop
     execute format('drop trigger if exists %I on public.%I', t || '_alert', t);
     execute format('create trigger %I after insert on public.%I for each row execute function public.portal_alert()', t || '_alert', t);
   end loop;
