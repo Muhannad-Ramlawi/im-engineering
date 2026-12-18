@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=28';
+import { STR } from './strings.js?v=29';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -103,6 +103,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const pct = n => Math.min(100, Math.max(0, Math.round(Number(n) || 0)));
   const barLine = (n, big) => h('div', { class: 'pbarline' + (big ? ' big' : ''), role: 'progressbar',
     'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct(n)) }, h('i', { style: `width:${pct(n)}%` }));
+  // turn a Supabase password error into words people understand
+  const passErr = err => {
+    const c = String((err && (err.code || err.error_code)) || '');
+    const m = String((err && err.message) || '').toLowerCase();
+    if (c === 'same_password' || m.includes('different from the old')) return T.passSame;
+    if (c === 'weak_password' || m.includes('weak') || m.includes('should contain') || m.includes('at least')) return T.passWeak;
+    if ((err && err.name === 'AuthSessionMissingError') || m.includes('session')) return T.linkBad;
+    return T.passFail;
+  };
   const firstName = me => {
     const n = String(me.full_name || '').trim().split(/\s+/)[0];
     if (n) return n;
@@ -511,7 +520,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         btn.disabled = true;
         const { error } = await sb.auth.updateUser({ password: p1.value });
         btn.disabled = false;
-        if (error) return msg(note, T.passFail);
+        if (error) return msg(note, passErr(error));
         p1.value = ''; p2.value = '';
         msg(note, T.passSaved, true);
       } }, field(T.newPass, p1), field(T.newPass2, p2), btn, note));
@@ -699,6 +708,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const p1 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
     const p2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.savePass });
+    const goOn = h('button', { class: 'btn line', type: 'button', text: T.passGoOn, onclick: async () => {
+      mode = null; win.history.replaceState(null, '', win.location.pathname);
+      const { data } = await sb.auth.getSession(); route(data && data.session);
+    } });
     const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
       e.preventDefault();
       if (p1.value.length < 8) return msg(note, T.passShort);
@@ -706,7 +719,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       btn.disabled = true;
       const { error } = await sb.auth.updateUser({ password: p1.value });
       btn.disabled = false;
-      if (error) return msg(note, T.passFail);
+      if (error) {
+        msg(note, passErr(error));
+        // already the password on the account: the link signed them in, so let them carry on
+        if (passErr(error) === T.passSame && !goOn.isConnected) note.after(goOn);
+        return;
+      }
       msg(note, T.passSaved, true);
       mode = null;
       win.history.replaceState(null, '', win.location.pathname);
