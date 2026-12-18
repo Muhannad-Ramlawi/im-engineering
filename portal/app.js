@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=21';
+import { STR } from './strings.js?v=23';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -146,6 +146,95 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
   });
 
+  // --- unsaved typing ----------------------------------------------------------
+  // A phone or browser can reload the page while it is in the background. Whatever was typed
+  // into a form and not yet saved is kept on this device and put back when the form shows again.
+  // It is cleared when the form is sent, after a day, and when the person signs out.
+  const DRAFT_KEY = 'im-portal-drafts';
+  const DRAFT_DAY = 24 * 3600 * 1000;
+  const draftSkip = el => !el.name || el.disabled || ['password', 'file', 'hidden', 'submit', 'button'].includes(el.type);
+  const readDrafts = () => {
+    try {
+      const all = JSON.parse(win.localStorage.getItem(DRAFT_KEY) || '{}');
+      const now = Date.now();
+      for (const k of Object.keys(all)) if (!all[k] || now - all[k].t > DRAFT_DAY) delete all[k];
+      return all;
+    } catch (e) { return {}; }
+  };
+  const writeDrafts = all => {
+    try {
+      if (Object.keys(all).length) win.localStorage.setItem(DRAFT_KEY, JSON.stringify(all));
+      else win.localStorage.removeItem(DRAFT_KEY);
+    } catch (e) { /* ignore */ }
+  };
+  const draftForm = el => {
+    const f = el && el.closest ? el.closest('form') : null;
+    return f && root.contains(f) && curSession && !f.classList.contains('pinline') && !f.closest('.pnodraft') ? f : null;
+  };
+  const draftKey = f => {
+    const tabs = [...root.querySelectorAll('.ptabs button[aria-selected=true]')].map(b => b.textContent.replace(/\s*\(\d+\)$/, ''));
+    const picks = [...root.querySelectorAll('.ppick select')].map(x => x.value);
+    const names = [...f.elements].filter(e => !draftSkip(e)).map(e => e.name);
+    const sig = names.join(',');
+    const same = [...root.querySelectorAll('form')].filter(x => !x.classList.contains('pinline')
+      && [...x.elements].filter(e => !draftSkip(e)).map(e => e.name).join(',') === sig);
+    const who = (curSession && curSession.user && curSession.user.id) || '';
+    return [who, lang, tabs.join('/'), picks.join('/'), sig, same.indexOf(f)].join('|');
+  };
+  const saveDraft = f => {
+    const vals = {};
+    let any = false;
+    for (const e of f.elements) {
+      if (draftSkip(e)) continue;
+      if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== e.defaultChecked) { vals[e.name + (e.type === 'radio' ? '=' + e.value : '')] = e.checked; any = true; } }
+      else if (e.value !== (e.tagName === 'SELECT' ? (e.dataset.d0 ?? e.value) : e.defaultValue)) { vals[e.name] = e.value; any = true; }
+    }
+    const all = readDrafts();
+    const k = draftKey(f);
+    if (any) all[k] = { t: Date.now(), v: vals }; else delete all[k];
+    writeDrafts(all);
+  };
+  const restoreDrafts = () => {
+    if (!curSession) return;
+    let all = null;
+    for (const f of root.querySelectorAll('form')) {
+      if (f.dataset.drafted || f.classList.contains('pinline') || f.closest('.pnodraft')) continue;
+      f.dataset.drafted = '1';
+      for (const e of f.elements) if (e.tagName === 'SELECT' && e.dataset.d0 == null) e.dataset.d0 = e.value;
+      if (!all) all = readDrafts();
+      const d = all[draftKey(f)];
+      if (!d) continue;
+      let opened = false;
+      for (const e of f.elements) {
+        if (draftSkip(e)) continue;
+        const rk = e.type === 'radio' ? e.name + '=' + e.value : e.name;
+        if (!(rk in d.v)) continue;
+        if (e.type === 'checkbox' || e.type === 'radio') e.checked = !!d.v[rk];
+        else e.value = d.v[rk];
+        e.dispatchEvent(new win.Event('change', { bubbles: true }));
+        opened = true;
+      }
+      // a form tucked inside a closed "Add ..." panel opens so the kept typing is seen
+      const det = opened && f.closest('details');
+      if (det) det.open = true;
+    }
+  };
+  root.addEventListener('input', e => { const f = draftForm(e.target); if (f) saveDraft(f); });
+  root.addEventListener('change', e => { if (!e.isTrusted) return; const f = draftForm(e.target); if (f) saveDraft(f); });
+  root.addEventListener('submit', e => {
+    const f = draftForm(e.target);
+    if (!f) return;
+    const all = readDrafts(); delete all[draftKey(f)]; writeDrafts(all);
+  }, true);
+  if (win.MutationObserver) {
+    let queued = false;
+    new win.MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      win.setTimeout(() => { queued = false; restoreDrafts(); }, 0);
+    }).observe(root, { childList: true, subtree: true });
+  }
+
   let routeId = 0;
   let curSession = null;
   sb.auth.onAuthStateChange((event, session) => {
@@ -199,7 +288,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const bar = me => {
     const note = h('p', { class: 'pmsg ppknote' });
     if (signedInWithPasskey()) pkRemember();
-    const pk = canPasskey() && !pkDeviceOn() ? h('button', { class: 'btn line small', type: 'button', text: T.pkSetup, onclick: async e => {
+    const pk = canPasskey() && !pkDeviceOn() ? h('button', { class: 'btn line small pkbtn', type: 'button', text: T.pkSetup, onclick: async e => {
       const b = e.currentTarget; b.disabled = true; msg(note, T.pkWaiting, true);
       let error;
       try { ({ error } = await sb.auth.registerPasskey()); } catch (err) { error = err; }
@@ -218,6 +307,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   async function signOut() {
     mode = null;
+    try { win.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
     // this device stops getting the signed-out person's notifications
     try {
       const sub = await pushSub();
@@ -301,7 +391,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   // The Notifications tab: everything new for this person, newest first. Opening it marks all as read.
-  async function tabNotes(panel, open, onCount, companyName) {
+  async function tabNotes(panel, open, onCount, companyName, openSettings) {
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
     const r = await sb.from('portal_notifications').select('*').order('created_at', { ascending: false }).limit(100);
     if (r.error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
@@ -314,12 +404,55 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           companyName && n.client_id ? `${companyName(n.client_id)} · ` : '', fmtWhen(n.created_at))),
       n.section ? h('button', { class: 'btn line small', type: 'button', text: T.notesOpen, onclick: () => open(n) }) : null)))
       : h('p', { class: 'pempty', text: T.notesEmpty });
-    clear(panel).append(section(T.tabNotes, h('p', { class: 'note', text: T.notesLead }), pushControls(), list));
+    clear(panel).append(section(T.tabNotes, h('p', { class: 'note', text: T.notesLead }),
+      openSettings ? h('p', { class: 'pnoprint' }, h('button', { class: 'linkbtn', type: 'button', text: T.notesSettings, onclick: openSettings })) : null,
+      list));
     if (rows.some(n => !n.read_at)) {
       await sb.from('portal_notifications').update({ read_at: new Date().toISOString() }).is('read_at', null);
     }
     onCount(0);
   }
+  // The Settings tab: email alerts on or off, notifications on this device, Biometric Sign-in on this device.
+  async function tabSettings(panel, me) {
+    const emailNote = h('p', { class: 'pmsg' });
+    const box = h('input', { type: 'checkbox', name: 'email_alerts', disabled: true });
+    box.checked = true;
+    box.addEventListener('change', async () => {
+      box.disabled = true; msg(emailNote, '');
+      const { error } = await sb.rpc('portal_set_email_alerts', { p_on: box.checked });
+      box.disabled = false;
+      if (error) { box.checked = !box.checked; return msg(emailNote, T.setFail); }
+      msg(emailNote, box.checked ? T.setEmailOn : T.setEmailOff, true);
+    });
+    const pkNote = h('p', { class: 'pmsg' });
+    let pkPart;
+    if (!canPasskey()) pkPart = h('p', { class: 'note', text: T.setBioNone });
+    else if (pkDeviceOn() || signedInWithPasskey()) { pkRemember(); pkPart = h('p', { class: 'note', text: T.pkOn }); }
+    else {
+      pkPart = h('div', null, h('button', { class: 'btn line small', type: 'button', text: T.pkSetup, onclick: async e => {
+        const b = e.currentTarget; b.disabled = true; msg(pkNote, T.pkWaiting, true);
+        let error;
+        try { ({ error } = await sb.auth.registerPasskey()); } catch (err) { error = err; }
+        b.disabled = false;
+        if (!error || pkAlreadyThere(error)) { pkRemember(); b.remove(); const pb = root.querySelector('.pbarbtns .pkbtn'); if (pb) pb.remove(); return msg(pkNote, error ? T.pkExists : T.pkOn, true); }
+        if (/NotAllowedError|AbortError/.test(`${error.name || ''} ${error.message || ''}`)) return msg(pkNote, '');
+        msg(pkNote, T.pkSetupFail);
+      } }), pkNote);
+    }
+    clear(panel).append(section(T.tabSettings,
+      h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
+        h('p', { class: 'note', text: T.setNotesLead }),
+        h('label', { class: 'pcheck' }, box, h('span', null, T.setEmail, ' ', h('b', { dir: 'ltr', text: me.email }))),
+        h('p', { class: 'note', text: T.setEmailHint }), emailNote),
+      h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
+        h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
+      h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart)));
+    const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
+    if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
+    box.disabled = !!(r && r.error);
+    if (r && r.error) msg(emailNote, T.setFail);
+  }
+
   // ?open=notes, from a tapped notification, opens the Notifications tab once
   const wantNotes = () => {
     try {
@@ -439,10 +572,85 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       by(sb.from('data_requests').select('*')).order('created_at', { ascending: false }),
       by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false }),
       by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
+    const pr = await by(sb.from('projects').select('*')).order('created_at', { ascending: true });
     return { work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
       comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [],
-      updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [] };
+      updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [],
+      projects: (pr && !pr.error && pr.data) || [] };
   }
+
+  // --- projects: a company can have several; the page shows one or all of them ---------
+  const PROJ = { list: [], cur: '' };
+  const projName = p => (p ? (AR && p.name_ar) || p.name : '');
+  const projById = id => PROJ.list.find(p => p.id === id);
+  function setProjects(list, key) {
+    PROJ.list = list || [];
+    const saved = sessionStorageGet(key) || '';
+    PROJ.cur = PROJ.list.some(p => p.id === saved) ? saved : '';
+  }
+  // a project box for a form; value undefined means "the project being viewed"
+  function projField(value) {
+    if (!PROJ.list.length) return null;
+    const v = value === undefined ? PROJ.cur : (value || '');
+    return field(T.projField, select('project_id', [['', T.projNone], ...PROJ.list.map(p => [p.id, projName(p)])], v));
+  }
+  const projRec = f => (f.elements.project_id ? { project_id: val(f, 'project_id') || null } : {});
+  // the project's name next to an item, shown only while viewing all projects
+  const projTag = id => {
+    if (PROJ.cur || !id) return null;
+    const p = projById(id);
+    return p ? h('small', { class: 'pprojtag', text: projName(p) }) : null;
+  };
+  function scopeData(data, pid) {
+    if (!pid) return data;
+    const mine = x => x.project_id === pid;
+    const invoices = data.invoices.filter(mine);
+    const ids = new Set(invoices.map(i => i.id));
+    return Object.assign({}, data, { work: data.work.filter(mine), invoices, payments: data.payments.filter(x => ids.has(x.invoice_id)),
+      docs: data.docs.filter(mine), requests: data.requests.filter(mine), dataRequests: data.dataRequests.filter(mine),
+      updates: data.updates.filter(mine), submittals: data.submittals.filter(mine) });
+  }
+  function projPicker(key, onchange) {
+    if (!PROJ.list.length) return null;
+    const pick = select('project', [['', T.projAll], ...PROJ.list.map(p => [p.id,
+      p.status === 'active' ? projName(p) : `${projName(p)} (${T.projStatus[p.status]})`])], PROJ.cur);
+    pick.addEventListener('change', () => { PROJ.cur = pick.value; sessionStorageSet(key, pick.value); onchange(); });
+    return h('div', { class: 'ppick pnoprint' }, field(T.projPick, pick));
+  }
+  function projectsSection(cid, canEdit, reload) {
+    const rows = PROJ.list.map(p => {
+      const row = h('tr', null,
+        h('td', null, h('b', { text: p.name }), p.name_ar ? h('small', { dir: 'rtl', text: p.name_ar }) : null),
+        h('td', { text: p.location || '-' }),
+        h('td', null, pill(p.status === 'active' ? 'in_progress' : p.status === 'completed' ? 'approved' : 'on_hold', T.projStatus[p.status])),
+        canEdit ? h('td', { class: 'acts' }, editBtn(() => inlineEdit(row, 4, projFields(p), async (f, note) => {
+          if (!val(f, 'name')) return msg(note, T.required);
+          await saveEdit('projects', p.id, projRecord(f), note, reload);
+        })), h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+          if (!win.confirm(T.projConfirmRemove)) return;
+          const { error } = await sb.from('projects').delete().eq('id', p.id);
+          if (error) return win.alert(T.failed);
+          reload();
+        } })) : null);
+      return row;
+    });
+    return h('section', { class: 'psec pnoprint' }, h('h2', { text: T.projTitle }), h('p', { class: 'note', text: T.projLead }),
+      h('div', { class: canEdit ? 'pgrid' : null },
+        table([T.projName, T.projLocation, T.colStatus, canEdit ? '' : null].filter(x => x !== null), rows, T.projEmpty),
+        canEdit ? simpleForm(T.projAdd, projFields({}), async (f, note) => {
+          if (!val(f, 'name')) return msg(note, T.required);
+          const { error } = await sb.from('projects').insert(Object.assign({ client_id: cid }, projRecord(f)));
+          if (error) return msg(note, T.failed);
+          reload(); return true;
+        }) : null));
+  }
+  const projFields = p => [
+    field(T.projName, h('input', { name: 'name', required: true, maxlength: '200', value: p.name || '' })),
+    field(T.projNameAr, h('input', { name: 'name_ar', dir: 'rtl', maxlength: '200', value: p.name_ar || '' })),
+    field(T.projLocation, h('input', { name: 'location', maxlength: '200', value: p.location || '' })),
+    field(T.colStatus, select('status', ['active', 'on_hold', 'completed'].map(k => [k, T.projStatus[k]]), p.status || 'active'))
+  ];
+  const projRecord = f => ({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null, location: val(f, 'location') || null, status: val(f, 'status') });
 
   async function download(d, btn) {
     btn.disabled = true;
@@ -552,10 +760,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     hideFee ? null : h('div', { class: 'row2' },
       field(T.fee, h('input', { name: 'fee', inputmode: 'decimal', dir: 'ltr', value: w.fee != null ? String(w.fee) : '' })),
       field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), w.currency || 'EGP'))),
-    field(T.startDate, h('input', { name: 'start_date', type: 'date', value: w.start_date || '' }))
+    field(T.startDate, h('input', { name: 'start_date', type: 'date', value: w.start_date || '' })),
+    projField(w.id ? (w.project_id || '') : undefined)
   ];
   const workRecord = (f, hideFee) => {
-    const rec = { title: val(f, 'title'), details: val(f, 'details') || null, start_date: val(f, 'start_date') || null };
+    const rec = Object.assign({ title: val(f, 'title'), details: val(f, 'details') || null, start_date: val(f, 'start_date') || null }, projRec(f));
     if (!hideFee) { rec.fee = val(f, 'fee') ? num(val(f, 'fee')) : null; rec.currency = val(f, 'currency'); }
     return rec;
   };
@@ -567,13 +776,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     h('div', { class: 'row2' },
       field(T.issueDate, h('input', { name: 'issue_date', type: 'date', value: i.issue_date || today() })),
       field(T.dueDate, h('input', { name: 'due_date', type: 'date', value: i.due_date || '' }))),
+    projField(i.project_id || ''),
     h('div', { class: 'row2' },
       field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr', value: i.amount != null ? String(i.amount) : '' })),
       field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), i.currency || 'EGP')))
   ];
   const invoiceRecord = f => ({ invoice_no: val(f, 'invoice_no'), work_item_id: val(f, 'work_item_id') || null,
     description: val(f, 'description') || null, issue_date: val(f, 'issue_date') || today(),
-    due_date: val(f, 'due_date') || null, amount: num(val(f, 'amount')), currency: val(f, 'currency') });
+    due_date: val(f, 'due_date') || null, amount: num(val(f, 'amount')), currency: val(f, 'currency'), ...projRec(f) });
   const paymentFields = (p, data) => [
     field(T.forInvoice, select('invoice_id', data.invoices.filter(i => !i.cancelled || i.id === p.invoice_id)
       .map(i => [i.id, `${i.invoice_no} · ${money(i.amount, i.currency)}`]), p.invoice_id || '')),
@@ -595,7 +805,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   function workRows(data, editable, reload, hideFee) {
     return data.work.map(w => {
       const cells = [
-        h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null),
+        h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null, projTag(w.project_id)),
         h('td', null, editable ? null : pill(w.status, T.status[w.status] || w.status)),
         h('td', null, h('div', { class: 'pbarline' }, h('i', { style: `width:${w.progress || 0}%` })), h('small', { text: `${w.progress || 0}%` })),
         hideFee ? null : h('td', { class: 'num', dir: 'ltr', text: w.fee != null ? money(w.fee, w.currency) : '-' }),
@@ -658,7 +868,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', null, h('b', { dir: 'ltr', text: i.invoice_no }),
           i.file_path ? h('button', { class: 'linkbtn pinvfile', type: 'button', text: T.invFileOpen,
             onclick: e => download({ storage_path: i.file_path, file_name: invFileName(i) }, e.currentTarget) }) : null),
-        h('td', { text: i.description || '-' }),
+        h('td', null, i.description || '-', projTag(i.project_id)),
         h('td', { text: fmtDate(i.issue_date) }),
         h('td', { text: fmtDate(i.due_date) }),
         h('td', { class: 'num', dir: 'ltr', text: money(i.amount, i.currency) }),
@@ -729,16 +939,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         } }) : null;
       const row = h('tr', null,
         h('td', null, h('b', { text: d.title }), d.file_name ? h('small', { dir: 'ltr', text: d.file_name }) : null,
-          d.body ? h('p', { class: 'pmsgtext', text: d.body }) : null),
+          d.body ? h('p', { class: 'pmsgtext', text: d.body }) : null, projTag(d.project_id)),
         h('td', { text: d.storage_path ? (T.cat[d.category] || d.category) : `${T.cat[d.category] || d.category} · ${T.noteOnly}` }),
         h('td', { text: fmtDate(d.created_at) }),
         h('td', { dir: 'ltr', text: fmtSize(d.size_bytes) }),
         h('td', { class: 'acts' }, dl, toggle, canDelete ? editBtn(() => inlineEdit(row, 5, [
           field(T.colTitle, h('input', { name: 'title', required: true, maxlength: '200', value: d.title || '' })),
           field(T.colType, select('category', CATS.map(c => [c, T.cat[c]]), d.category)),
-          field(T.postMsg, (() => { const t = h('textarea', { name: 'body', rows: '3', maxlength: '8000' }); t.value = d.body || ''; return t; })())], async (f, note) => {
+          field(T.postMsg, (() => { const t = h('textarea', { name: 'body', rows: '3', maxlength: '8000' }); t.value = d.body || ''; return t; })()),
+          d.area === 'client' ? projField(d.project_id || '') : null], async (f, note) => {
           if (!val(f, 'title') || (!d.storage_path && !val(f, 'body'))) return msg(note, T.required);
-          await saveEdit('documents', d.id, { title: val(f, 'title'), category: val(f, 'category'), body: val(f, 'body') || null }, note, reload);
+          await saveEdit('documents', d.id, Object.assign({ title: val(f, 'title'), category: val(f, 'category'), body: val(f, 'body') || null }, projRec(f)), note, reload);
         })) : null, canDelete ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.confirmRemove)) return;
           const { error } = await sb.from('documents').delete().eq('id', d.id);
@@ -776,7 +987,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   function requestRows(data, canAnswer, reload) {
     return data.requests.map(r => {
       const cells = [
-        h('td', null, h('b', { text: r.title }), r.details ? h('small', { text: r.details }) : null,
+        h('td', null, h('b', { text: r.title }), r.details ? h('small', { text: r.details }) : null, projTag(r.project_id),
           r.needed_by ? h('small', { text: `${T.reqNeededBy.replace(/ \(.*\)$/, '')}: ${fmtDate(r.needed_by)}` }) : null),
         h('td', { text: fmtDate(r.created_at) }),
         h('td', null, pill(`r-${r.status}`, T.req[r.status] || r.status)),
@@ -802,11 +1013,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return simpleForm(T.reqNew, [
       field(T.reqName, h('input', { name: 'title', maxlength: '200', required: true })),
       field(T.reqDetails, h('textarea', { name: 'details', maxlength: '4000', rows: '4' })),
-      field(T.reqNeededBy, h('input', { name: 'needed_by', type: 'date' }))
+      field(T.reqNeededBy, h('input', { name: 'needed_by', type: 'date' })),
+      projField()
     ], async (f, note) => {
       if (!val(f, 'title')) return msg(note, T.required);
       const { error } = await sb.from('client_requests').insert({ client_id: cid, title: val(f, 'title'),
-        details: val(f, 'details') || null, needed_by: val(f, 'needed_by') || null });
+        details: val(f, 'details') || null, needed_by: val(f, 'needed_by') || null, ...projRec(f) });
       if (error) return msg(note, T.failed);
       msg(note, T.reqSent, true);
       win.setTimeout(reload, 1200); return true;
@@ -845,7 +1057,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           if (list.some(f => f.size > MAX_FILE)) return msg(note, T.fileTooBig);
           if (text) {
             btn.disabled = true;
-            const { error } = await sb.from('documents').insert({ area: 'client', client_id: r.client_id, request_id: r.id,
+            const { error } = await sb.from('documents').insert({ area: 'client', client_id: r.client_id, request_id: r.id, project_id: r.project_id || null,
               title: text.slice(0, 80), category: 'data', body: text });
             if (error) { btn.disabled = false; return msg(note, T.failed); }
           }
@@ -854,7 +1066,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             const path = `clients/${r.client_id}/requests/${Date.now()}-${safeName(f.name)}`;
             const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
             if (up.error) { btn.disabled = false; return msg(note, T.failed); }
-            const { error } = await sb.from('documents').insert({ area: 'client', client_id: r.client_id, request_id: r.id,
+            const { error } = await sb.from('documents').insert({ area: 'client', client_id: r.client_id, request_id: r.id, project_id: r.project_id || null,
               title: f.name.replace(/\.[^.]+$/, '') || f.name, category: 'data', storage_path: path,
               file_name: f.name, size_bytes: f.size, mime_type: f.type || null });
             if (error) { await sb.storage.from(BUCKET).remove([path]); btn.disabled = false; return msg(note, T.failed); }
@@ -877,12 +1089,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               field(T.drName, h('input', { name: 'title', maxlength: '200', required: true, value: r.title || '' })),
               field(T.drDetails, (() => { const t = h('textarea', { name: 'details', maxlength: '4000', rows: '3' }); t.value = r.details || ''; return t; })()),
               field(T.drDue, h('input', { name: 'due_date', type: 'date', value: r.due_date || '' })),
+              projField(r.project_id || ''),
               h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
                 h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { f.replaceWith(card); } }), note2));
             f.addEventListener('submit', async e => {
               e.preventDefault();
               if (!val(f, 'title')) return msg(note2, T.required);
-              await saveEdit('data_requests', r.id, { title: val(f, 'title'), details: val(f, 'details') || null, due_date: val(f, 'due_date') || null }, note2, reload);
+              await saveEdit('data_requests', r.id, Object.assign({ title: val(f, 'title'), details: val(f, 'details') || null, due_date: val(f, 'due_date') || null }, projRec(f)), note2, reload);
             });
             card.replaceWith(f);
           } }),
@@ -896,7 +1109,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           } }));
       }
       const card = h('article', { class: `pdr ${r.status}` },
-        h('div', { class: 'pdrhead' }, h('h3', { text: r.title }), pill(`dr-${r.status}`, (mode === 'client' ? T.drClient : T.dr)[r.status] || r.status)),
+        h('div', { class: 'pdrhead' }, h('h3', null, r.title, projTag(r.project_id)), pill(`dr-${r.status}`, (mode === 'client' ? T.drClient : T.dr)[r.status] || r.status)),
         r.details ? h('p', { class: 'pdrdetails', text: r.details }) : null,
         h('p', { class: 'note' }, `${T.drAsked}: ${fmtDate(r.created_at)}`, r.due_date ? ` · ${T.drDueLbl}: ${fmtDate(r.due_date)}` : ''),
         h('div', { class: 'pdrfilesbox' }, h('b', { text: T.drFiles }), fileList),
@@ -909,11 +1122,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return simpleForm(T.drNew, [
       field(T.drName, h('input', { name: 'title', maxlength: '200', required: true })),
       field(T.drDetails, h('textarea', { name: 'details', maxlength: '4000', rows: '4' })),
-      field(T.drDue, h('input', { name: 'due_date', type: 'date' }))
+      field(T.drDue, h('input', { name: 'due_date', type: 'date' })),
+      projField()
     ], async (f, note) => {
       if (!val(f, 'title')) return msg(note, T.required);
       const { error } = await sb.from('data_requests').insert({ client_id: cid, title: val(f, 'title'),
-        details: val(f, 'details') || null, due_date: val(f, 'due_date') || null });
+        details: val(f, 'details') || null, due_date: val(f, 'due_date') || null, ...projRec(f) });
       if (error) return msg(note, T.failed);
       msg(note, T.drSent, true);
       win.setTimeout(reload, 900); return true;
@@ -1039,7 +1253,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('div', { class: 'pupdhead' },
           h('span', { class: 'pupddate', text: fmtDate(u.taken_on) }),
           h('h3', { text: u.title }),
-          w ? pill('planned', w.title) : null,
+          w ? pill('planned', w.title) : null, projTag(u.project_id),
           editable ? h('button', { class: 'linkbtn danger pnoprint', type: 'button', text: T.remove, onclick: async () => {
             if (!win.confirm(T.confirmRemove)) return;
             const { error } = await sb.from('site_updates').delete().eq('id', u.id);
@@ -1060,7 +1274,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       field(T.updDate, h('input', { type: 'date', name: 'taken_on', value: today(), required: true })),
       data.work.length ? field(T.updWork, workPick) : null,
       field(T.updNote, h('textarea', { name: 'note', rows: '3', maxlength: '4000' })),
-      field(T.updPhotos, photos, T.updPhotosHint)
+      field(T.updPhotos, photos, T.updPhotosHint),
+      projField()
     ], async (f, note) => {
       const title = val(f, 'title');
       if (!title || !val(f, 'taken_on')) { msg(note, T.required); return false; }
@@ -1081,7 +1296,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         paths.push(path);
       }
       const { error } = await sb.from('site_updates').insert({ client_id: cid, title, taken_on: val(f, 'taken_on'),
-        note: val(f, 'note') || null, work_item_id: val(f, 'work_item_id') || null, photos: paths });
+        note: val(f, 'note') || null, work_item_id: val(f, 'work_item_id') || null, photos: paths, ...projRec(f) });
       if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
       msg(note, '');
       reload();
@@ -1158,6 +1373,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               field(T.sbKind, select('kind', SB_KINDS.map(k => [k, T.sbKinds[k]]), sm.kind)),
               field(T.sbNote, desc),
               field(T.sbReplace, more, T.sbReplaceHint),
+              projField(sm.project_id || ''),
               h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
                 h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { f.replaceWith(card); } }), note2));
             f.addEventListener('submit', async e => {
@@ -1166,7 +1382,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               if (!val(f, 'title') || !Number.isInteger(rev) || rev < 0 || rev > 99) return msg(note2, T.required);
               const list = [...(more.files || [])];
               if (!checkSubmittalFiles(list, note2)) return;
-              const rec = { ref: val(f, 'ref') || null, title: val(f, 'title'), kind: val(f, 'kind'), note: val(f, 'note') || null, revision: rev };
+              const rec = Object.assign({ ref: val(f, 'ref') || null, title: val(f, 'title'), kind: val(f, 'kind'), note: val(f, 'note') || null, revision: rev }, projRec(f));
               let paths = null;
               if (list.length) {
                 msg(note2, T.uploading, true);
@@ -1192,7 +1408,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const card = h('article', { class: `pdr psb ${sm.status}` },
         h('div', { class: 'pdrhead' },
           h('h3', null, sm.ref ? h('span', { class: 'psbref', dir: 'ltr', text: `${sm.ref} ` }) : null, sm.title,
-            h('small', { dir: 'ltr', text: ` Rev ${sm.revision}` })),
+            h('small', { dir: 'ltr', text: ` Rev ${sm.revision}` }), projTag(sm.project_id)),
           pill(`sb-${sm.status}`, T.sbStatus[sm.status] || sm.status)),
         h('p', { class: 'note' }, `${T.sbKinds[sm.kind] || sm.kind} · ${T.sbSubmitted}: ${fmtDate(sm.created_at)}`,
           mode === 'team' && sm.submitted_by ? ` · ${T.sbBy}: ${sm.submitted_by}` : ''),
@@ -1211,7 +1427,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       field(T.sbName, h('input', { name: 'title', maxlength: '200', required: true })),
       field(T.sbKind, select('kind', SB_KINDS.map(k => [k, T.sbKinds[k]]), 'drawing')),
       field(T.sbNote, h('textarea', { name: 'note', rows: '3', maxlength: '4000' })),
-      field(T.sbFiles, pickF, T.sbFilesHint)
+      field(T.sbFiles, pickF, T.sbFilesHint),
+      projField()
     ], async (f, note) => {
       const list = [...(pickF.files || [])];
       const rev = Number(val(f, 'revision') || 0);
@@ -1222,7 +1439,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const paths = await uploadSubmittalFiles(cid, list, note);
       if (!paths) return false;
       const { error } = await sb.from('submittals').insert({ client_id: cid, ref: val(f, 'ref') || null, title: val(f, 'title'),
-        kind: val(f, 'kind'), revision: rev, note: val(f, 'note') || null, files: paths, file_names: list.map(x => x.name) });
+        kind: val(f, 'kind'), revision: rev, note: val(f, 'note') || null, files: paths, file_names: list.map(x => x.name), ...projRec(f) });
       if (error) { await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
       msg(note, '');
       reload();
@@ -1341,13 +1558,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('div', { class: 'pco' }, logoImg(logoPath, company), h('div', null, h('span', { class: 'kicker', text: T.yourCompany }), h('b', { text: company })))),
       body)));
     body.append(h('p', { class: 'pempty', text: T.loading }));
-    let data;
-    try { data = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
-    const waiting = data.dataRequests.filter(r => r.status === 'open').length;
-    const toReview = data.submittals.filter(x => x.status === 'submitted').length;
+    let all;
+    try { all = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    setProjects(all.projects, 'cp');
+    let data = scopeData(all, PROJ.cur);
+    let waiting = 0;
+    let toReview = 0;
     const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
-      ['submittals', toReview ? `${T.tabSubmittals} (${toReview})` : T.tabSubmittals], ['data', waiting ? `${T.drTab} (${waiting})` : T.drTab],
-      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['notes', T.tabNotes]];
+      ['submittals', T.tabSubmittals], ['data', T.drTab],
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['notes', T.tabNotes], ['settings', T.tabSettings]];
+    const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})` : t);
     let current = wantNotes() ? 'notes' : sessionStorageGet('ct') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     let unread = 0;
@@ -1356,10 +1576,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
     const setUnread = n => { setBadge(n); if (n !== unread) { unread = n; drawBar(); } };
     const drawBar = () => clear(tabBar).append(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
-      'aria-selected': k === current ? 'true' : 'false', text: k === 'notes' && unread ? `${t} (${unread})` : t, onclick: () => go(k) })));
+      'aria-selected': k === current ? 'true' : 'false', text: k === 'notes' && unread ? `${t} (${unread})` : counted(k, t), onclick: () => go(k) })));
     const draw = () => {
+      waiting = data.dataRequests.filter(r => r.status === 'open').length;
+      toReview = data.submittals.filter(x => x.status === 'submitted').length;
       drawBar();
-      if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread);
+      if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
+      if (current === 'settings') return tabSettings(panel, me);
       const others = data.docs.filter(d => d.category !== 'contract' && !d.request_id);
       const contracts = contractDocs(data);
       clear(panel).append(...(
@@ -1388,7 +1611,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             table(reqHeads(false), requestRows(data, false), T.reqEmpty), requestForm(me.client_id, reloadClient)))]
       ).filter(Boolean));
     };
-    clear(body).append(tabBar, panel);
+    const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
+    clear(body).append(...[picker, tabBar, panel].filter(Boolean));
     draw();
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
@@ -1399,7 +1623,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     if (isAdmin) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries], ['accounts', T.tabAccounts]);
-    tabs.push(['notes', T.tabNotes]);
+    tabs.push(['notes', T.tabNotes], ['settings', T.tabSettings]);
     let newEnq = 0;
     let unread = 0;
     const enqLabel = () => (newEnq ? `${T.tabEnquiries} (${newEnq})` : T.tabEnquiries);
@@ -1425,9 +1649,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const notes = async () => {
       try { coNames = new Map((await getClients()).map(c => [c.id, (AR && c.name_ar) || c.name])); } catch (e) { /* names are optional */ }
-      return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '');
+      return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
-    const show = () => (current === 'notes' ? notes() : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
+    const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
@@ -1508,7 +1732,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (up.error) { btn.disabled = false; return msg(note, T.failed); }
       }
       const { error } = await sb.from('documents').insert({
-        area, client_id: area === 'client' ? clientId : null, title: title.value.trim(), category: cat.value, body: text || null,
+        area, client_id: area === 'client' ? clientId : null, title: title.value.trim(), category: cat.value, body: text || null, ...projRec(form),
         storage_path: path, file_name: f ? f.name : null, size_bytes: f ? f.size : null, mime_type: f ? (f.type || null) : null
       });
       btn.disabled = false;
@@ -1516,7 +1740,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       form.reset(); msg(note, '');
       reload();
     } }, h('h3', { text: T.postTitle }), field(T.fileTitle, title), field(T.fileType, cat),
-      field(T.postMsg, body, T.postMsgHint), field(T.fileOpt, file, '50 MB'), btn, note);
+      field(T.postMsg, body, T.postMsgHint), field(T.fileOpt, file, '50 MB'), area === 'client' ? projField() : null, btn, note);
     return form;
   }
 
@@ -1536,23 +1760,34 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
     async function load() {
       clear(body).append(h('p', { class: 'pempty', text: T.loading }));
-      let data;
-      try { data = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      let all;
+      try { all = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
       const cr = can.contacts ? await sb.from('client_contacts').select('*').eq('client_id', cid).order('created_at', { ascending: true }) : null;
       const contacts = (cr && !cr.error && cr.data) || [];
       const c = clients.find(x => x.id === cid) || {};
       const name = (AR && c.name_ar) || c.name || '';
+      setProjects(all.projects, `pp:${cid}`);
+      let data = scopeData(all, PROJ.cur);
       const sub = h('div', { class: 'ppanel' });
       const subs = [['overview', T.subOverview], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
         ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle]];
       let cur = sessionStorageGet('pcs') || 'overview';
       if (!subs.some(x => x[0] === cur)) cur = 'overview';
       const subBar = h('div', { class: 'ptabs psubtabs pnoprint', role: 'tablist' });
-      const waitingData = data.dataRequests.filter(r => r.status === 'submitted').length;
-      const newJobs = data.requests.filter(r => r.status === 'new').length;
-      const toRevise = data.submittals.filter(x => x.status === 'revise' || x.status === 'rejected').length;
-      const label = (k, t) => (k === 'data' && waitingData ? `${t} (${waitingData})` : k === 'jobs' && newJobs ? `${t} (${newJobs})`
-        : k === 'submittals' && toRevise ? `${t} (${toRevise})` : t);
+      const label = (k, t) => {
+        const n = k === 'data' ? data.dataRequests.filter(r => r.status === 'submitted').length
+          : k === 'jobs' ? data.requests.filter(r => r.status === 'new').length
+          : k === 'submittals' ? data.submittals.filter(x => x.status === 'revise' || x.status === 'rejected').length : 0;
+        return n ? `${t} (${n})` : t;
+      };
+      const head = h('div');
+      const drawHead = () => {
+        const pname = projName(projById(PROJ.cur));
+        clear(head).append(printHead(pname ? `${name} · ${pname}` : name, c.logo_path),
+          h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name),
+            h('h2', null, name, pname ? h('small', { class: 'pprojname', text: pname }) : null)), printBtn()));
+      };
+      const picker = projPicker(`pp:${cid}`, () => { data = scopeData(all, PROJ.cur); drawHead(); drawSub(); });
       const drawSub = () => {
         clear(subBar).append(...subs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
           'aria-selected': k === cur ? 'true' : 'false', text: label(k, t),
@@ -1561,6 +1796,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           cur === 'overview' ? [
             workDashboard(data.work),
             can.money ? summary(data) : null,
+            projectsSection(cid, can.work, load),
             can.contacts ? h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
               table(contactHeads(true), contactRows(contacts, true, load), T.contactsEmpty),
               contactForm(cid, load))) : null]
@@ -1590,11 +1826,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               can.requests ? requestForm(cid, load) : null))]
         ).filter(Boolean));
       };
-      clear(body).append(
-        printHead(name, c.logo_path),
-        h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name), h('h2', { text: name })), printBtn()),
-        subBar, sub);
-      drawSub();
+      clear(body).append(head, picker, subBar, sub);
+      drawHead(); drawSub();
     }
     load();
   }
@@ -1619,7 +1852,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const fee = val(f, 'fee') ? num(val(f, 'fee')) : null;
       if (!val(f, 'title') || Number.isNaN(fee)) return msg(note, T.required);
       const { error } = await sb.from('work_items').insert({ client_id: cid, title: val(f, 'title'), details: val(f, 'details') || null,
-        fee, currency: val(f, 'currency'), start_date: val(f, 'start_date') || null });
+        fee, currency: val(f, 'currency'), start_date: val(f, 'start_date') || null, ...projRec(f) });
       if (error) return msg(note, T.failed);
       reload(); return true;
     });
@@ -1634,6 +1867,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', { class: 'row2' },
         field(T.issueDate, h('input', { name: 'issue_date', type: 'date', value: today() })),
         field(T.dueDate, h('input', { name: 'due_date', type: 'date' }))),
+      projField(),
       h('div', { class: 'row2' },
         field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr' })),
         field(T.currency, select('currency', CURRENCIES.map(c => [c, curLabel(c)]), 'EGP'))),
@@ -1645,7 +1879,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (file && !invFileOk(file)) return msg(note, T.invFileBad);
       const { data: inv, error } = await sb.from('invoices').insert({ client_id: cid, invoice_no: val(f, 'invoice_no'),
         work_item_id: val(f, 'work_item_id') || null, description: val(f, 'description') || null,
-        issue_date: val(f, 'issue_date') || today(), due_date: val(f, 'due_date') || null, amount, currency: val(f, 'currency') })
+        issue_date: val(f, 'issue_date') || today(), due_date: val(f, 'due_date') || null, amount, currency: val(f, 'currency'), ...projRec(f) })
         .select('id, client_id, file_path').single();
       if (error || !inv) return msg(note, T.failed);
       if (file) {

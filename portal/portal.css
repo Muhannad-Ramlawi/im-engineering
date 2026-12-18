@@ -262,3 +262,8 @@ html.inapp .pagehead{padding-block:22px 18px}
 .pnotetext p{margin:4px 0;color:inherit;overflow-wrap:anywhere}
 .pnotemeta{font-size:.85em;opacity:.7}
 .pnew{display:inline-block;background:#D62027;color:#fff;border-radius:3px;padding:0 6px;margin-inline-end:6px;font-size:.85em}
+.pprojtag{display:inline-block;margin-inline-start:.4rem;padding:.05rem .45rem;border-radius:999px;background:var(--line,#e6e6e6);font-size:.72rem;font-weight:600;color:inherit;vertical-align:middle}
+td .pprojtag{display:table;margin:.25rem 0 0}
+.pprojname{display:block;font-size:.85rem;font-weight:600;opacity:.75;margin-top:.1rem}
+.psetblock{border:1px solid var(--line,#e2e2e2);border-radius:6px;padding:18px 20px;margin:0 0 16px;max-width:760px}
+.psetblock h3{margin:0 0 6px;font-size:1.05rem}.psetblock .pcheck{margin:12px 0 4px;flex-wrap:wrap}.psetblock .ppush{margin-top:8px}

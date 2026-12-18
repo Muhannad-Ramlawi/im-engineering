@@ -709,6 +709,7 @@ begin
     -- a client only gives its review
     new.ref := old.ref; new.title := old.title; new.kind := old.kind; new.revision := old.revision;
     new.note := old.note; new.files := old.files; new.file_names := old.file_names;
+    new.project_id := old.project_id;
     if new.status = 'submitted' then new.status := old.status; end if;
     if new.status is distinct from old.status or new.client_comment is distinct from old.client_comment then
       new.reviewed_by := me.email; new.reviewed_at := now();
@@ -757,6 +758,58 @@ create policy submittals_delete on public.submittals for delete to authenticated
 -- admin has saved a Resend API key in Supabase's Vault under the name resend_api_key.
 -- With no key, nothing is sent and nothing else changes.
 create extension if not exists pg_net with schema extensions;
+
+-- 4e. Projects -----------------------------------------------------------------------
+-- A company can have several projects. Work, invoices, files, site updates, submittals,
+-- data requests and job requests can each belong to one project of the same company,
+-- so the portal can show one project at a time or the whole company.
+create table if not exists public.projects (
+  id         uuid primary key default gen_random_uuid(),
+  client_id  uuid not null references public.clients(id) on delete cascade,
+  name       text not null check (length(trim(name)) between 1 and 200),
+  name_ar    text check (name_ar is null or length(name_ar) <= 200),
+  location   text check (location is null or length(location) <= 200),
+  status     text not null default 'active' check (status in ('active', 'on_hold', 'completed')),
+  created_at timestamptz not null default now(),
+  unique (id, client_id)
+);
+create index if not exists projects_client_idx on public.projects (client_id, created_at);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['work_items', 'invoices', 'documents', 'site_updates', 'submittals',
+                           'data_requests', 'client_requests'] loop
+    execute format('alter table public.%I add column if not exists project_id uuid', t);
+    if not exists (select 1 from pg_constraint where conname = t || '_project_fk') then
+      execute format('alter table public.%I add constraint %I foreign key (project_id, client_id) '
+                     'references public.projects (id, client_id) on delete set null (project_id)', t, t || '_project_fk');
+    end if;
+    execute format('create index if not exists %I on public.%I (project_id)', t || '_project_idx', t);
+  end loop;
+end $$;
+
+alter table public.projects enable row level security;
+revoke all on public.projects from anon;
+grant select, insert, update, delete on public.projects to authenticated;
+drop policy if exists projects_read on public.projects;
+drop policy if exists projects_write on public.projects;
+create policy projects_read on public.projects for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy projects_write on public.projects for all to authenticated
+  using (public.staff_can(client_id::text, 'work')) with check (public.staff_can(client_id::text, 'work'));
+
+create or replace function public.project_keep_company()
+returns trigger language plpgsql set search_path = ''
+as $$
+begin
+  new.client_id := old.client_id;
+  new.created_at := old.created_at;
+  return new;
+end $$;
+drop trigger if exists projects_keep_company on public.projects;
+create trigger projects_keep_company before update on public.projects
+  for each row execute function public.project_keep_company();
 
 create or replace function public.html_text(t text)
 returns text language sql immutable set search_path = ''
@@ -830,6 +883,32 @@ as $$ delete from public.push_subscriptions where endpoint = p_endpoint and emai
 revoke all on function public.portal_push_subscribe(text, text, text, text), public.portal_push_unsubscribe(text) from public, anon;
 grant execute on function public.portal_push_subscribe(text, text, text, text), public.portal_push_unsubscribe(text) to authenticated;
 
+-- each person's own settings; for now whether they want alerts by email (on unless they turn it off)
+create table if not exists public.portal_prefs (
+  email text primary key,
+  email_alerts boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+alter table public.portal_prefs enable row level security;
+revoke all on public.portal_prefs from anon, authenticated;
+grant select on public.portal_prefs to authenticated;
+drop policy if exists prefs_own on public.portal_prefs;
+create policy prefs_own on public.portal_prefs for select to authenticated
+  using (email = lower(auth.jwt() ->> 'email'));
+create or replace function public.portal_set_email_alerts(p_on boolean)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare me text := lower(auth.jwt() ->> 'email');
+begin
+  if me is null or not exists (select 1 from public.portal_access where email = me and active) then
+    raise exception 'no access';
+  end if;
+  insert into public.portal_prefs (email, email_alerts) values (me, coalesce(p_on, true))
+  on conflict (email) do update set email_alerts = excluded.email_alerts, updated_at = now();
+end $$;
+revoke all on function public.portal_set_email_alerts(boolean) from public, anon;
+grant execute on function public.portal_set_email_alerts(boolean) to authenticated;
+
 create or replace function public.portal_email(recipients text[], subject text, intro text, item text)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -877,6 +956,8 @@ begin
        || '<a href="https://imengineering.net/ar/portal/">بوابة IM Engineering</a></p>'
        || '<p style="color:#888;font-size:12px">You get this email because you have an account on the IM Engineering portal.</p></div>';
   foreach r in array recipients loop
+    -- people who turned email off in Settings still get the Notifications tab and phone alerts
+    continue when exists (select 1 from public.portal_prefs p where p.email = lower(r) and not p.email_alerts);
     perform net.http_post(
       url := 'https://api.resend.com/emails',
       headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
