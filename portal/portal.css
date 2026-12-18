@@ -201,7 +201,9 @@ html.inapp .pagehead{padding-block:22px 18px}
 .pbarbtns{display:flex;flex-wrap:wrap;gap:8px}
 .pbar .pmsg{flex-basis:100%;margin:0}
 .pbar .pmsg:empty{display:none}
-.ppk{display:block;margin-top:16px}
+.psignrow{display:flex;gap:10px;align-items:stretch}
+.ppk{padding:0 14px;display:inline-flex;align-items:center;justify-content:center}
+.ppk svg{width:26px;height:26px;fill:currentColor}
 
 .pinlinecell{background:#fafafa}.pform.pinline{max-width:760px;margin:0;padding:6px 0;border:0;background:none;box-shadow:none}
 .pinline h3{display:none}.pinlinegrid{display:grid;gap:8px}.pinline .pcrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:8px}
@@ -210,3 +212,20 @@ html.inapp .pagehead{padding-block:22px 18px}
 .ptable td.acts{white-space:normal;min-width:120px}.ptable td.acts>*{margin:0 6px 6px 0}
 .ptable td.acts>button,.ptable td.acts>.btn{display:inline-block}
 .ptable td:first-child{min-width:140px}
+/* tabs inside a company page or Accounts: smaller, as rounded chips */
+.psubtabs{border-bottom:0;gap:8px;margin:4px 0 20px;flex-wrap:nowrap;padding-bottom:4px}
+.psubtabs button{border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px}
+.psubtabs button[aria-selected=true]{background:var(--red);border-color:var(--red);color:#fff}
+/* site updates */
+.pupdlist{display:grid;gap:16px}
+.pupd{border:1px solid var(--line);border-radius:10px;padding:16px;background:#fff}
+.pupdhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.pupdhead h3{margin:0;font-size:17px;flex:1 1 200px}
+.pupddate{font-size:13px;font-weight:600;color:var(--red)}
+.pupdnote{white-space:pre-line;margin:10px 0 0}
+.pphotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:12px}
+.pphotos a{display:block;aspect-ratio:1;overflow:hidden;border-radius:8px;background:#f2f2f2}
+.pphotos img{width:100%;height:100%;object-fit:cover;display:block}
+.pmsgtext{white-space:pre-line;max-width:46ch}
+.ptable td.num.due{color:var(--red);font-weight:700}
+@media print{.pupd{break-inside:avoid}.pphotos{grid-template-columns:repeat(4,1fr)}}

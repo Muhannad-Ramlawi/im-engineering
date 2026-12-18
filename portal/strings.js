@@ -99,7 +99,21 @@ export const STR = {
     req: { new: 'New', accepted: 'Accepted', in_progress: 'In progress', done: 'Done', declined: 'Declined' },
     perms: 'What they can do', allClients: 'All companies', assigned: 'Companies they work on',
     pMoney: 'See fees, invoices and payments', pMoneyShort: 'Sees fees and payments', pNoMoney: 'Fees and payments hidden', pOutside: 'Allow an email outside @imengineering.net', pOutsideShort: 'Outside email allowed', pOutsideNote: 'Only tick this for someone you trust. They sign in with that email.', pWork: 'Update work and progress', pFiles: 'Upload and remove client files', pFinance: 'Add invoices and payments', pRequests: 'Answer client requests', pInternal: 'Use team files',
-    edit: 'Edit', cancel: 'Cancel', editCompany: 'Edit company', savePerson: 'Save access', permsNote: 'Team members only see the companies you tick here, unless you choose all companies.'
+    edit: 'Edit', cancel: 'Cancel', editCompany: 'Edit company', savePerson: 'Save access', permsNote: 'Team members only see the companies you tick here, unless you choose all companies.',
+    subPeople: 'People', subOverview: 'Overview', subFiles: 'Contract and files',
+    tabUpdates: 'Site updates', updatesTitle: 'Site updates', updatesLead: 'Progress notes and photos from site, newest first.',
+    updatesEmpty: 'No site updates yet.', updatesEmptyClient: 'IM Engineering has not posted a site update yet.',
+    updAdd: 'Post a site update', updTitle: 'What happened', updDate: 'Date', updNote: 'Notes (optional)',
+    updWork: 'Work item (optional)', updNone: 'None', updPhotos: 'Photos (optional)', updPhotosHint: 'Up to 12 photos. They are made smaller before upload.',
+    updTooMany: 'Pick up to 12 photos.', updPhotoBad: 'Photos must be JPG, PNG, WebP or HEIC.', updPosting: 'Posting…', updPost: 'Post update',
+    updBy: 'Posted by', updOpenPhoto: 'Open photo',
+    tabMoney: 'Money', moneyTitle: 'Money overview', moneyOwed: 'Still owed', moneyOverdue: 'Overdue',
+    moneyPaidMonth: 'Paid this month', moneyInvMonth: 'Invoiced this month', moneyByCompany: 'By company',
+    moneyOverdueList: 'Overdue invoices', moneyNoOverdue: 'No invoices are overdue.', moneyEmpty: 'No invoices yet.',
+    colCompany: 'Company', colInvoiced: 'Invoiced', colOverdue: 'Overdue', colDaysLate: 'Days late',
+    tabEnquiries: 'Enquiries', enqTitle: 'Website enquiries', enqLead: 'Messages sent from the Contact page. They are also emailed to info@imengineering.net.',
+    enqEmpty: 'No enquiries yet.', colReceived: 'Received', colFrom: 'From', colMessage: 'Message', colService: 'Service', colNote: 'Your note',
+    enqStatus: { new: 'New', contacted: 'Contacted', quoted: 'Quoted', won: 'Won', lost: 'Lost' }
   },
   ar: {
     notReady: 'بوابة IM Engineering قيد الإعداد. من فضلك عد لاحقًا، أو راسلنا على info@imengineering.net.',
@@ -200,6 +214,20 @@ export const STR = {
     req: { new: 'جديد', accepted: 'مقبول', in_progress: 'قيد التنفيذ', done: 'تم', declined: 'مرفوض' },
     perms: 'الصلاحيات', allClients: 'كل الشركات', assigned: 'الشركات التي يعمل عليها',
     pMoney: 'رؤية الأتعاب والفواتير والمدفوعات', pMoneyShort: 'يرى الأتعاب والمدفوعات', pNoMoney: 'الأتعاب والمدفوعات مخفية', pOutside: 'السماح ببريد من خارج ‎@imengineering.net', pOutsideShort: 'بريد خارجي مسموح', pOutsideNote: 'اختر هذا فقط لشخص تثق به. سيسجل الدخول بهذا البريد.', pWork: 'تحديث الأعمال ونسب الإنجاز', pFiles: 'رفع ملفات العملاء وحذفها', pFinance: 'إضافة الفواتير والمدفوعات', pRequests: 'الرد على طلبات العملاء', pInternal: 'استخدام ملفات الفريق',
-    edit: 'تعديل', cancel: 'إلغاء', editCompany: 'تعديل الشركة', savePerson: 'حفظ الصلاحية', permsNote: 'لا يرى أعضاء الفريق إلا الشركات التي تحددها هنا، إلا إذا اخترت كل الشركات.'
+    edit: 'تعديل', cancel: 'إلغاء', editCompany: 'تعديل الشركة', savePerson: 'حفظ الصلاحية', permsNote: 'لا يرى أعضاء الفريق إلا الشركات التي تحددها هنا، إلا إذا اخترت كل الشركات.',
+    subPeople: 'الأشخاص', subOverview: 'نظرة عامة', subFiles: 'العقد والملفات',
+    tabUpdates: 'تحديثات الموقع', updatesTitle: 'تحديثات الموقع', updatesLead: 'ملاحظات التقدم وصور الموقع، الأحدث أولًا.',
+    updatesEmpty: 'لا توجد تحديثات للموقع بعد.', updatesEmptyClient: 'لم تنشر IM Engineering أي تحديث للموقع بعد.',
+    updAdd: 'نشر تحديث للموقع', updTitle: 'ما الذي تم', updDate: 'التاريخ', updNote: 'ملاحظات (اختياري)',
+    updWork: 'بند العمل (اختياري)', updNone: 'لا يوجد', updPhotos: 'صور (اختياري)', updPhotosHint: 'حتى 12 صورة. يتم تصغيرها قبل الرفع.',
+    updTooMany: 'اختر 12 صورة على الأكثر.', updPhotoBad: 'يجب أن تكون الصور بصيغة JPG أو PNG أو WebP أو HEIC.', updPosting: 'جارٍ النشر…', updPost: 'نشر التحديث',
+    updBy: 'نشره', updOpenPhoto: 'فتح الصورة',
+    tabMoney: 'المالية', moneyTitle: 'نظرة عامة على المالية', moneyOwed: 'المستحق', moneyOverdue: 'متأخر السداد',
+    moneyPaidMonth: 'المدفوع هذا الشهر', moneyInvMonth: 'المفوتر هذا الشهر', moneyByCompany: 'حسب الشركة',
+    moneyOverdueList: 'فواتير متأخرة', moneyNoOverdue: 'لا توجد فواتير متأخرة.', moneyEmpty: 'لا توجد فواتير بعد.',
+    colCompany: 'الشركة', colInvoiced: 'المفوتر', colOverdue: 'متأخر', colDaysLate: 'أيام التأخير',
+    tabEnquiries: 'الاستفسارات', enqTitle: 'استفسارات الموقع', enqLead: 'الرسائل المرسلة من صفحة التواصل. تصل أيضًا بالبريد إلى info@imengineering.net.',
+    enqEmpty: 'لا توجد استفسارات بعد.', colReceived: 'تاريخ الاستلام', colFrom: 'المرسل', colMessage: 'الرسالة', colService: 'الخدمة', colNote: 'ملاحظتك',
+    enqStatus: { new: 'جديد', contacted: 'تم التواصل', quoted: 'تم إرسال عرض', won: 'تم التعاقد', lost: 'لم يتم' }
   }
 };

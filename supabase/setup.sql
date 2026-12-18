@@ -519,8 +519,9 @@ create policy portal_files_read on storage.objects for select to authenticated
 create policy portal_files_insert on storage.objects for insert to authenticated
   with check (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
-                           then public.staff_can((storage.foldername(name))[2], 'finance')
+    when 'clients'  then case (storage.foldername(name))[3]
+                           when 'invoices' then public.staff_can((storage.foldername(name))[2], 'finance')
+                           when 'updates'  then public.staff_can((storage.foldername(name))[2], 'work')
                            else public.staff_can((storage.foldername(name))[2], 'files')
                                 or ((storage.foldername(name))[2] = public.my_client_id()::text
                                     and (storage.foldername(name))[3] = 'requests') end
@@ -528,17 +529,251 @@ create policy portal_files_insert on storage.objects for insert to authenticated
 create policy portal_files_update on storage.objects for update to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
-                           then public.staff_can((storage.foldername(name))[2], 'finance')
+    when 'clients'  then case (storage.foldername(name))[3]
+                           when 'invoices' then public.staff_can((storage.foldername(name))[2], 'finance')
+                           when 'updates'  then public.staff_can((storage.foldername(name))[2], 'work')
                            else public.staff_can((storage.foldername(name))[2], 'files') end
     else false end);
 create policy portal_files_delete on storage.objects for delete to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
-                           then public.staff_can((storage.foldername(name))[2], 'finance')
+    when 'clients'  then case (storage.foldername(name))[3]
+                           when 'invoices' then public.staff_can((storage.foldername(name))[2], 'finance')
+                           when 'updates'  then public.staff_can((storage.foldername(name))[2], 'work')
                            else public.staff_can((storage.foldername(name))[2], 'files') end
     else false end);
+
+-- 4b. Site updates with photos ---------------------------------------------------
+-- The team posts dated progress notes with photos for a company; its client sees them.
+-- Photos sit in clients/<company id>/updates/ in the portal bucket.
+create table if not exists public.site_updates (
+  id           uuid primary key default gen_random_uuid(),
+  client_id    uuid not null references public.clients(id) on delete cascade,
+  work_item_id uuid,
+  title        text not null check (length(trim(title)) between 1 and 200),
+  note         text check (note is null or length(note) <= 4000),
+  taken_on     date not null default current_date,
+  photos       text[] not null default '{}' check (cardinality(photos) <= 12),
+  posted_by    text default lower(auth.jwt() ->> 'email'),
+  created_at   timestamptz not null default now(),
+  foreign key (work_item_id, client_id) references public.work_items (id, client_id)
+    on delete set null (work_item_id)
+);
+create index if not exists site_updates_client_idx on public.site_updates (client_id, taken_on desc);
+
+create or replace function public.site_update_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare p text;
+begin
+  foreach p in array coalesce(new.photos, '{}') loop
+    if p not like 'clients/' || new.client_id::text || '/updates/%' then
+      raise exception 'photo path is outside this company''s updates folder';
+    end if;
+  end loop;
+  if tg_op = 'INSERT' then
+    new.posted_by  := coalesce((select email from public.my_access()), new.posted_by);
+    new.created_at := now();
+  else
+    new.posted_by  := old.posted_by;
+    new.created_at := old.created_at;
+    new.client_id  := old.client_id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists site_updates_check on public.site_updates;
+create trigger site_updates_check before insert or update on public.site_updates
+  for each row execute function public.site_update_check();
+
+alter table public.site_updates enable row level security;
+revoke all on public.site_updates from anon;
+grant select, insert, update, delete on public.site_updates to authenticated;
+drop policy if exists updates_read on public.site_updates;
+drop policy if exists updates_write on public.site_updates;
+create policy updates_read on public.site_updates for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy updates_write on public.site_updates for all to authenticated
+  using (public.staff_can(client_id::text, 'work')) with check (public.staff_can(client_id::text, 'work'));
+
+-- 4c. Enquiries from the website's contact form -----------------------------------
+-- Anyone may send one (the website has no sign-in); only the admin reads and answers them.
+create table if not exists public.quote_requests (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null check (length(trim(name)) between 1 and 200),
+  company    text check (company is null or length(company) <= 200),
+  email      text not null check (length(email) <= 200 and email like '%_@_%._%'),
+  phone      text check (phone is null or length(phone) <= 60),
+  service    text check (service is null or length(service) <= 120),
+  message    text not null check (length(trim(message)) between 1 and 5000),
+  lang       text check (lang is null or lang in ('en', 'ar')),
+  status     text not null default 'new' check (status in ('new', 'contacted', 'quoted', 'won', 'lost')),
+  admin_note text check (admin_note is null or length(admin_note) <= 2000),
+  created_at timestamptz not null default now()
+);
+create index if not exists quote_requests_created_idx on public.quote_requests (created_at desc);
+
+-- A website visitor can only add a new enquiry, and the site takes at most 30 an hour.
+create or replace function public.quote_request_guard()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    new.status := 'new'; new.admin_note := null; new.created_at := now();
+    if (select count(*) from public.quote_requests where created_at > now() - interval '1 hour') >= 30 then
+      raise exception 'too many enquiries just now, please try again later';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists quote_requests_guard on public.quote_requests;
+create trigger quote_requests_guard before insert on public.quote_requests
+  for each row execute function public.quote_request_guard();
+
+alter table public.quote_requests enable row level security;
+revoke all on public.quote_requests from anon, authenticated;
+grant insert (name, company, email, phone, service, message, lang) on public.quote_requests to anon, authenticated;
+grant select, update, delete on public.quote_requests to authenticated;
+drop policy if exists quotes_send on public.quote_requests;
+drop policy if exists quotes_admin on public.quote_requests;
+create policy quotes_send on public.quote_requests for insert to anon, authenticated with check (true);
+create policy quotes_admin on public.quote_requests for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- 4d. Email alerts -----------------------------------------------------------------
+-- Clients hear when something new is posted for them; the team hears when a client
+-- uploads, comments or asks for a job. Emails go out through Resend, and only once the
+-- admin has saved a Resend API key in Supabase's Vault under the name resend_api_key.
+-- With no key, nothing is sent and nothing else changes.
+create extension if not exists pg_net with schema extensions;
+
+create or replace function public.html_text(t text)
+returns text language sql immutable set search_path = ''
+as $$ select replace(replace(replace(replace(coalesce(t, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;') $$;
+
+create or replace function public.portal_email(recipients text[], subject text, intro text, item text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare
+  api_key text;
+  r text;
+  html text;
+begin
+  begin
+    select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
+  exception when others then
+    return;
+  end;
+  if api_key is null or coalesce(cardinality(recipients), 0) = 0 then return; end if;
+  html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
+       || '<p style="font-size:18px;font-weight:bold;margin:0 0 12px">IM Engineering Portal</p>'
+       || '<p>' || public.html_text(intro) || '</p>'
+       || case when coalesce(item, '') <> '' then '<p style="border-left:4px solid #D62027;padding:8px 12px;background:#f5f5f5">'
+             || public.html_text(item) || '</p>' else '' end
+       || '<p><a href="https://imengineering.net/portal/" style="background:#D62027;color:#fff;padding:10px 18px;text-decoration:none;border-radius:4px;display:inline-block">Open the portal</a></p>'
+       || '<p dir="rtl" style="color:#555">لديك تحديث جديد في بوابة IM Engineering. افتح البوابة للاطلاع عليه: '
+       || '<a href="https://imengineering.net/ar/portal/">بوابة IM Engineering</a></p>'
+       || '<p style="color:#888;font-size:12px">You get this email because you have an account on the IM Engineering portal.</p></div>';
+  foreach r in array recipients loop
+    perform net.http_post(
+      url := 'https://api.resend.com/emails',
+      headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
+      body := jsonb_build_object('from', 'IM Engineering Portal <portal@imengineering.net>',
+                                 'reply_to', 'info@imengineering.net',
+                                 'to', jsonb_build_array(r), 'subject', subject, 'html', html));
+  end loop;
+exception when others then
+  raise warning 'portal email not sent: %', sqlerrm;
+end $$;
+
+-- who hears about a company: its client logins, or the admin and the team members on it
+create or replace function public.client_emails(cid uuid)
+returns text[] language sql stable security definer set search_path = ''
+as $$ select coalesce(array_agg(distinct a.email), '{}') from public.portal_access a
+      where a.active and a.role = 'client' and a.client_id = cid $$;
+create or replace function public.team_emails(cid uuid)
+returns text[] language sql stable security definer set search_path = ''
+as $$ select coalesce(array_agg(distinct a.email), '{}') from public.portal_access a
+      where a.active and (a.role = 'admin'
+        or (a.role = 'staff' and (a.all_clients
+            or exists (select 1 from public.staff_clients s where s.email = a.email and s.client_id = cid)))) $$;
+
+create or replace function public.portal_alert()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  co text;
+  who_role text;
+  t text;
+begin
+  select name into co from public.clients where id = new.client_id;
+  if tg_table_name = 'invoices' then
+    if not new.cancelled then
+      perform public.portal_email(public.client_emails(new.client_id),
+        'New invoice ' || new.invoice_no || ' from IM Engineering',
+        'IM Engineering has added a new invoice to your portal.',
+        'Invoice ' || new.invoice_no || ': ' || to_char(new.amount, 'FM999,999,999,990.00') || ' ' || new.currency
+          || coalesce(', due ' || to_char(new.due_date, 'DD Mon YYYY'), ''));
+    end if;
+  elsif tg_table_name = 'documents' then
+    if new.area = 'client' then
+      select role into who_role from public.portal_access where email = new.uploaded_by;
+      if who_role = 'client' then
+        select title into t from public.data_requests where id = new.request_id;
+        perform public.portal_email(public.team_emails(new.client_id),
+          co || ' sent a file in the portal',
+          co || ' uploaded a file' || coalesce(' for the data request "' || t || '"', '') || '.',
+          new.title);
+      else
+        perform public.portal_email(public.client_emails(new.client_id),
+          'New file in your IM Engineering portal',
+          'IM Engineering has added a new file to your portal.', new.title);
+      end if;
+    end if;
+  elsif tg_table_name = 'data_requests' then
+    perform public.portal_email(public.client_emails(new.client_id),
+      'IM Engineering needs information from you',
+      'IM Engineering has asked you for information. You can upload the files in the portal, under Data requests.',
+      new.title || coalesce(' (needed by ' || to_char(new.due_date, 'DD Mon YYYY') || ')', ''));
+  elsif tg_table_name = 'site_updates' then
+    perform public.portal_email(public.client_emails(new.client_id),
+      'New site update from IM Engineering',
+      'IM Engineering has posted a new progress update for your project.', new.title);
+  elsif tg_table_name = 'client_requests' then
+    select role into who_role from public.portal_access where email = new.requested_by;
+    if who_role = 'client' then
+      perform public.portal_email(public.team_emails(new.client_id),
+        'New job request from ' || co, co || ' asked for new work in the portal.', new.title);
+    end if;
+  elsif tg_table_name = 'document_comments' then
+    select title into t from public.documents where id = new.document_id;
+    if new.from_client then
+      perform public.portal_email(public.team_emails(new.client_id),
+        co || ' commented on a file', coalesce(new.author_name, co) || ' commented on "' || coalesce(t, 'a file') || '".',
+        left(new.body, 500));
+    else
+      perform public.portal_email(public.client_emails(new.client_id),
+        'New comment from IM Engineering', 'IM Engineering commented on "' || coalesce(t, 'a file') || '".',
+        left(new.body, 500));
+    end if;
+  end if;
+  return null;
+exception when others then
+  raise warning 'portal alert skipped: %', sqlerrm;
+  return null;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['invoices', 'documents', 'data_requests', 'site_updates', 'client_requests', 'document_comments'] loop
+    execute format('drop trigger if exists %I on public.%I', t || '_alert', t);
+    execute format('create trigger %I after insert on public.%I for each row execute function public.portal_alert()', t || '_alert', t);
+  end loop;
+end $$;
+
+revoke all on function public.portal_email(text[], text, text, text), public.client_emails(uuid),
+  public.team_emails(uuid), public.portal_alert() from public, anon, authenticated;
+
 
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.

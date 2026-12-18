@@ -59,6 +59,15 @@
     const btn = f.querySelector('button[type="submit"]');
     btn.disabled = true;
     note.textContent = AR ? 'جارٍ إرسال رسالتك...' : 'Sending your message...';
+    // also keep the enquiry in the portal's Enquiries tab, where only the admin can read it
+    try {
+      fetch('https://jazfkxzepvhjmrovdzub.supabase.co/rest/v1/quote_requests', {
+        method: 'POST', keepalive: true,
+        headers: {'Content-Type': 'application/json', 'apikey': 'sb_publishable_2865cAw9zo5EJ4PVx6g7tQ_3pcEWQnA', 'Prefer': 'return=minimal'},
+        body: JSON.stringify({ name: v('fn').slice(0, 200), company: v('fc').slice(0, 200) || null, email: v('fe').slice(0, 200),
+          phone: v('fp').slice(0, 60), service: v('fs').slice(0, 120) || null, message: v('fm').slice(0, 5000), lang: AR ? 'ar' : 'en' })
+      }).catch(() => {});
+    } catch (err) { /* the email below still goes out */ }
     fetch('https://formsubmit.co/ajax/info@imengineering.net', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
