@@ -2,6 +2,15 @@
   const AR = document.documentElement.lang === 'ar';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // red dot on Sign in when the portal saved new notifications on this device
+  try {
+    if (+localStorage.getItem('im-portal-unread') > 0) {
+      document.querySelectorAll('header nav a[href]:not(.lang)').forEach(a => {
+        if (/\/portal\/$/.test(new URL(a.href, location.href).pathname)) a.classList.add('hasnote');
+      });
+    }
+  } catch (e) { /* storage off */ }
+
   // page transition fallback where the browser has no cross-page view transitions
   if (document.documentElement.classList.contains('no-vt') && !reduce) {
     document.addEventListener('click', e => {

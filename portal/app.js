@@ -254,7 +254,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function route(session) {
     curSession = session || null;
     const id = ++routeId;
-    if (!session) return viewSignIn();
+    if (!session) { bellGo = null; bellCount = null; setBell(0); return viewSignIn(); }
     if (mode === 'setpass') return viewSetPass();
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'pempty', text: T.loading }))));
     const { data, error } = await sb.rpc('portal_me');
@@ -300,7 +300,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     } }) : null;
     return h('div', { class: 'pbar' },
       h('span', null, `${T.signedInAs} `, h('b', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`),
-      h('span', { class: 'pbarbtns' }, pk,
+      h('span', { class: 'pbarbtns' }, bellButton(), pk,
         h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
       note);
   };
@@ -333,6 +333,42 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return Uint8Array.from(raw, c => c.charCodeAt(0));
   };
   const setBadge = n => { try { if (nav.setAppBadge) (n ? nav.setAppBadge(n) : nav.clearAppBadge()).catch(() => {}); } catch (e) { /* ignore */ } };
+  // the bell: a red dot in the portal bar, on the website's Sign in link and on the app icon
+  const UNREAD_KEY = 'im-portal-unread';
+  let bellGo = null;
+  let bellCount = null;
+  const storedUnread = () => { try { return +win.localStorage.getItem(UNREAD_KEY) || 0; } catch (e) { return 0; } };
+  const paintBell = n => {
+    root.querySelectorAll('.pbell').forEach(b => {
+      b.classList.toggle('on', n > 0);
+      const d = b.querySelector('.pdot'); if (d) d.textContent = n > 99 ? '99+' : n ? String(n) : '';
+      b.setAttribute('aria-label', n ? `${T.tabNotes} (${n})` : T.tabNotes);
+      b.title = b.getAttribute('aria-label');
+    });
+    win.document.querySelectorAll('header nav a[href]:not(.lang)').forEach(a => {
+      let path = ''; try { path = new URL(a.href, win.location.href).pathname; } catch (e) { /* ignore */ }
+      if (/\/portal\/$/.test(path)) a.classList.toggle('hasnote', n > 0);
+    });
+  };
+  const setBell = n => {
+    n = Math.max(0, +n || 0);
+    try { if (n) win.localStorage.setItem(UNREAD_KEY, String(n)); else win.localStorage.removeItem(UNREAD_KEY); } catch (e) { /* ignore */ }
+    setBadge(n); paintBell(n);
+  };
+  const bellButton = () => {
+    const b = h('button', { class: 'pbell', type: 'button', onclick: () => { if (bellGo) bellGo(); } });
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z" fill="currentColor"/></svg><span class="pdot"></span>';
+    const n = storedUnread();
+    b.classList.toggle('on', n > 0);
+    b.querySelector('.pdot').textContent = n > 99 ? '99+' : n ? String(n) : '';
+    b.setAttribute('aria-label', n ? `${T.tabNotes} (${n})` : T.tabNotes); b.title = b.getAttribute('aria-label');
+    return b;
+  };
+  // look for new notifications when the person comes back to the portal, and every two minutes while it is open
+  const bellRefresh = () => { if (bellCount && curSession && win.document.visibilityState !== 'hidden') unreadCount().then(n => { if (bellCount) bellCount(n); }, () => {}); };
+  win.document.addEventListener('visibilitychange', bellRefresh);
+  win.setInterval(bellRefresh, 120000);
+  paintBell(storedUnread());
   const unreadCount = async () => {
     const r = await sb.from('portal_notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
     return r && !r.error ? r.count || 0 : 0;
@@ -1574,7 +1610,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const panel = h('div', { class: 'ppanel' });
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
-    const setUnread = n => { setBadge(n); if (n !== unread) { unread = n; drawBar(); } };
+    const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawBar(); } };
+    bellGo = () => go('notes'); bellCount = setUnread;
     const drawBar = () => clear(tabBar).append(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
       'aria-selected': k === current ? 'true' : 'false', text: k === 'notes' && unread ? `${t} (${unread})` : counted(k, t), onclick: () => go(k) })));
     const draw = () => {
@@ -1640,7 +1677,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
     const setEnq = n => { if (n !== newEnq) { newEnq = n; drawTabs(); } };
-    const setUnread = n => { setBadge(n); if (n !== unread) { unread = n; drawTabs(); } };
+    const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawTabs(); } };
+    bellGo = () => goTab('notes'); bellCount = setUnread;
     let coNames = new Map();
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');

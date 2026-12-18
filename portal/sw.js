@@ -1,6 +1,6 @@
 // IM Engineering portal app: keeps the portal's own pages on the device so the app opens fast
 // and still shows its sign-in page without a connection. Account data (Supabase) is never stored here.
-const CACHE = 'im-portal-v20';
+const CACHE = 'im-portal-v21';
 const OK_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -29,9 +29,11 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
   const url = typeof d.url === 'string' && d.url.startsWith('/') ? d.url : '/portal/?open=notes';
-  e.waitUntil(self.registration.showNotification(d.title || 'IM Engineering Portal', {
+  // a dot on the app icon, even while the app is closed
+  const badge = self.navigator && self.navigator.setAppBadge ? self.navigator.setAppBadge().catch(() => {}) : Promise.resolve();
+  e.waitUntil(Promise.all([badge, self.registration.showNotification(d.title || 'IM Engineering Portal', {
     body: d.body || '', icon: '/portal/icons/icon-192.png', badge: '/portal/icons/icon-192.png',
-    tag: d.tag || undefined, data: { url } }));
+    tag: d.tag || undefined, data: { url } })]));
 });
 
 self.addEventListener('notificationclick', e => {
