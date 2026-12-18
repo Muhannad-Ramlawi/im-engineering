@@ -2,6 +2,8 @@
 # Free projects pause after 7 days without activity, so this calls the
 # public ping() function once a day. It reads the project URL and the
 # publishable key from portal/config.js, which are public values.
+# GitHub stops scheduled workflows after 60 days with no commits, so the
+# last step switches this schedule on again each run to keep it going.
 name: Portal keep-awake
 
 on:
@@ -11,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   ping:
@@ -30,3 +33,7 @@ jobs:
           fi
           curl -fsS -X POST "$url/rest/v1/rpc/ping" \
             -H "apikey: $key" -H "Content-Type: application/json" -d '{}'
+      - name: Keep this schedule switched on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/portal-keep-awake.yml/enable"
