@@ -338,3 +338,6 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .ptabs:not(.psubtabs) button[aria-selected=true]{background:var(--pink);border-radius:6px 6px 0 0}
 .psubtabs{position:sticky;top:calc(var(--ptop,0px) + var(--ptabh,0px) - 1px);z-index:14;background:#fff;padding-top:8px;margin-top:-4px;box-shadow:0 1px 0 var(--line);scrollbar-width:none}
 .ptabs::-webkit-scrollbar{display:none}
+.pbarline.ok i{background:#2e8b57}.pbarline.warn i{background:#e0a100}.pbarline.full i{background:var(--red)}
+.pstorecard{background:var(--mist);border-radius:6px;padding:16px 20px;margin:0 0 24px}
+.pstorecard h3{margin:0 0 4px}

@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=27';
+import { STR } from './strings.js?v=28';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -555,18 +555,24 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   // the admin's view of how much of the free plan is in use
-  function storageBlock() {
-    const wrap = h('div', { class: 'psetblock', hidden: true });
+  // Admin only: how full the free Supabase plan is (files 1 GB, database 500 MB), with a warning from 80%
+  function storageBlock(onDash) {
+    const wrap = h('div', { class: onDash ? 'psetblock pstorecard pnoprint' : 'psetblock', hidden: true });
     sb.rpc('portal_storage_used').then(({ data, error }) => {
       const r = Array.isArray(data) ? data[0] : data;
       if (error || !r) return;
+      const parts = [[T.storeFiles, Number(r.files_bytes) || 0, 1024 * 1024 * 1024], [T.storeDb, Number(r.db_bytes) || 0, 500 * 1024 * 1024]];
+      const top = Math.max(...parts.map(([, u, c]) => Math.round((u / c) * 100)));
+      const level = p => (p >= 90 ? 'full' : p >= 70 ? 'warn' : 'ok');
       const line = (label, used, cap) => {
-        const p = Math.min(100, Math.round((Number(used) / cap) * 100));
+        const p = Math.min(100, Math.round((used / cap) * 100));
+        const bar = barLine(p); bar.classList.add(level(p));
         return h('div', { class: 'pstore' }, h('div', { class: 'pdline' }, h('span', { text: label }),
-          h('b', { dir: 'ltr', text: `${fmtSize(Number(used) || 1)} / ${fmtSize(cap)} · ${p}%` })), barLine(p));
+          h('b', { dir: 'ltr', text: `${fmtSize(used || 1)} / ${fmtSize(cap)} · ${p}%` })), bar);
       };
-      wrap.append(h('h3', { text: T.storeTitle }), h('p', { class: 'note', text: T.storeLead }),
-        line(T.storeFiles, r.files_bytes, 1024 * 1024 * 1024), line(T.storeDb, r.db_bytes, 500 * 1024 * 1024));
+      clear(wrap).append(h('h3', { text: T.storeTitle }), h('p', { class: 'note', text: T.storeLead }),
+        ...parts.map(([l, u, c]) => line(l, u, c)),
+        top >= 80 ? h('p', { class: 'pmsg err', text: T.storeWarn.replace('{p}', String(Math.min(100, top))) }) : null);
       wrap.hidden = false;
     }, () => {});
     return wrap;
@@ -2087,6 +2093,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         [[T.companiesCount, String(clients.length)], [T.activeWork, String(all.active)], [T.overallProgress, `${all.avg}%`],
           [T.newRequests, String(newReqs), newReqs > 0]]
           .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v })))),
+      me.role === 'admin' ? storageBlock(true) : null,
       ...cards);
   }
 
