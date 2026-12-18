@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=44';
+import { STR } from './strings.js?v=45';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -122,7 +122,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   };
   const section = (title, ...kids) => h('section', { class: 'psec' }, h('h2', { text: title }), kids);
   // a form tucked behind one button, so the page stays short
-  const opener = (label, form) => h('details', { class: 'pnew pnoprint' }, h('summary', { class: 'btn red', text: label }), form);
+  const opener = (label, form) => h('details', { class: 'pnew pnoprint' },
+    h('summary', { class: 'btn red' }, h('span', { class: 'pnewopen', text: label }), h('span', { class: 'pnewclose', text: `\u2715 ${T.cancel}` })), form);
   const pill = (kind, text) => h('span', { class: `pill ${kind}`, text });
   const pct = n => Math.min(100, Math.max(0, Math.round(Number(n) || 0)));
   const barLine = (n, big) => h('div', { class: 'pbarline' + (big ? ' big' : ''), role: 'progressbar',

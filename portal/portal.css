@@ -261,7 +261,7 @@ html.inapp .pagehead{padding-block:22px 18px}
 .pnotetext b{display:block}
 .pnotetext p{margin:4px 0;color:inherit;overflow-wrap:anywhere}
 .pnotemeta{font-size:.85em;opacity:.7}
-.pnew{display:inline-block;background:#D62027;color:#fff;border-radius:3px;padding:0 6px;margin-inline-end:6px;font-size:.85em}
+span.pnew{display:inline-block;background:#D62027;color:#fff;border-radius:3px;padding:0 6px;margin-inline-end:6px;font-size:.85em}
 .pprojtag{display:inline-block;margin-inline-start:.4rem;padding:.05rem .45rem;border-radius:999px;background:var(--line,#e6e6e6);font-size:.72rem;font-weight:600;color:inherit;vertical-align:middle}
 td .pprojtag{display:table;margin:.25rem 0 0}
 .pprojname{display:block;font-size:.85rem;font-weight:600;opacity:.75;margin-top:.1rem}
@@ -515,3 +515,13 @@ html.psigned .phead .pco .plogo{width:120px;height:52px;max-width:none}
 .ptltask h3{margin:0;font-size:16px}
 .ptltask .pmslist{margin-top:10px}
 .pbarbtns{display:inline-flex;align-items:center;gap:8px}
+/* the "+ Add ..." buttons open a clean white form card */
+details.pnew{display:block;background:none;color:inherit;padding:0;border-radius:0;font-size:inherit}
+details.pnew[open]{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px 16px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+details.pnew[open]>summary{opacity:1;background:#fff;color:var(--red);border:1px solid var(--red);margin-bottom:4px}
+details.pnew>.pform{max-width:none;background:none;padding:0;border:0;margin:0}
+details.pnew>.pform label{color:var(--ink)}
+details.pnew .pnewclose,details.pnew[open] .pnewopen{display:none}
+details.pnew[open] .pnewclose{display:inline}
+details.pnew[open]>summary{float:inline-end;padding:6px 12px;font-size:14px}
+details.pnew[open]>.pform h3{margin-top:4px}
