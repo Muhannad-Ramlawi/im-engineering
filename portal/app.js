@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=38';
+import { STR } from './strings.js?v=39';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -143,6 +143,41 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return e.charAt(0).toUpperCase() + e.slice(1);
   };
   const greeting = me => h('h2', { class: 'phi', text: `${T.hi} ${firstName(me)}` });
+  // small line icons for the side menu, one per tab
+  const ICON_PATHS = {
+    dash: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+    clients: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M8 7h4M8 11h4M8 15h4M2 21h20',
+    teamchat: 'M17 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM21 20v-1a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+    search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
+    internal: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    money: 'M3 7h18v12H3zM3 11h18M7 15h3',
+    enquiries: 'M4 4h16v12H5.2L4 17.2zM8 9h8M8 12h5',
+    accounts: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+    storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+    activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
+    notes: 'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+    settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+    work: 'M3 12l3 3 6-6M3 19h18M14 9h7M14 14h7',
+    updates: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+    submittals: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M9 15l2 2 4-4',
+    rfis: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01',
+    variations: 'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4',
+    snags: 'M12 3l10 18H2zM12 10v4M12 17.5h.01',
+    data: 'M12 3v12M7 10l5 5 5-5M4 21h16',
+    contract: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5',
+    files: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
+    jobs: 'M12 5v14M5 12h14',
+    chat: 'M21 12a8 8 0 0 1-11.8 7L3 21l2-6.2A8 8 0 1 1 21 12z'
+  };
+  function tabIcon(k) {
+    const i = doc.createElement('span');
+    i.className = 'ptabicon';
+    i.setAttribute('aria-hidden', 'true');
+    i.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="${ICON_PATHS[k] || ICON_PATHS.files}"/></svg>`;
+    return i;
+  }
+  const tabBtn = (k, label, on, go) => h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', onclick: go },
+    tabIcon(k), h('span', { class: 'ptablabel', text: label }));
   // the IM Engineering logo already in the page header, for printouts
   const siteLogo = () => { const i = doc.querySelector('header .brand img'); return i ? i.getAttribute('src') : null; };
 
@@ -348,6 +383,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const text = `${(err && err.name) || ''} ${(err && err.message) || ''}`;
     return code === 'webauthn_credential_exists' || /InvalidStateError|already (been )?registered|already exists|excludeCredentials/i.test(text);
   };
+  const initials = me => {
+    const n = String(me.full_name || '').trim();
+    const parts = n ? n.split(/\s+/) : [String(me.email || '?').split('@')[0]];
+    return (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : parts[0].slice(0, 2)).toUpperCase();
+  };
   const bar = me => {
     const note = h('p', { class: 'pmsg ppknote' });
     if (signedInWithPasskey()) pkRemember();
@@ -362,7 +402,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       msg(note, T.pkSetupFail);
     } }) : null;
     return h('div', { class: 'pbar' },
-      h('span', null, `${T.signedInAs} `, h('b', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`),
+      h('span', { class: 'pwho' }, h('span', { class: 'pavatar', 'aria-hidden': 'true', text: initials(me) }),
+        h('span', null, h('b', { text: me.full_name || firstName(me) }),
+          h('small', null, h('span', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`))),
       h('span', { class: 'pbarbtns' }, bellButton(), pk,
         h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
       note);
@@ -705,6 +747,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- sign in -------------------------------------------------------------
   const FINGERPRINT = 'M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z';
   function viewSignIn() {
+    doc.documentElement.classList.remove('psigned');
     const note = h('p', { class: 'pmsg' });
     const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, dir: 'ltr' });
     const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
@@ -2642,6 +2685,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   async function viewClient(me) {
     isClientView = true;
+    doc.documentElement.classList.add('psigned');
     const reloadClient = () => viewClient(me);
     const company = (AR && me.client_name_ar) || me.client_name || '';
     const body = h('div');
@@ -2675,8 +2719,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawBar(); } };
     bellGo = () => go('notes'); bellCount = setUnread;
-    const drawBar = () => clear(tabBar).append(...tabs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
-      'aria-selected': k === current ? 'true' : 'false', text: k === 'notes' && unread ? `${t} (${unread})` : counted(k, t), onclick: () => go(k) })));
+    const drawBar = () => clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, k === 'notes' && unread ? `${t} (${unread})` : counted(k, t),
+      k === current, () => go(k))));
     const draw = () => {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
@@ -2728,7 +2772,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       ).filter(Boolean));
     };
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
-    clear(body).append(...[picker, coverSlot, tabBar, panel].filter(Boolean));
+    clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[picker, coverSlot, panel].filter(Boolean))));
     draw();
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
@@ -2737,6 +2781,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- team view -------------------------------------------------------------
   async function viewStaff(me) {
     isClientView = false;
+    doc.documentElement.classList.add('psigned');
     const isAdmin = me.role === 'admin';
     const isMgr = isManager(me);
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
@@ -2755,11 +2800,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const drawTabs = () => {
-      clear(tabBar).append(...tabs.map(([k, t]) => h('button', {
-        type: 'button', role: 'tab', 'aria-selected': k === current ? 'true' : 'false',
-        text: k === 'enquiries' ? enqLabel() : k === 'notes' && unread ? `${t} (${unread})` : t,
-        onclick: () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }
-      })));
+      clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, k === 'enquiries' ? enqLabel() : k === 'notes' && unread ? `${t} (${unread})` : t,
+        k === current, () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); })));
     };
     const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
     const setEnq = n => { if (n !== newEnq) { newEnq = n; drawTabs(); } };
@@ -2792,7 +2834,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
-      h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
+      h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, panel)))));
     drawTabs(); show();
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});

@@ -382,3 +382,73 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .psearch li small{color:var(--soft)}
 .psrkind{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--red);margin-bottom:2px}
 [dir=rtl] .psrkind{letter-spacing:0}
+
+/* ---- Lighter look (Dec 2026): side menu with icons, light grey page, white cards ---- */
+html.psigned .pagehead{display:none}
+html.psigned #portal>.band{background:#f0f2f5;padding-block:20px 56px}
+html.psigned #portal .phead{margin-bottom:16px}
+html.psigned .phi{font-size:clamp(22px,2.4vw,28px)!important;margin-bottom:4px}
+html.psigned .phead .pco{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);margin-top:8px;padding:10px 14px}
+/* the bar at the top: a round badge, the name, then the buttons */
+html.psigned .pbar{background:#fff;border:0;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);margin-bottom:16px;padding:10px 14px}
+.pwho{display:flex;align-items:center;gap:10px;min-width:0}
+.pwho b{display:block;color:var(--ink);font-size:15px}
+.pwho small{display:block;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.pavatar{flex:none;width:40px;height:40px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-weight:800;font-size:15px;letter-spacing:.02em}
+/* tabs: icon and label */
+.ptabicon{display:inline-grid;place-items:center;flex:none}
+.ptabs:not(.psubtabs) button{display:inline-flex;align-items:center;gap:8px}
+/* sections become white cards on the grey page */
+html.psigned .pmain .psec{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:clamp(16px,2.4vw,24px);margin-top:16px}
+html.psigned .pmain .psec:first-child{margin-top:0}
+html.psigned .pmain .psec>h2{border-bottom:0;padding-bottom:0;margin-bottom:6px;font-size:clamp(20px,2vw,24px)}
+html.psigned .pmain .psec>h2+.note{margin-bottom:14px}
+html.psigned .pmain .ppick{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px 14px;max-width:none;margin-bottom:16px}
+html.psigned .pmain .ppick label{max-width:420px}
+html.psigned .pdr,html.psigned .pthread li{border-radius:10px}
+html.psigned .pmain .pstats div{border-radius:12px}
+/* company sub-tabs: rounded chips on a white strip */
+html.psigned .psubtabs{background:#f0f2f5;box-shadow:none}
+html.psigned .psubtabs button{background:#fff;border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+html.psigned .psubtabs button[aria-selected=true]{background:var(--red);color:#fff}
+/* lighter numbers and headings */
+html.psigned .pstats div{background:#fff;color:var(--ink);border-top:0;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+html.psigned .pstats span{color:var(--soft)}
+html.psigned .pstats div.due{box-shadow:inset 0 3px 0 var(--red),0 1px 2px rgba(0,0,0,.08)}
+html.psigned .pstats div.due b{color:var(--red)}
+html.psigned .ptitlebar{border-bottom:0;padding-bottom:0}
+html.psigned .pdcard{background:#fff;border:0;border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.08);margin-top:16px}
+html.psigned .pmain>section:not(.psec),html.psigned .pmain>div>section:not(.psec){background:transparent}
+html.psigned .phead .pco b{overflow-wrap:break-word}
+@media(max-width:600px){
+  html.psigned .pbar .pbarbtns{flex-basis:100%;display:flex;gap:8px;flex-wrap:nowrap}
+  html.psigned .pbar .pbarbtns .btn{padding-inline:10px;font-size:13px}
+  html.psigned .phead .pco{width:100%}
+}
+/* phones and tablets: tabs stay as a sliding row at the top, with small icons */
+@media(max-width:979px){
+  html.psigned .ptabs:not(.psubtabs){background:#f0f2f5;border-bottom:0;margin-bottom:12px;padding-block:6px;gap:6px}
+  html.psigned .ptabs:not(.psubtabs) button{border:0;border-radius:999px;background:#fff;padding:8px 14px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  html.psigned .ptabs:not(.psubtabs) button[aria-selected=true]{background:var(--red);color:#fff}
+  html.psigned .ptabs:not(.psubtabs) .ptabicon svg{width:18px;height:18px}
+}
+/* computers: a side menu like Facebook's, with the page beside it */
+@media(min-width:980px){
+  html.psigned .playout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px;align-items:start}
+  html.psigned .playout>.ptabs{flex-direction:column;gap:2px;border:0;margin:0;background:transparent;overflow:visible;
+    position:sticky;top:calc(var(--ptop,0px) + 12px);max-height:calc(100vh - var(--ptop,0px) - 24px);overflow-y:auto;padding-bottom:8px}
+  html.psigned .playout>.ptabs button{width:100%;justify-content:flex-start;text-align:start;gap:12px;padding:8px 10px;border:0;border-radius:10px;color:var(--ink);white-space:normal}
+  html.psigned .playout>.ptabs button:hover{background:#e4e6eb}
+  html.psigned .playout>.ptabs button .ptabicon{width:36px;height:36px;border-radius:50%;background:#e4e6eb;color:var(--ink)}
+  html.psigned .playout>.ptabs button[aria-selected=true]{background:#fff;color:var(--red);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  html.psigned .playout>.ptabs button[aria-selected=true] .ptabicon{background:var(--red);color:#fff}
+  html.psigned .psubtabs{top:var(--ptop,0px)}
+}
+@media print{
+  html.psigned #portal>.band{background:#fff}
+  html.psigned .playout{display:block}
+  html.psigned .pmain .psec{box-shadow:none;padding:0}
+}
+@media(min-width:601px){html.psigned .phead .pco{width:max-content;flex:0 0 auto}html.psigned .phead .pco b,html.psigned .phead .pco .kicker{white-space:nowrap}html.psigned .phead .pco>div{flex:0 0 auto;min-width:0}}
+@media(min-width:980px){html.psigned .phead{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}html.psigned .phead .pco{margin-top:0}}
+html.psigned .phead .pco .plogo{width:120px;height:52px;max-width:none}
