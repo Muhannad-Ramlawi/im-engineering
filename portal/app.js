@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=23';
+import { STR } from './strings.js?v=25';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -318,6 +318,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- notifications -----------------------------------------------------------
   const PUSH_URL = `${cfg.url}/functions/v1/portal-push`;
+  // sign-in accounts, made by the admin from the portal (Supabase Edge Function portal-users)
+  const USERS_URL = `${cfg.url}/functions/v1/portal-users`;
+  const usersCall = async body => {
+    try {
+      const { data } = await sb.auth.getSession();
+      const tok = data && data.session && data.session.access_token;
+      const res = await win.fetch(USERS_URL, { method: 'POST', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', apikey: cfg.key, Authorization: `Bearer ${tok}` } });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) return null;
+      return j.error || (res.status === 404 ? 'not_set_up' : 'failed');
+    } catch (e) { return 'not_set_up'; }
+  };
+  const usersErr = code => ({ not_set_up: T.luNotReady, bad_password: T.passShort, weak_or_taken: T.luWeak, exists: T.luExists }[code] || T.failed);
+  const makePassword = () => {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const r = new Uint32Array(12); win.crypto.getRandomValues(r);
+    return Array.from(r, x => abc[x % abc.length]).join('');
+  };
   const nav = win.navigator || {};
   const pushSupported = () => !!(nav.serviceWorker && win.PushManager && win.Notification);
   const isIos = () => /iPhone|iPad|iPod/.test(nav.userAgent || '') && !win.MSStream;
@@ -449,6 +468,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     onCount(0);
   }
   // The Settings tab: email alerts on or off, notifications on this device, Biometric Sign-in on this device.
+  function passBlock() {
+    const note = h('p', { class: 'pmsg' });
+    const p1 = h('input', { type: 'password', name: 'pw_new', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
+    const p2 = h('input', { type: 'password', name: 'pw_again', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
+    const btn = h('button', { class: 'btn line small', type: 'submit', text: T.savePass });
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.setPwTitle }), h('p', { class: 'note', text: T.setPwLead }),
+      h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        if (p1.value.length < 8) return msg(note, T.passShort);
+        if (p1.value !== p2.value) return msg(note, T.passMismatch);
+        btn.disabled = true;
+        const { error } = await sb.auth.updateUser({ password: p1.value });
+        btn.disabled = false;
+        if (error) return msg(note, T.passFail);
+        p1.value = ''; p2.value = '';
+        msg(note, T.passSaved, true);
+      } }, field(T.newPass, p1), field(T.newPass2, p2), btn, note));
+  }
+
   async function tabSettings(panel, me) {
     const emailNote = h('p', { class: 'pmsg' });
     const box = h('input', { type: 'checkbox', name: 'email_alerts', disabled: true });
@@ -482,7 +520,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('p', { class: 'note', text: T.setEmailHint }), emailNote),
       h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
         h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
-      h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart)));
+      h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart),
+      passBlock()));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
     box.disabled = !!(r && r.error);
@@ -1982,7 +2021,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   async function tabAccounts(panel) {
+    let loginFlash = '';
     const load = async () => {
+      const flash = loginFlash; loginFlash = '';
       clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
       let clients, people;
       try {
@@ -2222,18 +2263,63 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             } }), note));
       });
 
+      // Sign-in accounts: the admin creates, resets and removes logins here, not on the Supabase website
+      const myEmail = ((curSession && curSession.user && curSession.user.email) || '').toLowerCase();
+      const loginRows = people.map(p => {
+        const note = h('small', { class: 'pmsg' });
+        const acts = h('td', { class: 'acts' });
+        const showButtons = () => clear(acts).append(
+          p.has_login ? h('button', { class: 'btn line small', type: 'button', text: T.luNewPass, onclick: () => askPass(false) })
+            : h('button', { class: 'btn red small', type: 'button', text: T.luCreate, onclick: () => askPass(true) }),
+          p.has_login && p.email !== myEmail ? h('button', { class: 'linkbtn danger', type: 'button', text: T.luRemove, onclick: async e => {
+            if (!win.confirm(T.luConfirmRemove)) return;
+            e.currentTarget.disabled = true;
+            const err = await usersCall({ action: 'remove', email: p.email });
+            if (err) { e.currentTarget.disabled = false; return msg(note, usersErr(err)); }
+            loginFlash = T.luRemoved.replace('{e}', p.email); load();
+          } }) : null, note);
+        const askPass = isNew => {
+          const pw = h('input', { type: 'text', name: 'lu_pass', autocomplete: 'off', spellcheck: 'false', dir: 'ltr', minlength: '8', maxlength: '72', 'aria-label': T.luPassLabel });
+          const save = h('button', { class: 'btn red small', type: 'submit', text: isNew ? T.luCreate : T.savePass });
+          clear(acts).append(h('form', { class: 'pinline pnodraft', novalidate: true, onsubmit: async e => {
+            e.preventDefault();
+            if (pw.value.length < 8) return msg(note, T.passShort);
+            save.disabled = true; msg(note, T.luWorking, true);
+            const err = await usersCall({ action: isNew ? 'create' : 'password', email: p.email, password: pw.value });
+            save.disabled = false;
+            if (err) return msg(note, usersErr(err));
+            loginFlash = (isNew ? T.luCreated : T.luSaved).replace('{e}', p.email); load();
+          } }, h('label', null, T.luPassLabel, pw),
+            h('button', { class: 'linkbtn', type: 'button', text: T.luMake, onclick: () => { pw.value = makePassword(); pw.focus(); } }),
+            save, h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { msg(note, ''); showButtons(); } }), note));
+          pw.focus();
+        };
+        showButtons();
+        return h('tr', null,
+          h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null),
+          h('td', null, h('b', { text: T.roles[p.role] || p.role }), p.role === 'client' ? h('small', { text: p.client_name || coName(p.client_id) || '' }) : null,
+            p.active ? null : h('small', { text: T.paused })),
+          h('td', null, pill(p.has_login ? 'paid' : 'due', p.has_login ? T.loginYes : T.loginNo),
+            p.last_sign_in ? h('small', { text: `${T.colLast}: ${fmtDate(p.last_sign_in)}` }) : null),
+          acts);
+      });
+
       // People and Companies each get their own tab, so neither list makes the page long
       const subBar = h('div', { class: 'ptabs psubtabs', role: 'tablist' });
       const sub = h('div', { class: 'ppanel' });
-      let cur = sessionStorageGet('pas') === 'companies' ? 'companies' : 'people';
+      let cur = ['companies', 'logins'].includes(sessionStorageGet('pas')) ? sessionStorageGet('pas') : 'people';
       const drawSub = () => {
-        clear(subBar).append(...[['people', T.subPeople], ['companies', T.companiesTitle]].map(([k, t]) => h('button', {
+        clear(subBar).append(...[['people', T.subPeople], ['logins', T.subLogins], ['companies', T.companiesTitle]].map(([k, t]) => h('button', {
           type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: t,
           onclick: () => { cur = k; sessionStorageSet('pas', k); drawSub(); } })));
         clear(sub).append(...(cur === 'people' ? [
           h('p', { class: 'note pnote', text: T.accountsNote }),
           section(T.tabAccounts, table([T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows, '-')),
           h('div', { class: 'pforms' }, personForm)]
+          : cur === 'logins' ? [
+            flash ? h('p', { class: 'pmsg ok', text: flash }) : null,
+            section(T.subLogins, h('p', { class: 'note', text: T.luLead }),
+              table([T.colEmail, T.colRole, T.colLogin, ''], loginRows, '-'))].filter(Boolean)
           : [section(T.companiesTitle, h('p', { class: 'note', text: T.logoHint }),
               table([T.colLogo, T.company, ''], logoRows, T.noCompanies)),
             h('div', { class: 'pforms' }, companyForm)]));
