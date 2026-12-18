@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=43';
+import { STR } from './strings.js?v=44';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -440,7 +440,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('span', null, h('b', { class: 'pbarname', text: me.full_name || firstName(me) }),
           h('b', { class: 'pbarorg', text: me.role === 'client' ? ((AR && me.client_name_ar) || me.client_name || '') : 'IM Engineering' }),
           h('small', null, h('span', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`))),
-      h('span', { class: 'pbarbtns' }, bellButton(), pk,
+      h('span', { class: 'pbarbtns' }, searchButton(), bellButton(), pk,
         h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
       note);
   };
@@ -496,6 +496,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // the bell: a red dot in the portal bar, on the website's Sign in link and on the app icon
   const UNREAD_KEY = 'im-portal-unread';
   let bellGo = null;
+  let searchGo = null;
+  // a search button in the top bar, next to the bell
+  const searchButton = () => {
+    const b = h('button', { class: 'pbell psearchbtn', type: 'button', 'aria-label': T.tabSearch, title: T.tabSearch, onclick: () => { if (searchGo) searchGo(); } });
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3"/></svg>';
+    return b;
+  };
   let bellCount = null;
   const storedUnread = () => { try { return +win.localStorage.getItem(UNREAD_KEY) || 0; } catch (e) { return 0; } };
   const paintBell = n => {
@@ -2849,7 +2856,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const coverSlot = h('div');
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawBar(); } };
-    bellGo = () => go('notes'); bellCount = setUnread;
+    bellGo = () => go('notes'); bellCount = setUnread; searchGo = () => go('search');
     const mnav = h('div', { class: 'pmnavwrap' });
     const clientLabel = (k, t) => (k === 'notes' && unread ? `${t} (${unread})` : counted(k, t));
     const drawBar = () => {
@@ -2945,7 +2952,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
     const setEnq = n => { if (n !== newEnq) { newEnq = n; drawTabs(); } };
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawTabs(); } };
-    bellGo = () => goTab('notes'); bellCount = setUnread;
+    bellGo = () => goTab('notes'); bellCount = setUnread; searchGo = () => goTab('search');
     let coNames = new Map();
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
