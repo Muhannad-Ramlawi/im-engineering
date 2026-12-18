@@ -49,13 +49,14 @@ create table if not exists public.portal_access (
 -- Added later: a team member may be kept from seeing fees, invoices and payments,
 -- and the admin may let a team member sign in with an email outside @imengineering.net.
 -- Added later: moderators, who see and do what the admin does except managing accounts.
+-- The admin may let a moderator, like a team member, use an email outside @imengineering.net.
 alter table public.portal_access drop constraint if exists portal_access_role_check;
 alter table public.portal_access add constraint portal_access_role_check check (role in ('admin', 'moderator', 'staff', 'client'));
 alter table public.portal_access add column if not exists can_money boolean not null default true;
 alter table public.portal_access add column if not exists outside_email boolean not null default false;
 alter table public.portal_access drop constraint if exists staff_use_company_domain;
 alter table public.portal_access add constraint staff_use_company_domain
-  check (role = 'client' or email like '%@imengineering.net' or (role = 'staff' and outside_email));
+  check (role = 'client' or email like '%@imengineering.net' or (role in ('staff', 'moderator') and outside_email));
 -- Added later: only team members the admin chooses may see company contacts.
 alter table public.portal_access add column if not exists can_contacts boolean not null default false;
 
@@ -248,7 +249,7 @@ as $$
   join public.portal_access a on a.email = lower(u.email) and a.active
   where u.id = auth.uid()
     and u.email_confirmed_at is not null
-    and (a.role = 'client' or lower(u.email) like '%@imengineering.net' or (a.role = 'staff' and a.outside_email))
+    and (a.role = 'client' or lower(u.email) like '%@imengineering.net' or (a.role in ('staff', 'moderator') and a.outside_email))
 $$;
 
 create or replace function public.portal_role()

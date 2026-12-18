@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=34';
+import { STR } from './strings.js?v=35';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1924,9 +1924,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       : h('p', { class: 'pempty', text: mode === 'client' ? T.sbEmptyClient : T.sbEmpty }));
 
   // --- questions under a submittal or an RFI, open to both sides ----------------------
+  // the team writes as "Team member"; the IM team also sees which member it was
+  const teamName = (name, clientView) => name === 'Admin' ? 'Admin'
+    : clientView || !name ? T.teamMember : `${T.teamMember} · ${name}`;
   function msgList(list, mineSide) {
     return h('ul', { class: 'pthread' }, list.map(m => h('li', { class: (m.from_client ? 'client' : 'team') + (m.from_client === mineSide ? ' mine' : '') },
-      h('div', { class: 'meta' }, h('b', { text: m.author_name || m.author_email || '' }),
+      h('div', { class: 'meta' }, h('b', { text: m.from_client ? (m.author_name || m.author_email || '') : teamName(m.author_name, mineSide) }),
         ` · ${m.from_client ? T.fromClient : T.fromTeam} · ${fmtWhen(m.created_at)}`),
       h('p', { text: m.body }))));
   }
@@ -2046,7 +2049,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('div', { class: 'pdrhead' },
           h('h3', null, h('span', { class: 'psbref', dir: 'ltr', text: `${r.ref || 'RFI'} ` }), r.subject, projTag(r.project_id)),
           rfiStatePill(r)),
-        h('p', { class: 'note' }, `${r.from_client ? T.rfiFromClient : T.rfiFromTeam}${r.asked_name ? ` (${r.asked_name})` : ''} · ${fmtDate(r.created_at)}`,
+        h('p', { class: 'note' }, `${r.from_client ? T.rfiFromClient : T.rfiFromTeam}${r.from_client ? (r.asked_name ? ` (${r.asked_name})` : '') : ` (${teamName(r.asked_name, mode === 'client')})`} · ${fmtDate(r.created_at)}`,
           r.due_date ? h('span', { class: late ? 'pdue' : null, text: ` · ${T.rfiDueShort}: ${fmtDate(r.due_date)}` }) : null),
         h('p', { class: 'pdrdetails', text: r.question }),
         files.length ? h('div', { class: 'pdrfilesbox' }, h('b', { text: T.sbFiles }), h('ul', { class: 'pdrfiles' }, files)) : null,
@@ -2783,14 +2786,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const projPart = h('div', { class: 'pprojaccess' }, h('b', { class: 'psub', text: T.accProjTitle }),
         h('span', { class: 'hint', text: T.accProjNote }), projGroups, h('p', { class: 'note pprojnone', text: T.accProjNone }));
       const modNote = h('p', { class: 'note', text: T.roleModNote, hidden: true });
+      const outsidePart = h('div', { class: 'pfield' }, outsideBox, h('span', { class: 'hint', text: T.pOutsideNote }));
       const staffPart = h('fieldset', { class: 'pfield' },
-        h('legend', { text: T.perms }), outsideBox, h('span', { class: 'hint', text: T.pOutsideNote }), Object.values(perms),
+        h('legend', { text: T.perms }), Object.values(perms),
         h('b', { class: 'psub', text: T.assigned }), allBox, coBoxes,
         h('span', { class: 'hint', text: T.permsNote }));
       const sync = () => {
         modNote.hidden = roleSel.value !== 'moderator';
         coField.hidden = roleSel.value !== 'client';
         staffPart.hidden = roleSel.value !== 'staff';
+        outsidePart.hidden = roleSel.value !== 'staff' && roleSel.value !== 'moderator';
         const all = allBox.querySelector('input').checked;
         coBoxes.forEach(b => { b.querySelector('input').disabled = all; });
         // show the projects of the companies this person can see
@@ -2813,14 +2818,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const personForm = simpleForm(T.addPerson, [
         field(T.email, email), field(T.personName, fullName),
-        field(T.role, roleSel, T.staffDomain), modNote, coField, staffPart, projPart
+        field(T.role, roleSel, T.staffDomain), modNote, coField, outsidePart, staffPart, projPart
       ], async (f, note) => {
         const em = email.value.trim().toLowerCase();
         const role = roleSel.value;
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return msg(note, T.required);
         const flag = k => f.elements[k] && f.elements[k].checked;
-        const outside = role === 'staff' && flag('outside_email') && !em.endsWith('@imengineering.net');
-        if (role !== 'client' && !em.endsWith('@imengineering.net') && !outside) return msg(note, role === 'admin' || role === 'moderator' ? T.adminDomain : T.staffDomain);
+        const outside = (role === 'staff' || role === 'moderator') && flag('outside_email') && !em.endsWith('@imengineering.net');
+        if (role !== 'client' && !em.endsWith('@imengineering.net') && !outside) return msg(note, role === 'admin' ? T.adminDomain : T.staffDomain);
         if (role === 'client' && !coSel.value) return msg(note, T.noCompanies);
         const row = { email: em, full_name: fullName.value.trim() || null, role, active: true,
           client_id: role === 'client' ? coSel.value : null,
@@ -2896,6 +2901,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const projNames = p => (p.project_ids || []).map(id => projName(allProjects.find(x => x.id === id))).filter(Boolean);
       const permText = p => {
+        if (p.role === 'moderator' && p.outside_email) return [h('b', { text: T.roles.moderator }), h('small', { text: T.pOutsideShort })];
         if (p.role === 'admin' || p.role === 'moderator') return T.roles[p.role];
         if (p.role === 'client') {
           const pn = projNames(p);
