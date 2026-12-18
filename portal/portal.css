@@ -229,3 +229,25 @@ html.inapp .pagehead{padding-block:22px 18px}
 .pmsgtext{white-space:pre-line;max-width:46ch}
 .ptable td.num.due{color:var(--red);font-weight:700}
 @media print{.pupd{break-inside:avoid}.pphotos{grid-template-columns:repeat(4,1fr)}}
+/* work submittals and written posts */
+.pill.sb-submitted{background:#e6efff;color:#1d3f8a}
+.pill.sb-approved{background:#e3f4e9;color:#14532d}
+.pill.sb-approved_noted{background:#eaf6df;color:#3a5a12}
+.pill.sb-revise{background:#fff3d6;color:#7a4b00}
+.pill.sb-rejected{background:var(--pink);color:var(--red2)}
+.pdr.psb.submitted{border-inline-start-color:#1d3f8a}
+.pdr.psb.approved,.pdr.psb.approved_noted{border-inline-start-color:#14532d}
+.pdr.psb.revise{border-inline-start-color:#c58a00}
+.psb h3 small{font-weight:400;color:var(--soft);font-size:14px}
+.psbref{color:var(--red2)}
+.psbreview{margin-top:12px;padding:10px 12px;background:var(--mist);border-radius:6px}
+.psbreview>b{display:block;font-size:13px;margin-bottom:6px}
+.psbreview p{margin:4px 0}
+.pdrwrite{flex:1 1 260px}
+.pdrwrite textarea{width:100%}
+.psec>.pform{max-width:640px}
+.pnew{margin:0 0 20px}
+.pnew>summary{list-style:none;display:inline-flex;cursor:pointer}
+.pnew>summary::-webkit-details-marker{display:none}
+.pnew[open]>summary{margin-bottom:14px;opacity:.85}
+.pnew>.pform{max-width:640px}

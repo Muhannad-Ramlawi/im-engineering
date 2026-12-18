@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=19';
+import { STR } from './strings.js?v=20';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -68,6 +68,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('thead', null, h('tr', null, heads.map(x => h('th', { text: x })))), body));
   };
   const section = (title, ...kids) => h('section', { class: 'psec' }, h('h2', { text: title }), kids);
+  // a form tucked behind one button, so the page stays short
+  const opener = (label, form) => h('details', { class: 'pnew pnoprint' }, h('summary', { class: 'btn red', text: label }), form);
   const pill = (kind, text) => h('span', { class: `pill ${kind}`, text });
   const pct = n => Math.min(100, Math.max(0, Math.round(Number(n) || 0)));
   const barLine = (n, big) => h('div', { class: 'pbarline' + (big ? ' big' : ''), role: 'progressbar',
@@ -294,12 +296,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     ]);
     const err = work.error || inv.error || pay.error || docs.error || com.error || req.error;
     if (err) throw err;
-    const [dr, su] = await Promise.all([
+    const [dr, su, sm] = await Promise.all([
       by(sb.from('data_requests').select('*')).order('created_at', { ascending: false }),
-      by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false })]);
+      by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false }),
+      by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
     return { work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
       comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [],
-      updates: (su && !su.error && su.data) || [] };
+      updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [] };
   }
 
   async function download(d, btn) {
@@ -577,8 +580,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   function docRows(docs, canDelete, reload, comments) {
     return docs.flatMap(d => {
-      const dl = h('button', { class: 'btn red small', type: 'button', text: T.download });
-      dl.addEventListener('click', () => download(d, dl));
+      const dl = d.storage_path ? h('button', { class: 'btn red small', type: 'button', text: T.download }) : null;
+      if (dl) dl.addEventListener('click', () => download(d, dl));
       const mine = comments ? comments.filter(c => c.document_id === d.id) : null;
       const box = mine ? commentBox(d, mine, reload) : null;
       const toggle = mine ? h('button', { class: 'linkbtn', type: 'button', 'aria-expanded': 'false',
@@ -586,20 +589,22 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           box.hidden = !box.hidden; toggle.setAttribute('aria-expanded', String(!box.hidden));
         } }) : null;
       const row = h('tr', null,
-        h('td', null, h('b', { text: d.title }), d.file_name ? h('small', { dir: 'ltr', text: d.file_name }) : null),
-        h('td', { text: T.cat[d.category] || d.category }),
+        h('td', null, h('b', { text: d.title }), d.file_name ? h('small', { dir: 'ltr', text: d.file_name }) : null,
+          d.body ? h('p', { class: 'pmsgtext', text: d.body }) : null),
+        h('td', { text: d.storage_path ? (T.cat[d.category] || d.category) : `${T.cat[d.category] || d.category} · ${T.noteOnly}` }),
         h('td', { text: fmtDate(d.created_at) }),
         h('td', { dir: 'ltr', text: fmtSize(d.size_bytes) }),
         h('td', { class: 'acts' }, dl, toggle, canDelete ? editBtn(() => inlineEdit(row, 5, [
           field(T.colTitle, h('input', { name: 'title', required: true, maxlength: '200', value: d.title || '' })),
-          field(T.colType, select('category', CATS.map(c => [c, T.cat[c]]), d.category))], async (f, note) => {
-          if (!val(f, 'title')) return msg(note, T.required);
-          await saveEdit('documents', d.id, { title: val(f, 'title'), category: val(f, 'category') }, note, reload);
+          field(T.colType, select('category', CATS.map(c => [c, T.cat[c]]), d.category)),
+          field(T.postMsg, (() => { const t = h('textarea', { name: 'body', rows: '3', maxlength: '8000' }); t.value = d.body || ''; return t; })())], async (f, note) => {
+          if (!val(f, 'title') || (!d.storage_path && !val(f, 'body'))) return msg(note, T.required);
+          await saveEdit('documents', d.id, { title: val(f, 'title'), category: val(f, 'category'), body: val(f, 'body') || null }, note, reload);
         })) : null, canDelete ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.confirmRemove)) return;
           const { error } = await sb.from('documents').delete().eq('id', d.id);
           if (error) return win.alert(T.failed);
-          await sb.storage.from(BUCKET).remove([d.storage_path]);
+          if (d.storage_path) await sb.storage.from(BUCKET).remove([d.storage_path]);
           reload();
         } }) : null));
       if (!box) return [row];
@@ -683,6 +688,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const files = data.docs.filter(d => d.request_id === r.id);
       const note = h('p', { class: 'pmsg' });
       const fileList = files.length ? h('ul', { class: 'pdrfiles' }, files.map(d => {
+        if (!d.storage_path) return h('li', null, h('p', { class: 'pmsgtext', text: d.body || d.title }), h('small', { text: fmtDate(d.created_at) }));
         const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
         dl.addEventListener('click', () => download(d, dl));
         return h('li', null, h('span', { dir: 'ltr', text: d.file_name || d.title }),
@@ -691,11 +697,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       let acts = null;
       if (mode === 'client' && r.status !== 'closed') {
         const pickF = h('input', { type: 'file', multiple: true });
-        const btn = h('button', { class: 'btn red small', type: 'button', text: T.drUpload });
+        const answer = h('textarea', { rows: '3', maxlength: '8000' });
+        const btn = h('button', { class: 'btn red small', type: 'button', text: T.drSend });
         btn.addEventListener('click', async () => {
           const list = [...(pickF.files || [])];
-          if (!list.length) return msg(note, T.pickFile);
+          const text = answer.value.trim();
+          if (!list.length && !text) return msg(note, T.drPickAnswer);
           if (list.some(f => f.size > MAX_FILE)) return msg(note, T.fileTooBig);
+          if (text) {
+            btn.disabled = true;
+            const { error } = await sb.from('documents').insert({ area: 'client', client_id: r.client_id, request_id: r.id,
+              title: text.slice(0, 80), category: 'data', body: text });
+            if (error) { btn.disabled = false; return msg(note, T.failed); }
+          }
           btn.disabled = true; msg(note, T.uploading, true);
           for (const f of list) {
             const path = `clients/${r.client_id}/requests/${Date.now()}-${safeName(f.name)}`;
@@ -709,7 +723,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           msg(note, T.drUploaded, true);
           win.setTimeout(reload, 900);
         });
-        acts = h('div', { class: 'pdracts' }, h('label', null, T.drAddFiles, pickF, h('span', { class: 'hint' }, '50 MB')), btn);
+        acts = h('div', { class: 'pdracts' }, h('label', null, T.drAddFiles, pickF, h('span', { class: 'hint' }, '50 MB')),
+          h('label', { class: 'pdrwrite' }, T.drWrite, answer), btn);
       } else if (mode === 'team' && data.canEdit) {
         const setStatus = st => async () => {
           const { error } = await sb.from('data_requests').update({ status: st }).eq('id', r.id);
@@ -940,6 +955,147 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       data.updates.length ? h('div', { class: 'pupdlist' }, updateCards(data, editable, reload)) : h('p', { class: 'pempty', text: emptyText }),
       editable ? updateForm(cid, data, reload) : null));
 
+  // --- work submittals: sent to the client for approval ---------------------------
+  const SB_KINDS = ['drawing', 'material', 'method', 'report', 'other'];
+  const SB_ANSWERS = ['approved', 'approved_noted', 'revise', 'rejected'];
+  async function uploadSubmittalFiles(cid, list, note) {
+    const paths = [];
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      const path = `clients/${cid}/submittals/${Date.now()}-${i + 1}-${safeName(f.name)}`;
+      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+      if (up.error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return null; }
+      paths.push(path);
+    }
+    return paths;
+  }
+  function checkSubmittalFiles(list, note) {
+    if (list.length > 10) { msg(note, T.sbTooMany); return false; }
+    if (list.some(f => f.size > MAX_FILE)) { msg(note, T.fileTooBig); return false; }
+    return true;
+  }
+  function submittalCards(data, mode, reload, canEdit) {
+    // mode: 'client' (gives a review) or 'team' (canEdit = may change, resend and delete)
+    return data.submittals.map(sm => {
+      const note = h('p', { class: 'pmsg' });
+      const files = (sm.files || []).map((path, i) => {
+        const d = { storage_path: path, file_name: (sm.file_names || [])[i] || path.split('/').pop() };
+        const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
+        dl.addEventListener('click', () => download(d, dl));
+        return h('li', null, h('span', { dir: 'ltr', text: d.file_name }), dl);
+      });
+      const review = sm.status !== 'submitted' || sm.client_comment ? h('div', { class: 'psbreview' },
+        h('b', { text: mode === 'client' ? T.sbReview : T.sbReviewTeam }),
+        h('p', null, pill(`sb-${sm.status}`, T.sbStatus[sm.status] || sm.status),
+          sm.reviewed_at ? h('small', { text: ` ${T.sbReviewed}: ${fmtDate(sm.reviewed_at)}${mode === 'team' && sm.reviewed_by ? ` · ${sm.reviewed_by}` : ''}` }) : null),
+        sm.client_comment ? h('p', { class: 'pmsgtext', text: sm.client_comment }) : null) : null;
+      let acts = null;
+      if (mode === 'client') {
+        const pick = select('status', SB_ANSWERS.map(k => [k, T.sbStatus[k]]), SB_ANSWERS.includes(sm.status) ? sm.status : 'approved');
+        const text = h('textarea', { rows: '3', maxlength: '4000' });
+        text.value = sm.client_comment || '';
+        const btn = h('button', { class: 'btn red small', type: 'button', text: T.sbSendReview });
+        btn.addEventListener('click', async () => {
+          if (pick.value !== 'approved' && !text.value.trim()) return msg(note, T.required);
+          btn.disabled = true;
+          const { error } = await sb.from('submittals').update({ status: pick.value, client_comment: text.value.trim() || null }).eq('id', sm.id);
+          btn.disabled = false;
+          if (error) return msg(note, T.failed);
+          reload();
+        });
+        acts = h('div', { class: 'pdracts pnoprint' }, field(T.sbReview, pick), h('label', { class: 'pdrwrite' }, T.sbComment, text), btn);
+      } else if (canEdit) {
+        acts = h('div', { class: 'pdracts pnoprint' },
+          h('button', { class: 'btn line small pedit', type: 'button', text: T.edit, onclick: () => {
+            const note2 = h('p', { class: 'pmsg' });
+            const more = h('input', { type: 'file', multiple: true });
+            const desc = h('textarea', { name: 'note', rows: '3', maxlength: '4000' });
+            desc.value = sm.note || '';
+            const f = h('form', { class: 'pform pinline pdredit', novalidate: true },
+              h('div', { class: 'row2' },
+                field(T.sbRef, h('input', { name: 'ref', maxlength: '60', value: sm.ref || '' })),
+                field(T.sbRev, h('input', { name: 'revision', type: 'number', min: '0', max: '99', value: String(sm.revision || 0) }))),
+              field(T.sbName, h('input', { name: 'title', maxlength: '200', required: true, value: sm.title || '' })),
+              field(T.sbKind, select('kind', SB_KINDS.map(k => [k, T.sbKinds[k]]), sm.kind)),
+              field(T.sbNote, desc),
+              field(T.sbReplace, more, T.sbReplaceHint),
+              h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
+                h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { f.replaceWith(card); } }), note2));
+            f.addEventListener('submit', async e => {
+              e.preventDefault();
+              const rev = Number(val(f, 'revision'));
+              if (!val(f, 'title') || !Number.isInteger(rev) || rev < 0 || rev > 99) return msg(note2, T.required);
+              const list = [...(more.files || [])];
+              if (!checkSubmittalFiles(list, note2)) return;
+              const rec = { ref: val(f, 'ref') || null, title: val(f, 'title'), kind: val(f, 'kind'), note: val(f, 'note') || null, revision: rev };
+              let paths = null;
+              if (list.length) {
+                msg(note2, T.uploading, true);
+                paths = await uploadSubmittalFiles(sm.client_id, list, note2);
+                if (!paths) return;
+                rec.files = paths; rec.file_names = list.map(x => x.name);
+              }
+              const { error } = await sb.from('submittals').update(rec).eq('id', sm.id);
+              if (error) { if (paths) await sb.storage.from(BUCKET).remove(paths); return msg(note2, T.failed); }
+              if (paths && sm.files && sm.files.length) await sb.storage.from(BUCKET).remove(sm.files);
+              reload();
+            });
+            card.replaceWith(f);
+          } }),
+          h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+            if (!win.confirm(T.confirmRemove)) return;
+            const { error } = await sb.from('submittals').delete().eq('id', sm.id);
+            if (error) return msg(note, T.failed);
+            if (sm.files && sm.files.length) await sb.storage.from(BUCKET).remove(sm.files);
+            reload();
+          } }));
+      }
+      const card = h('article', { class: `pdr psb ${sm.status}` },
+        h('div', { class: 'pdrhead' },
+          h('h3', null, sm.ref ? h('span', { class: 'psbref', dir: 'ltr', text: `${sm.ref} ` }) : null, sm.title,
+            h('small', { dir: 'ltr', text: ` Rev ${sm.revision}` })),
+          pill(`sb-${sm.status}`, T.sbStatus[sm.status] || sm.status)),
+        h('p', { class: 'note' }, `${T.sbKinds[sm.kind] || sm.kind} · ${T.sbSubmitted}: ${fmtDate(sm.created_at)}`,
+          mode === 'team' && sm.submitted_by ? ` · ${T.sbBy}: ${sm.submitted_by}` : ''),
+        sm.note ? h('p', { class: 'pdrdetails', text: sm.note }) : null,
+        files.length ? h('div', { class: 'pdrfilesbox' }, h('b', { text: T.sbFiles }), h('ul', { class: 'pdrfiles' }, files)) : null,
+        review, acts, note);
+      return card;
+    });
+  }
+  function submittalForm(cid, reload) {
+    const pickF = h('input', { type: 'file', name: 'files', multiple: true });
+    return simpleForm(T.sbAdd, [
+      h('div', { class: 'row2' },
+        field(T.sbRef, h('input', { name: 'ref', maxlength: '60' })),
+        field(T.sbRev, h('input', { name: 'revision', type: 'number', min: '0', max: '99', value: '0' }))),
+      field(T.sbName, h('input', { name: 'title', maxlength: '200', required: true })),
+      field(T.sbKind, select('kind', SB_KINDS.map(k => [k, T.sbKinds[k]]), 'drawing')),
+      field(T.sbNote, h('textarea', { name: 'note', rows: '3', maxlength: '4000' })),
+      field(T.sbFiles, pickF, T.sbFilesHint)
+    ], async (f, note) => {
+      const list = [...(pickF.files || [])];
+      const rev = Number(val(f, 'revision') || 0);
+      if (!val(f, 'title') || !list.length) { msg(note, T.sbNeedFile); return false; }
+      if (!Number.isInteger(rev) || rev < 0 || rev > 99) { msg(note, T.required); return false; }
+      if (!checkSubmittalFiles(list, note)) return false;
+      msg(note, T.sbSending, true);
+      const paths = await uploadSubmittalFiles(cid, list, note);
+      if (!paths) return false;
+      const { error } = await sb.from('submittals').insert({ client_id: cid, ref: val(f, 'ref') || null, title: val(f, 'title'),
+        kind: val(f, 'kind'), revision: rev, note: val(f, 'note') || null, files: paths, file_names: list.map(x => x.name) });
+      if (error) { await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
+      msg(note, '');
+      reload();
+      return true;
+    }, T.sbSend);
+  }
+  const submittalsSection = (data, mode, reload, cid, canEdit) => h('section', { class: 'psec' },
+    h('h2', { text: T.sbTitle }), h('p', { class: 'note', text: mode === 'client' ? T.sbLeadClient : T.sbLead }),
+    canEdit ? opener(`+ ${T.sbAdd}`, submittalForm(cid, reload)) : null,
+    data.submittals.length ? h('div', { class: 'pdrlist' }, submittalCards(data, mode, reload, canEdit))
+      : h('p', { class: 'pempty', text: mode === 'client' ? T.sbEmptyClient : T.sbEmpty }));
+
   // --- admin: money across every company ----------------------------------------
   async function tabMoney(panel, goTab) {
     clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
@@ -1049,7 +1205,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let data;
     try { data = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
     const waiting = data.dataRequests.filter(r => r.status === 'open').length;
-    const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['data', waiting ? `${T.drTab} (${waiting})` : T.drTab],
+    const toReview = data.submittals.filter(x => x.status === 'submitted').length;
+    const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
+      ['submittals', toReview ? `${T.tabSubmittals} (${toReview})` : T.tabSubmittals], ['data', waiting ? `${T.drTab} (${waiting})` : T.drTab],
       ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle]];
     let current = sessionStorageGet('ct') || 'dash';
     if (!tabs.some(t => t[0] === current)) current = 'dash';
@@ -1065,6 +1223,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         current === 'dash' ? [
           waiting ? h('div', { class: 'pdrnotice pnoprint' }, h('b', { text: `${T.drWaitingYou}: ${waiting}` }),
             h('button', { class: 'btn red small', type: 'button', text: T.drOpen, onclick: () => go('data') })) : null,
+          toReview ? h('div', { class: 'pdrnotice pnoprint' }, h('b', { text: `${T.sbWaiting}: ${toReview}` }),
+            h('button', { class: 'btn red small', type: 'button', text: T.sbOpenTab, onclick: () => go('submittals') })) : null,
           h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
             workDashboard(data.work), summary(data))]
         : current === 'work' ? [
@@ -1072,6 +1232,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
           section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty))]
         : current === 'updates' ? [updatesSection(data, false, reloadClient, null, T.updatesEmptyClient)]
+        : current === 'submittals' ? [submittalsSection(data, 'client', reloadClient, null, false)]
         : current === 'data' ? [
           section(T.drClientTitle, h('p', { class: 'note', text: T.drClientLead }),
             data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(data, 'client', reloadClient))
@@ -1168,29 +1329,36 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   function uploadForm(area, clientId, reload) {
     const note = h('p', { class: 'pmsg' });
-    const title = h('input', { name: 'title', required: true });
+    const title = h('input', { name: 'title', required: true, maxlength: '200' });
     const cat = select('category', CATS.map(c => [c, T.cat[c]]), area === 'internal' ? 'other' : 'report');
-    const file = h('input', { type: 'file', name: 'file', required: true });
-    const btn = h('button', { class: 'btn red', type: 'submit', text: T.upload });
+    const body = h('textarea', { name: 'body', rows: '3', maxlength: '8000' });
+    const file = h('input', { type: 'file', name: 'file' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.post });
     file.addEventListener('change', () => { if (!title.value && file.files[0]) title.value = file.files[0].name.replace(/\.[^.]+$/, ''); });
-    return h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
+    const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
       e.preventDefault();
       const f = file.files[0];
-      if (!f || !title.value.trim()) return msg(note, T.pickFile);
-      if (f.size > MAX_FILE) return msg(note, T.fileTooBig);
-      btn.disabled = true; msg(note, T.uploading, true);
-      const safe = f.name.normalize('NFKD').replace(/[^\w.\-]+/g, '-').replace(/-+/g, '-').slice(-80) || 'file';
-      const path = (area === 'client' ? `clients/${clientId}/` : 'internal/') + `${Date.now()}-${safe}`;
-      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
-      if (up.error) { btn.disabled = false; return msg(note, T.failed); }
+      const text = body.value.trim();
+      if (!title.value.trim() || (!f && !text)) return msg(note, T.pickPost);
+      if (f && f.size > MAX_FILE) return msg(note, T.fileTooBig);
+      btn.disabled = true; msg(note, f ? T.uploading : T.posting, true);
+      let path = null;
+      if (f) {
+        path = (area === 'client' ? `clients/${clientId}/` : 'internal/') + `${Date.now()}-${safeName(f.name)}`;
+        const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+        if (up.error) { btn.disabled = false; return msg(note, T.failed); }
+      }
       const { error } = await sb.from('documents').insert({
-        area, client_id: area === 'client' ? clientId : null, title: title.value.trim(), category: cat.value,
-        storage_path: path, file_name: f.name, size_bytes: f.size, mime_type: f.type || null
+        area, client_id: area === 'client' ? clientId : null, title: title.value.trim(), category: cat.value, body: text || null,
+        storage_path: path, file_name: f ? f.name : null, size_bytes: f ? f.size : null, mime_type: f ? (f.type || null) : null
       });
       btn.disabled = false;
-      if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+      if (error) { if (path) await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+      form.reset(); msg(note, '');
       reload();
-    } }, h('h3', { text: T.uploadTitle }), field(T.fileTitle, title), field(T.fileType, cat), field(T.file, file, '50 MB'), btn, note);
+    } }, h('h3', { text: T.postTitle }), field(T.fileTitle, title), field(T.fileType, cat),
+      field(T.postMsg, body, T.postMsgHint), field(T.fileOpt, file, '50 MB'), btn, note);
+    return form;
   }
 
   async function tabClients(panel, me) {
@@ -1216,14 +1384,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const c = clients.find(x => x.id === cid) || {};
       const name = (AR && c.name_ar) || c.name || '';
       const sub = h('div', { class: 'ppanel' });
-      const subs = [['overview', T.subOverview], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
+      const subs = [['overview', T.subOverview], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
         ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle]];
       let cur = sessionStorageGet('pcs') || 'overview';
       if (!subs.some(x => x[0] === cur)) cur = 'overview';
       const subBar = h('div', { class: 'ptabs psubtabs pnoprint', role: 'tablist' });
       const waitingData = data.dataRequests.filter(r => r.status === 'submitted').length;
       const newJobs = data.requests.filter(r => r.status === 'new').length;
-      const label = (k, t) => (k === 'data' && waitingData ? `${t} (${waitingData})` : k === 'jobs' && newJobs ? `${t} (${newJobs})` : t);
+      const toRevise = data.submittals.filter(x => x.status === 'revise' || x.status === 'rejected').length;
+      const label = (k, t) => (k === 'data' && waitingData ? `${t} (${waitingData})` : k === 'jobs' && newJobs ? `${t} (${newJobs})`
+        : k === 'submittals' && toRevise ? `${t} (${toRevise})` : t);
       const drawSub = () => {
         clear(subBar).append(...subs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
           'aria-selected': k === cur ? 'true' : 'false', text: label(k, t),
@@ -1245,16 +1415,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               table(payHeads(can.finance), paymentRows(data, can.finance, load), T.payEmpty),
               can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)) : null]
           : cur === 'updates' ? [updatesSection(data, can.work, load, cid, T.updatesEmpty)]
+          : cur === 'submittals' ? [submittalsSection(data, 'team', load, cid, can.work)]
           : cur === 'data' ? [
             section(T.drTitle, h('div', { class: 'pgrid' },
               data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(Object.assign({}, data, { canEdit: can.requests }), 'team', load))
                 : h('p', { class: 'pempty', text: T.drEmpty }),
               can.requests ? dataRequestForm(cid, load) : null))]
           : cur === 'files' ? [
+            can.files ? opener(`+ ${T.postTitle}`, uploadForm('client', cid, load)) : null,
+            section(T.docsTitle, table(docHeads, docRows(data.docs, can.files, load, data.comments), T.docsEmpty)),
             section(T.tabContract, h('p', { class: 'note', text: T.contractHint }),
-              table(docHeads, docRows(contractDocs(data), can.files, load, data.comments), T.contractEmptyTeam)),
-            section(T.docsTitle, h('div', { class: 'pgrid' },
-              table(docHeads, docRows(data.docs, can.files, load, data.comments), T.docsEmpty), can.files ? uploadForm('client', cid, load) : null))]
+              table(docHeads, docRows(contractDocs(data), can.files, load, data.comments), T.contractEmptyTeam))]
           : [section(T.reqTitle, h('div', { class: 'pgrid' },
               table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty),
               can.requests ? requestForm(cid, load) : null))]
@@ -1352,7 +1523,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const { data, error } = await sb.from('documents').select('*').eq('area', 'internal').order('created_at', { ascending: false });
       if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
       clear(panel).append(h('p', { class: 'lead', text: T.internalLead }),
-        section(T.docsTitle, h('div', { class: 'pgrid' }, table(docHeads, docRows(data || [], true, load, null), T.docsEmpty), uploadForm('internal', null, load))));
+        opener(`+ ${T.postTitle}`, uploadForm('internal', null, load)),
+        section(T.docsTitle, table(docHeads, docRows(data || [], true, load, null), T.docsEmpty)));
     };
     load();
   }

@@ -152,6 +152,21 @@ begin
   end if;
 end $$;
 
+-- Added later: a post can be a written note instead of, or as well as, a file.
+alter table public.documents add column if not exists body text;
+alter table public.documents alter column storage_path drop not null;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'documents_file_or_text') then
+    alter table public.documents add constraint documents_file_or_text
+      check (storage_path is not null or length(trim(coalesce(body, ''))) > 0);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'documents_body_length') then
+    alter table public.documents add constraint documents_body_length
+      check (body is null or length(body) <= 8000);
+  end if;
+end $$;
+
 -- Work done for each client, with its agreed fee and where it stands.
 create table if not exists public.work_items (
   id           uuid primary key default gen_random_uuid(),
@@ -445,10 +460,10 @@ create policy docs_read on public.documents for select to authenticated
 create policy docs_insert on public.documents for insert to authenticated
   with check (case when area = 'internal' then public.staff_internal()
                    else public.staff_can(client_id::text, 'files') end);
--- a client may add files only to answer one of its own data requests that is still open
+-- a client may add files or a written answer only to answer one of its own data requests that is still open
 create policy docs_insert_client on public.documents for insert to authenticated
   with check (area = 'client' and client_id = public.my_client_id() and request_id is not null
-              and storage_path like 'clients/' || client_id::text || '/requests/%'
+              and (storage_path is null or storage_path like 'clients/' || client_id::text || '/requests/%')
               and exists (select 1 from public.data_requests r
                           where r.id = request_id and r.client_id = documents.client_id and r.status <> 'closed'));
 create policy docs_update on public.documents for update to authenticated
@@ -522,6 +537,7 @@ create policy portal_files_insert on storage.objects for insert to authenticated
     when 'clients'  then case (storage.foldername(name))[3]
                            when 'invoices' then public.staff_can((storage.foldername(name))[2], 'finance')
                            when 'updates'  then public.staff_can((storage.foldername(name))[2], 'work')
+                           when 'submittals' then public.staff_can((storage.foldername(name))[2], 'work')
                            else public.staff_can((storage.foldername(name))[2], 'files')
                                 or ((storage.foldername(name))[2] = public.my_client_id()::text
                                     and (storage.foldername(name))[3] = 'requests') end
@@ -532,6 +548,7 @@ create policy portal_files_update on storage.objects for update to authenticated
     when 'clients'  then case (storage.foldername(name))[3]
                            when 'invoices' then public.staff_can((storage.foldername(name))[2], 'finance')
                            when 'updates'  then public.staff_can((storage.foldername(name))[2], 'work')
+                           when 'submittals' then public.staff_can((storage.foldername(name))[2], 'work')
                            else public.staff_can((storage.foldername(name))[2], 'files') end
     else false end);
 create policy portal_files_delete on storage.objects for delete to authenticated
@@ -540,6 +557,7 @@ create policy portal_files_delete on storage.objects for delete to authenticated
     when 'clients'  then case (storage.foldername(name))[3]
                            when 'invoices' then public.staff_can((storage.foldername(name))[2], 'finance')
                            when 'updates'  then public.staff_can((storage.foldername(name))[2], 'work')
+                           when 'submittals' then public.staff_can((storage.foldername(name))[2], 'work')
                            else public.staff_can((storage.foldername(name))[2], 'files') end
     else false end);
 
@@ -639,7 +657,101 @@ create policy quotes_send on public.quote_requests for insert to anon, authentic
 create policy quotes_admin on public.quote_requests for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
 
--- 4d. Email alerts -----------------------------------------------------------------
+-- 4d. Work submittals ---------------------------------------------------------------
+-- The team sends a company drawings, materials and method statements for approval.
+-- The client answers each one (approved, approved as noted, revise and resubmit, rejected)
+-- with a comment. A new revision or new files send it back to the client for review.
+-- Files sit in clients/<company id>/submittals/ in the portal bucket.
+create table if not exists public.submittals (
+  id             uuid primary key default gen_random_uuid(),
+  client_id      uuid not null references public.clients(id) on delete cascade,
+  ref            text check (ref is null or length(ref) <= 60),
+  title          text not null check (length(trim(title)) between 1 and 200),
+  kind           text not null default 'drawing' check (kind in ('drawing', 'material', 'method', 'report', 'other')),
+  revision       int not null default 0 check (revision between 0 and 99),
+  note           text check (note is null or length(note) <= 4000),
+  files          text[] not null default '{}' check (cardinality(files) <= 10),
+  file_names     text[] not null default '{}' check (cardinality(file_names) <= 10),
+  status         text not null default 'submitted'
+                   check (status in ('submitted', 'approved', 'approved_noted', 'revise', 'rejected')),
+  client_comment text check (client_comment is null or length(client_comment) <= 4000),
+  reviewed_by    text,
+  reviewed_at    timestamptz,
+  submitted_by   text default lower(auth.jwt() ->> 'email'),
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now()
+);
+create index if not exists submittals_client_idx on public.submittals (client_id, created_at desc);
+
+create or replace function public.submittal_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  me public.portal_access;
+  p text;
+begin
+  select * into me from public.my_access();
+  if tg_op = 'UPDATE' then
+    new.client_id    := old.client_id;
+    new.submitted_by := old.submitted_by;
+    new.created_at   := old.created_at;
+  end if;
+  foreach p in array coalesce(new.files, '{}') loop
+    if p not like 'clients/' || new.client_id::text || '/submittals/%' then
+      raise exception 'file path is outside this company''s submittals folder';
+    end if;
+  end loop;
+  if tg_op = 'INSERT' then
+    new.submitted_by := coalesce(me.email, new.submitted_by);
+    new.created_at   := now();
+    new.status := 'submitted'; new.client_comment := null; new.reviewed_by := null; new.reviewed_at := null;
+  elsif me.role = 'client' then
+    -- a client only gives its review
+    new.ref := old.ref; new.title := old.title; new.kind := old.kind; new.revision := old.revision;
+    new.note := old.note; new.files := old.files; new.file_names := old.file_names;
+    if new.status = 'submitted' then new.status := old.status; end if;
+    if new.status is distinct from old.status or new.client_comment is distinct from old.client_comment then
+      new.reviewed_by := me.email; new.reviewed_at := now();
+    else
+      new.reviewed_by := old.reviewed_by; new.reviewed_at := old.reviewed_at;
+    end if;
+  else
+    new.client_comment := case when new.revision <> old.revision or new.files is distinct from old.files
+                               then null else new.client_comment end;
+    if new.revision <> old.revision or new.files is distinct from old.files then
+      new.status := 'submitted'; new.reviewed_by := null; new.reviewed_at := null;
+    elsif new.status is distinct from old.status then
+      new.reviewed_by := case when new.status = 'submitted' then null else me.email end;
+      new.reviewed_at := case when new.status = 'submitted' then null else now() end;
+    else
+      new.reviewed_by := old.reviewed_by; new.reviewed_at := old.reviewed_at;
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists submittals_check on public.submittals;
+create trigger submittals_check before insert or update on public.submittals
+  for each row execute function public.submittal_check();
+
+alter table public.submittals enable row level security;
+revoke all on public.submittals from anon;
+grant select, insert, update, delete on public.submittals to authenticated;
+drop policy if exists submittals_read on public.submittals;
+drop policy if exists submittals_insert on public.submittals;
+drop policy if exists submittals_update on public.submittals;
+drop policy if exists submittals_delete on public.submittals;
+create policy submittals_read on public.submittals for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy submittals_insert on public.submittals for insert to authenticated
+  with check (public.staff_can(client_id::text, 'work'));
+create policy submittals_update on public.submittals for update to authenticated
+  using (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id())
+  with check (public.staff_can(client_id::text, 'work') or client_id = public.my_client_id());
+create policy submittals_delete on public.submittals for delete to authenticated
+  using (public.staff_can(client_id::text, 'work'));
+
+-- 4e. Email alerts -----------------------------------------------------------------
 -- Clients hear when something new is posted for them; the team hears when a client
 -- uploads, comments or asks for a job. Emails go out through Resend, and only once the
 -- admin has saved a Resend API key in Supabase's Vault under the name resend_api_key.
@@ -734,6 +846,29 @@ begin
       'IM Engineering needs information from you',
       'IM Engineering has asked you for information. You can upload the files in the portal, under Data requests.',
       new.title || coalesce(' (needed by ' || to_char(new.due_date, 'DD Mon YYYY') || ')', ''));
+  elsif tg_table_name = 'submittals' then
+    t := coalesce(new.ref || ' ', '') || new.title || ' (rev ' || new.revision || ')';
+    if tg_op = 'INSERT' then
+      perform public.portal_email(public.client_emails(new.client_id),
+        'New submittal for your review',
+        'IM Engineering sent you a submittal to review. You can answer it in the portal, under Submittals.', t);
+    elsif new.status is distinct from old.status then
+      if new.status = 'submitted' then
+        perform public.portal_email(public.client_emails(new.client_id),
+          'Revised submittal for your review',
+          'IM Engineering sent a revised submittal for you to review in the portal, under Submittals.', t);
+      else
+        select role into who_role from public.portal_access where email = new.reviewed_by;
+        if who_role = 'client' then
+          perform public.portal_email(public.team_emails(new.client_id),
+            co || ' reviewed a submittal',
+            co || ' marked a submittal as ' || case new.status when 'approved' then 'Approved'
+              when 'approved_noted' then 'Approved as noted' when 'revise' then 'Revise and resubmit'
+              else 'Rejected' end || '.',
+            t || coalesce(': ' || left(new.client_comment, 500), ''));
+        end if;
+      end if;
+    end if;
   elsif tg_table_name = 'site_updates' then
     perform public.portal_email(public.client_emails(new.client_id),
       'New site update from IM Engineering',
@@ -770,6 +905,9 @@ begin
     execute format('create trigger %I after insert on public.%I for each row execute function public.portal_alert()', t || '_alert', t);
   end loop;
 end $$;
+drop trigger if exists submittals_alert on public.submittals;
+create trigger submittals_alert after insert or update on public.submittals
+  for each row execute function public.portal_alert();
 
 revoke all on function public.portal_email(text[], text, text, text), public.client_emails(uuid),
   public.team_emails(uuid), public.portal_alert() from public, anon, authenticated;
