@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=40';
+import { STR } from './strings.js?v=41';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -684,6 +684,43 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('label', { class: 'pcheck' }, box, T.allEmailBox), note, state, steps);
   }
 
+  // a new display name, asked for here and approved by the admin in Accounts
+  function nameBlock(me) {
+    const box = h('div', { class: 'psetblock' }, h('h3', { text: T.nrTitle }), h('p', { class: 'pempty', text: T.loading }));
+    const draw = async () => {
+      const { data, error } = await sb.from('name_requests').select('*').eq('email', (me.email || '').toLowerCase())
+        .order('created_at', { ascending: false }).limit(1);
+      const last = !error && data && data[0];
+      const note = h('p', { class: 'pmsg' });
+      const current = h('p', null, `${T.nrCurrent}: `, h('b', { text: me.full_name || '-' }));
+      if (last && last.status === 'pending') {
+        return clear(box).append(h('h3', { text: T.nrTitle }), current,
+          h('p', { class: 'note' }, `${T.nrWaiting}: `, h('b', { text: last.new_name })),
+          h('button', { class: 'btn line small', type: 'button', text: T.nrCancel, onclick: async () => {
+            const r = await sb.from('name_requests').update({ status: 'cancelled' }).eq('id', last.id);
+            if (r.error) return msg(note, T.failed);
+            draw();
+          } }), note);
+      }
+      const inp = h('input', { name: 'new_name', maxlength: '80', placeholder: T.nrPh });
+      const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        const v = inp.value.trim();
+        if (v.length < 2) return msg(note, T.required);
+        if (v === (me.full_name || '')) return msg(note, T.nrSame);
+        const r = await sb.from('name_requests').insert({ new_name: v });
+        if (r.error) return msg(note, T.failed);
+        draw();
+      } }, h('label', null, T.nrNew, inp), h('button', { class: 'btn red small', type: 'submit', text: T.nrSend }), note);
+      clear(box).append(h('h3', { text: T.nrTitle }), h('p', { class: 'note', text: T.nrLead }), current,
+        last && last.status === 'approved' ? h('p', { class: 'pmsg ok', text: `${T.nrApproved}: ${last.new_name}` }) : null,
+        last && last.status === 'rejected' ? h('p', { class: 'pmsg err', text: `${T.nrRejected}: ${last.new_name}` }) : null,
+        form);
+    };
+    draw();
+    return box;
+  }
+
   async function tabSettings(panel, me) {
     const emailNote = h('p', { class: 'pmsg' });
     const box = h('input', { type: 'checkbox', name: 'email_alerts', disabled: true });
@@ -718,6 +755,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
         h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
       h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart),
+      nameBlock(me),
       passBlock(),
       h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
         h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
@@ -2854,6 +2892,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
       if (n.section === 'teamchat') return goTab('teamchat');
+      if (n.section === 'accounts' || n.section === 'settings') return goTab(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
       goTab('dash');
     };
@@ -3188,7 +3227,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const load = async () => {
       const flash = loginFlash; loginFlash = '';
       clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
-      let clients, people, allProjects = [];
+      let clients, people, allProjects = [], nameReqs = [];
       try {
         clients = await getClients();
         const r = await sb.rpc('portal_access_list');
@@ -3196,6 +3235,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         people = r.data || [];
         const pr = await sb.from('projects').select('id, client_id, name, name_ar').order('created_at', { ascending: true });
         allProjects = (!pr.error && pr.data) || [];
+        const nq = await sb.from('name_requests').select('*').eq('status', 'pending').order('created_at', { ascending: true });
+        nameReqs = (!nq.error && nq.data) || [];
       } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
       const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
 
@@ -3521,9 +3562,23 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       let cur = ['companies', 'logins'].includes(sessionStorageGet('pas')) ? sessionStorageGet('pas') : 'people';
       const drawSub = () => {
         clear(subBar).append(...[['people', T.subPeople], ['logins', T.subLogins], ['companies', T.companiesTitle]].map(([k, t]) => h('button', {
-          type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: t,
+          type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: k === 'people' && nameReqs.length ? `${t} (${nameReqs.length})` : t,
           onclick: () => { cur = k; sessionStorageSet('pas', k); drawSub(); } })));
         clear(sub).append(...(cur === 'people' ? [
+          nameReqs.length ? section(T.nrAdminTitle, table([T.colEmail, T.nrFrom, T.nrTo, T.colAdded, ''], nameReqs.map(r => h('tr', null,
+            h('td', null, h('b', { dir: 'ltr', text: r.email })), h('td', { text: r.old_name || '-' }), h('td', null, h('b', { text: r.new_name })),
+            h('td', { text: fmtDate(r.created_at) }),
+            h('td', { class: 'acts' },
+              h('button', { class: 'btn red small', type: 'button', text: T.nrApprove, onclick: async () => {
+                const { error } = await sb.from('name_requests').update({ status: 'approved' }).eq('id', r.id);
+                if (error) return win.alert(T.failed);
+                load();
+              } }),
+              h('button', { class: 'btn line small', type: 'button', text: T.nrReject, onclick: async () => {
+                const { error } = await sb.from('name_requests').update({ status: 'rejected' }).eq('id', r.id);
+                if (error) return win.alert(T.failed);
+                load();
+              } })))), '-')) : null,
           h('p', { class: 'note pnote', text: T.accountsNote }),
           section(T.tabAccounts, table([T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows, '-')),
           h('div', { class: 'pforms' }, personForm)]

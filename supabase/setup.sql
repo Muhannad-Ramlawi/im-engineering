@@ -2271,6 +2271,93 @@ exception when others then
 end $$;
 
 
+-- 4m. Display name change requests --------------------------------------------------
+-- Anyone signed in can ask for a new display name in Settings; it changes only when the
+-- admin approves it in Accounts.
+create table if not exists public.name_requests (
+  id          uuid primary key default gen_random_uuid(),
+  email       text not null default lower(auth.jwt() ->> 'email'),
+  old_name    text,
+  new_name    text not null check (length(trim(new_name)) between 2 and 80),
+  status      text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  decided_by  text,
+  decided_at  timestamptz,
+  created_at  timestamptz not null default now()
+);
+create index if not exists name_requests_email_idx on public.name_requests (email, created_at desc);
+create unique index if not exists name_requests_one_pending on public.name_requests (email) where status = 'pending';
+
+create or replace function public.name_request_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare me text := lower(auth.jwt() ->> 'email');
+begin
+  if tg_op = 'INSERT' then
+    if not exists (select 1 from public.my_access()) then raise exception 'not allowed'; end if;
+    new.email := me; new.new_name := trim(new.new_name); new.status := 'pending';
+    new.decided_by := null; new.decided_at := null; new.created_at := now();
+    new.old_name := (select full_name from public.portal_access where email = me);
+    return new;
+  end if;
+  new.email := old.email; new.old_name := old.old_name; new.new_name := old.new_name; new.created_at := old.created_at;
+  if old.status <> 'pending' then raise exception 'already decided'; end if;
+  if public.is_admin() and new.status in ('approved', 'rejected') then
+    new.decided_by := me; new.decided_at := now();
+    if new.status = 'approved' then
+      update public.portal_access set full_name = new.new_name where email = new.email;
+    end if;
+  elsif old.email = me and new.status = 'cancelled' then
+    new.decided_by := me; new.decided_at := now();
+  else
+    raise exception 'not allowed';
+  end if;
+  return new;
+end $$;
+drop trigger if exists name_requests_check on public.name_requests;
+create trigger name_requests_check before insert or update on public.name_requests for each row execute function public.name_request_check();
+
+alter table public.name_requests enable row level security;
+revoke all on public.name_requests from anon;
+grant select, insert, update on public.name_requests to authenticated;
+drop policy if exists name_requests_read on public.name_requests;
+drop policy if exists name_requests_add on public.name_requests;
+drop policy if exists name_requests_change on public.name_requests;
+create policy name_requests_read on public.name_requests for select to authenticated
+  using (public.is_admin() or email = lower(auth.jwt() ->> 'email'));
+create policy name_requests_add on public.name_requests for insert to authenticated
+  with check (email = lower(auth.jwt() ->> 'email'));
+create policy name_requests_change on public.name_requests for update to authenticated
+  using (public.is_admin() or email = lower(auth.jwt() ->> 'email'))
+  with check (public.is_admin() or email = lower(auth.jwt() ->> 'email'));
+
+create or replace function public.name_request_alert()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform set_config('portal.noemail', 'off', true);
+  perform set_config('portal.cid', '', true);
+  if tg_op = 'INSERT' then
+    perform set_config('portal.sec', 'accounts', true);
+    perform public.portal_email((select array_agg(email) from public.portal_access where role = 'admin' and active),
+      'Name change request', new.email || ' asked to change their display name. You can approve it in Accounts.',
+      coalesce(new.old_name, '-') || ' → ' || new.new_name);
+  elsif new.status in ('approved', 'rejected') and old.status = 'pending' then
+    perform set_config('portal.sec', 'settings', true);
+    perform public.portal_email(array[new.email],
+      case when new.status = 'approved' then 'Your new display name is approved' else 'Your display name request was not approved' end,
+      case when new.status = 'approved' then 'The admin approved your new display name.' else 'The admin did not approve your new display name.' end,
+      new.new_name);
+  end if;
+  return null;
+exception when others then
+  raise warning 'name request alert skipped: %', sqlerrm;
+  return null;
+end $$;
+drop trigger if exists name_requests_alert on public.name_requests;
+create trigger name_requests_alert after insert or update on public.name_requests for each row execute function public.name_request_alert();
+revoke all on function public.name_request_check(), public.name_request_alert() from public, anon, authenticated;
+
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 
