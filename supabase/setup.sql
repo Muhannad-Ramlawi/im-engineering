@@ -1105,6 +1105,57 @@ revoke all on function public.portal_email(text[], text, text, text), public.cli
   public.team_emails(uuid), public.portal_alert() from public, anon, authenticated;
 
 
+-- 4f. Timeline, file versions, project cover photos and storage use ------------------
+-- Milestones: dated steps for a company or one of its projects. The client sees them;
+-- team members who may update work add, tick and change them.
+create table if not exists public.milestones (
+  id         uuid primary key default gen_random_uuid(),
+  client_id  uuid not null references public.clients(id) on delete cascade,
+  project_id uuid,
+  title      text not null check (length(trim(title)) between 1 and 200),
+  due_date   date,
+  done_on    date,
+  created_at timestamptz not null default now(),
+  foreign key (project_id, client_id) references public.projects (id, client_id) on delete set null (project_id)
+);
+create index if not exists milestones_client_idx on public.milestones (client_id, due_date);
+alter table public.milestones enable row level security;
+revoke all on public.milestones from anon;
+grant select, insert, update, delete on public.milestones to authenticated;
+drop policy if exists milestones_read on public.milestones;
+drop policy if exists milestones_write on public.milestones;
+create policy milestones_read on public.milestones for select to authenticated
+  using (public.staff_can(client_id::text, 'view') or client_id = public.my_client_id());
+create policy milestones_write on public.milestones for all to authenticated
+  using (public.staff_can(client_id::text, 'work')) with check (public.staff_can(client_id::text, 'work'));
+
+-- A new version of a file points the old one at it, so lists show the latest and keep the rest.
+-- Removing the newest version makes the one before it current again.
+alter table public.documents add column if not exists replaced_by uuid references public.documents (id) on delete set null;
+create index if not exists documents_replaced_idx on public.documents (replaced_by);
+
+-- A cover photo for each project, in clients/<company id>/projects/ in the portal bucket.
+alter table public.projects add column if not exists cover_path text;
+drop policy if exists portal_files_projects on storage.objects;
+create policy portal_files_projects on storage.objects for all to authenticated
+  using (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'projects'
+         and public.staff_can((storage.foldername(name))[2], 'work'))
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'projects'
+         and public.staff_can((storage.foldername(name))[2], 'work'));
+
+-- For the admin's Settings tab: how much of the free plan's file storage and database is used.
+create or replace function public.portal_storage_used()
+returns table (files_bytes bigint, db_bytes bigint)
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select sum((o.metadata ->> 'size')::bigint) from storage.objects o where o.bucket_id = 'portal'), 0)::bigint,
+         pg_catalog.pg_database_size(pg_catalog.current_database())::bigint
+  where public.is_admin()
+$$;
+revoke all on function public.portal_storage_used() from public, anon;
+grant execute on function public.portal_storage_used() to authenticated;
+
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

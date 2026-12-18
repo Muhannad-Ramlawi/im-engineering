@@ -1,2 +1,2 @@
-// Same app worker for the Arabic portal (v22).
+// Same app worker for the Arabic portal (v23).
 importScripts('../../portal/sw.js');

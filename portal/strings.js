@@ -150,7 +150,37 @@ export const STR = {
     pushNone: 'This browser does not support notifications. You will still see everything new here.',
     tabEnquiries: 'Enquiries', enqTitle: 'Website enquiries', enqLead: 'Messages sent from the Contact page. They are also emailed to info@imengineering.net.',
     enqEmpty: 'No enquiries yet.', colReceived: 'Received', colFrom: 'From', colMessage: 'Message', colService: 'Service', colNote: 'Your note',
-    enqStatus: { new: 'New', contacted: 'Contacted', quoted: 'Quoted', won: 'Won', lost: 'Lost' }
+    enqStatus: { new: 'New', contacted: 'Contacted', quoted: 'Quoted', won: 'Won', lost: 'Lost' },
+    msTitle: 'Project timeline', msProgress: 'Milestones done', msNext: 'Next milestone', msAllDone: 'All milestones are done.',
+    msEmpty: 'No milestones yet. Add the main steps of the job with their dates.', msAdd: 'Add a milestone', msName: 'Milestone',
+    msDue: 'Due', msDoneOn: 'Done on', msNoDate: 'No date set', msLate: 'Late', msDone: 'Done', msUndo: 'Not done yet', msMarkDone: 'Mark done',
+    stTitle: 'Statement of account', stOpen: 'Statement of account', stPrint: 'Print or save as PDF', stBack: 'Back',
+    stAsOf: 'As of', stInvoice: 'Invoice', stPayment: 'Payment', stForInvoice: 'for invoice', stDetails: 'Details',
+    stInvoiced: 'Invoiced', stPaid: 'Paid', stBalance: 'Balance', stCurrency: 'Currency', stOverdue: 'Overdue invoices',
+    verRev: 'Rev', verOlder: 'Earlier versions', verOlderTitle: 'Earlier versions', verNew: 'New version',
+    verNewLead: 'Upload a new version of', verFile: 'New file', verNote: 'What changed (optional)',
+    coverAdd: 'Cover photo (optional)', coverChange: 'Change the cover photo', coverHint: 'A site or building photo shown at the top of the project.',
+    tourSkip: 'Skip', tourBack: 'Back', tourNext: 'Next', tourDone: 'Start',
+    tourTitle: 'Welcome tour', tourLead: 'A short guide to each tab of the portal.', tourAgain: 'Show the tour again',
+    tourClient: [
+      ['Welcome to the IM Engineering Portal,', 'This is where you follow your project with us. Here is a quick look at each tab.'],
+      ['Dashboard', 'Overall progress, the project timeline with its milestones, and a summary of fees and payments.'],
+      ['Work and payments', 'Each piece of work with its progress, plus your invoices and payments. Open the Statement of account to print or save it.'],
+      ['Site updates and Submittals', 'Photos and notes from site, and drawings or materials sent for your approval. You can answer each submittal there.'],
+      ['Data requests', 'When we need information from you, it shows here. Upload the files or write your answer under each request.'],
+      ['Contract and Files', 'Your contract, reports and other files. Comment on any file to reach our team.'],
+      ['Requests for new work', 'Ask us for new work any time, and follow our answer here.'],
+      ['Notifications and Settings', 'The bell shows what is new. In Settings you choose email alerts, phone notifications and Biometric Sign-in.']],
+    tourTeam: [
+      ['Welcome to the IM Engineering Portal,', 'This is where we run our work with each company. Here is a quick look around.'],
+      ['Dashboard', 'Every company you work on, with the progress of its work and anything waiting for you.'],
+      ['Clients', 'Pick a company to open its page. The tabs there cover the overview and timeline, work and money, site updates, submittals, data requests, files and job requests.'],
+      ['Timeline and files', 'Add milestones on the Overview tab and tick them when done. Use New version on a file to replace it and keep the earlier ones.'],
+      ['Notifications and Settings', 'The bell shows what is new. In Settings you choose email alerts, phone notifications and Biometric Sign-in.']],
+    tourAdmin: [
+      ['Money, Enquiries and Accounts', 'Money shows what every company owes. Enquiries collects the website Contact form. Accounts is where you add companies, people and sign-in accounts.']],
+    storeTitle: 'Free plan storage', storeLead: 'How much of the free Supabase plan the portal uses. Pictures are made smaller before upload to save space.',
+    storeFiles: 'Files and photos', storeDb: 'Database'
   },
   ar: {
     notReady: 'بوابة IM Engineering قيد الإعداد. من فضلك عد لاحقًا، أو راسلنا على info@imengineering.net.',
@@ -302,6 +332,36 @@ export const STR = {
     pushNone: 'هذا المتصفح لا يدعم الإشعارات. سترى كل جديد هنا.',
     tabEnquiries: 'الاستفسارات', enqTitle: 'استفسارات الموقع', enqLead: 'الرسائل المرسلة من صفحة التواصل. تصل أيضًا بالبريد إلى info@imengineering.net.',
     enqEmpty: 'لا توجد استفسارات بعد.', colReceived: 'تاريخ الاستلام', colFrom: 'المرسل', colMessage: 'الرسالة', colService: 'الخدمة', colNote: 'ملاحظتك',
-    enqStatus: { new: 'جديد', contacted: 'تم التواصل', quoted: 'تم إرسال عرض', won: 'تم التعاقد', lost: 'لم يتم' }
+    enqStatus: { new: 'جديد', contacted: 'تم التواصل', quoted: 'تم إرسال عرض', won: 'تم التعاقد', lost: 'لم يتم' },
+    msTitle: 'الجدول الزمني للمشروع', msProgress: 'المراحل المنجزة', msNext: 'المرحلة التالية', msAllDone: 'تم إنجاز كل المراحل.',
+    msEmpty: 'لا توجد مراحل بعد. أضف الخطوات الرئيسية للعمل مع تواريخها.', msAdd: 'إضافة مرحلة', msName: 'المرحلة',
+    msDue: 'الموعد', msDoneOn: 'تاريخ الإنجاز', msNoDate: 'بدون تاريخ', msLate: 'متأخرة', msDone: 'منجزة', msUndo: 'لم تُنجز بعد', msMarkDone: 'تم الإنجاز',
+    stTitle: 'كشف الحساب', stOpen: 'كشف الحساب', stPrint: 'طباعة أو حفظ PDF', stBack: 'رجوع',
+    stAsOf: 'حتى تاريخ', stInvoice: 'فاتورة', stPayment: 'دفعة', stForInvoice: 'عن الفاتورة', stDetails: 'البيان',
+    stInvoiced: 'المفوتر', stPaid: 'المدفوع', stBalance: 'الرصيد', stCurrency: 'العملة', stOverdue: 'فواتير متأخرة السداد',
+    verRev: 'إصدار', verOlder: 'الإصدارات السابقة', verOlderTitle: 'الإصدارات السابقة', verNew: 'إصدار جديد',
+    verNewLead: 'رفع إصدار جديد من', verFile: 'الملف الجديد', verNote: 'ما الذي تغيّر (اختياري)',
+    coverAdd: 'صورة الغلاف (اختياري)', coverChange: 'تغيير صورة الغلاف', coverHint: 'صورة للموقع أو المبنى تظهر أعلى صفحة المشروع.',
+    tourSkip: 'تخطي', tourBack: 'السابق', tourNext: 'التالي', tourDone: 'ابدأ',
+    tourTitle: 'جولة تعريفية', tourLead: 'دليل قصير لكل تبويب في البوابة.', tourAgain: 'عرض الجولة مرة أخرى',
+    tourClient: [
+      ['أهلًا بك في بوابة IM Engineering يا', 'هنا تتابع مشروعك معنا. إليك نظرة سريعة على كل تبويب.'],
+      ['لوحة المتابعة', 'نسبة الإنجاز الكلية، والجدول الزمني للمشروع بمراحله، وملخص الأتعاب والمدفوعات.'],
+      ['الأعمال والمدفوعات', 'كل عمل ونسبة إنجازه، مع فواتيرك ومدفوعاتك. افتح كشف الحساب لطباعته أو حفظه.'],
+      ['تحديثات الموقع والتقديمات', 'صور وملاحظات من الموقع، والمخططات أو المواد المرسلة لاعتمادك. يمكنك الرد على كل تقديم هناك.'],
+      ['طلبات البيانات', 'عندما نحتاج منك معلومات تظهر هنا. ارفع الملفات أو اكتب ردك تحت كل طلب.'],
+      ['العقد والملفات', 'عقدك والتقارير والملفات الأخرى. علّق على أي ملف للتواصل مع فريقنا.'],
+      ['طلبات أعمال جديدة', 'اطلب منا عملًا جديدًا في أي وقت وتابع ردنا هنا.'],
+      ['الإشعارات والإعدادات', 'الجرس يعرض كل جديد. ومن الإعدادات تختار رسائل البريد وإشعارات الهاتف والدخول البيومتري.']],
+    tourTeam: [
+      ['أهلًا بك في بوابة IM Engineering يا', 'هنا ندير أعمالنا مع كل شركة. إليك جولة سريعة.'],
+      ['لوحة المتابعة', 'كل شركة تعمل عليها مع نسبة إنجاز أعمالها وما ينتظرك.'],
+      ['العملاء', 'اختر شركة لفتح صفحتها. تبويباتها تشمل النظرة العامة والجدول الزمني، والأعمال والمالية، وتحديثات الموقع، والتقديمات، وطلبات البيانات، والملفات، وطلبات الأعمال.'],
+      ['الجدول الزمني والملفات', 'أضف المراحل من تبويب النظرة العامة وعلّمها عند إنجازها. استخدم «إصدار جديد» على أي ملف لاستبداله مع الاحتفاظ بالإصدارات السابقة.'],
+      ['الإشعارات والإعدادات', 'الجرس يعرض كل جديد. ومن الإعدادات تختار رسائل البريد وإشعارات الهاتف والدخول البيومتري.']],
+    tourAdmin: [
+      ['المالية والاستفسارات والحسابات', 'تبويب المالية يعرض المستحق على كل شركة. والاستفسارات تجمع رسائل نموذج التواصل في الموقع. ومن الحسابات تضيف الشركات والأشخاص وحسابات الدخول.']],
+    storeTitle: 'مساحة الخطة المجانية', storeLead: 'كم تستخدم البوابة من خطة Supabase المجانية. تُصغَّر الصور قبل رفعها لتوفير المساحة.',
+    storeFiles: 'الملفات والصور', storeDb: 'قاعدة البيانات'
   }
 };

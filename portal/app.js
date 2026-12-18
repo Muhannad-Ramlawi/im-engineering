@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=25';
+import { STR } from './strings.js?v=26';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -31,7 +31,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof win.Node ? c : String(c));
     return el;
   };
-  const clear = el => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+  // clear(el).append(...) empties el, then adds the parts, skipping empty ones (never prints "null")
+  const clear = el => {
+    while (el.firstChild) el.removeChild(el.firstChild);
+    return { append: (...kids) => { for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c); } };
+  };
   const fmtNum = n => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(n) || 0);
   const curLabel = c => (AR && c === 'EGP' ? 'ج.م' : AR && c === 'SAR' ? 'ر.س' : c);
   const money = (n, c = 'EGP') => `${fmtNum(n)} ${curLabel(c)}`;
@@ -487,6 +491,61 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       } }, field(T.newPass, p1), field(T.newPass2, p2), btn, note));
   }
 
+  // --- welcome tour: a few short cards on someone's first sign-in on a device -----------
+  const tourKey = me => `im-portal-tour:${me.email}`;
+  function showTour(me) {
+    const steps = me.role === 'client' ? T.tourClient : me.role === 'admin' ? [...T.tourTeam, ...T.tourAdmin] : T.tourTeam;
+    const old = doc.querySelector('.ptour');
+    if (old) old.remove();
+    let i = 0;
+    const done = () => { try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ } wrap.remove(); doc.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') done(); };
+    const card = h('div', { class: 'ptourcard', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ptourtitle' });
+    const wrap = h('div', { class: 'ptour pnoprint', onclick: e => { if (e.target === wrap) done(); } }, card);
+    const draw = () => {
+      const [title, text] = steps[i];
+      const last = i === steps.length - 1;
+      clear(card).append(
+        h('span', { class: 'kicker', text: `${i + 1} / ${steps.length}` }),
+        h('h2', { id: 'ptourtitle', text: i === 0 ? `${title} ${firstName(me)}` : title }),
+        h('p', { text }),
+        h('div', { class: 'ptourdots', 'aria-hidden': 'true' }, steps.map((_, k) => h('i', { class: k === i ? 'on' : null }))),
+        h('div', { class: 'ptourbtns' },
+          h('button', { class: 'linkbtn', type: 'button', text: T.tourSkip, onclick: done }),
+          h('span', null,
+            i ? h('button', { class: 'btn line small', type: 'button', text: T.tourBack, onclick: () => { i--; draw(); } }) : null,
+            h('button', { class: 'btn red small', type: 'button', text: last ? T.tourDone : T.tourNext, onclick: () => { if (last) done(); else { i++; draw(); } } }))));
+      const b = card.querySelector('.btn.red');
+      if (b) b.focus();
+    };
+    doc.addEventListener('keydown', onKey);
+    doc.body.append(wrap);
+    draw();
+  }
+  function maybeTour(me) {
+    let seen = false;
+    try { seen = !!win.localStorage.getItem(tourKey(me)); } catch (e) { seen = true; }
+    if (!seen) win.setTimeout(() => showTour(me), 600);
+  }
+
+  // the admin's view of how much of the free plan is in use
+  function storageBlock() {
+    const wrap = h('div', { class: 'psetblock', hidden: true });
+    sb.rpc('portal_storage_used').then(({ data, error }) => {
+      const r = Array.isArray(data) ? data[0] : data;
+      if (error || !r) return;
+      const line = (label, used, cap) => {
+        const p = Math.min(100, Math.round((Number(used) / cap) * 100));
+        return h('div', { class: 'pstore' }, h('div', { class: 'pdline' }, h('span', { text: label }),
+          h('b', { dir: 'ltr', text: `${fmtSize(Number(used) || 1)} / ${fmtSize(cap)} · ${p}%` })), barLine(p));
+      };
+      wrap.append(h('h3', { text: T.storeTitle }), h('p', { class: 'note', text: T.storeLead }),
+        line(T.storeFiles, r.files_bytes, 1024 * 1024 * 1024), line(T.storeDb, r.db_bytes, 500 * 1024 * 1024));
+      wrap.hidden = false;
+    }, () => {});
+    return wrap;
+  }
+
   async function tabSettings(panel, me) {
     const emailNote = h('p', { class: 'pmsg' });
     const box = h('input', { type: 'checkbox', name: 'email_alerts', disabled: true });
@@ -521,7 +580,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
         h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
       h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart),
-      passBlock()));
+      passBlock(),
+      h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
+        h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
+      me.role === 'admin' ? storageBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
     box.disabled = !!(r && r.error);
@@ -647,8 +709,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       by(sb.from('data_requests').select('*')).order('created_at', { ascending: false }),
       by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false }),
       by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
-    const pr = await by(sb.from('projects').select('*')).order('created_at', { ascending: true });
-    return { work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
+    const [pr, ms] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
+      by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })]);
+    return { milestones: (ms && !ms.error && ms.data) || [], work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
       comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [],
       updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [],
       projects: (pr && !pr.error && pr.data) || [] };
@@ -683,7 +746,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const ids = new Set(invoices.map(i => i.id));
     return Object.assign({}, data, { work: data.work.filter(mine), invoices, payments: data.payments.filter(x => ids.has(x.invoice_id)),
       docs: data.docs.filter(mine), requests: data.requests.filter(mine), dataRequests: data.dataRequests.filter(mine),
-      updates: data.updates.filter(mine), submittals: data.submittals.filter(mine) });
+      updates: data.updates.filter(mine), submittals: data.submittals.filter(mine), milestones: data.milestones.filter(mine) });
   }
   function projPicker(key, onchange) {
     if (!PROJ.list.length) return null;
@@ -695,11 +758,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   function projectsSection(cid, canEdit, reload) {
     const rows = PROJ.list.map(p => {
       const row = h('tr', null,
-        h('td', null, h('b', { text: p.name }), p.name_ar ? h('small', { dir: 'rtl', text: p.name_ar }) : null),
+        h('td', null, p.cover_path ? signedImg(p.cover_path, 'pcoverthumb', projName(p)) : null,
+          h('b', { text: p.name }), p.name_ar ? h('small', { dir: 'rtl', text: p.name_ar }) : null),
         h('td', { text: p.location || '-' }),
         h('td', null, pill(p.status === 'active' ? 'in_progress' : p.status === 'completed' ? 'approved' : 'on_hold', T.projStatus[p.status])),
         canEdit ? h('td', { class: 'acts' }, editBtn(() => inlineEdit(row, 4, projFields(p), async (f, note) => {
           if (!val(f, 'name')) return msg(note, T.required);
+          const cover = f.elements.cover && f.elements.cover.files[0];
+          if (cover) { msg(note, T.uploading, true); const err = await saveCover(p, cover); if (err) return msg(note, err); }
           await saveEdit('projects', p.id, projRecord(f), note, reload);
         })), h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
           if (!win.confirm(T.projConfirmRemove)) return;
@@ -714,8 +780,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         table([T.projName, T.projLocation, T.colStatus, canEdit ? '' : null].filter(x => x !== null), rows, T.projEmpty),
         canEdit ? simpleForm(T.projAdd, projFields({}), async (f, note) => {
           if (!val(f, 'name')) return msg(note, T.required);
-          const { error } = await sb.from('projects').insert(Object.assign({ client_id: cid }, projRecord(f)));
-          if (error) return msg(note, T.failed);
+          const { data: made, error } = await sb.from('projects').insert(Object.assign({ client_id: cid }, projRecord(f))).select('*').single();
+          if (error || !made) return msg(note, T.failed);
+          const cover = f.elements.cover && f.elements.cover.files[0];
+          if (cover) { msg(note, T.uploading, true); const err = await saveCover(made, cover); if (err) { msg(note, err); return false; } }
           reload(); return true;
         }) : null));
   }
@@ -723,8 +791,29 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     field(T.projName, h('input', { name: 'name', required: true, maxlength: '200', value: p.name || '' })),
     field(T.projNameAr, h('input', { name: 'name_ar', dir: 'rtl', maxlength: '200', value: p.name_ar || '' })),
     field(T.projLocation, h('input', { name: 'location', maxlength: '200', value: p.location || '' })),
-    field(T.colStatus, select('status', ['active', 'on_hold', 'completed'].map(k => [k, T.projStatus[k]]), p.status || 'active'))
+    field(T.colStatus, select('status', ['active', 'on_hold', 'completed'].map(k => [k, T.projStatus[k]]), p.status || 'active')),
+    field(p.cover_path ? T.coverChange : T.coverAdd, h('input', { type: 'file', name: 'cover', accept: 'image/*' }), T.coverHint)
   ];
+  // a project's cover photo, made lighter first; returns an error text or null
+  async function saveCover(p, f) {
+    if (!PHOTO_TYPES.test(f.type || '') && !/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name || '')) return T.updPhotoBad;
+    const blob = await shrinkPhoto(f, 1920, 0.82);
+    const path = `clients/${p.client_id}/projects/${p.id}-${Date.now()}.jpg`;
+    const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (up.error) return T.failed;
+    const { error } = await sb.from('projects').update({ cover_path: path }).eq('id', p.id);
+    if (error) { await sb.storage.from(BUCKET).remove([path]); return T.failed; }
+    if (p.cover_path) await sb.storage.from(BUCKET).remove([p.cover_path]);
+    return null;
+  }
+  // the banner at the top of a company page: the project's cover photo with the names over it
+  function coverBanner(company, logoPath) {
+    const p = projById(PROJ.cur) || (PROJ.list.length === 1 ? PROJ.list[0] : null);
+    if (!p || !p.cover_path) return null;
+    return h('div', { class: 'pcover pnoprint' }, signedImg(p.cover_path, 'pcoverimg', projName(p)),
+      h('div', { class: 'pcovertext' }, logoImg(logoPath, company),
+        h('div', null, h('span', { text: company }), h('b', { text: projName(p) }), p.location ? h('small', { text: p.location }) : null)));
+  }
   const projRecord = f => ({ name: val(f, 'name'), name_ar: val(f, 'name_ar') || null, location: val(f, 'location') || null, status: val(f, 'status') });
 
   async function download(d, btn) {
@@ -745,6 +834,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return img;
   }
 
+  function signedImg(path, cls, alt) {
+    const img = logoImg(path, alt);
+    if (img) img.className = cls;
+    return img;
+  }
+
   // admin only: store a company logo and point the company at it; returns an error text or null
   const LOGO_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
   async function saveLogo(clientId, f, oldPath) {
@@ -760,11 +855,131 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   // a heading that only shows on paper, and the button that prints
-  const printHead = (company, logoPath) => h('div', { class: 'pprinthead' },
+  const printHead = (company, logoPath, heading) => h('div', { class: 'pprinthead' },
     h('div', { class: 'pplogos' }, siteLogo() ? h('img', { src: siteLogo(), alt: 'IM Engineering' }) : null, logoImg(logoPath, company)),
-    h('div', null, h('b', { text: T.summaryTitle }), company ? h('span', { text: company }) : null,
+    h('div', null, h('b', { text: heading || T.summaryTitle }), company ? h('span', { text: company }) : null,
       h('small', { text: `${T.printedOn} ${fmtDate(new Date().toISOString())}` })));
   const printBtn = () => h('button', { class: 'btn line small pnoprint', type: 'button', text: T.printSummary, onclick: () => win.print() });
+
+  // --- project timeline: dated milestones with a progress bar --------------------------
+  const msState = m => (m.done_on ? 'done' : m.due_date && m.due_date < today() ? 'late' : 'next');
+  function timelineSection(data, canEdit, cid, reload) {
+    const list = data.milestones || [];
+    if (!list.length && !canEdit) return null;
+    const done = list.filter(m => m.done_on).length;
+    const p = list.length ? Math.round((done / list.length) * 100) : 0;
+    const nextOne = list.find(m => !m.done_on);
+    const toggle = async (m, b) => {
+      b.disabled = true;
+      const { error } = await sb.from('milestones').update({ done_on: m.done_on ? null : today() }).eq('id', m.id);
+      if (error) { b.disabled = false; return win.alert(T.failed); }
+      reload();
+    };
+    const items = list.map(m => {
+      const st = msState(m);
+      const li = h('li', { class: `pms ${st}` },
+        h('span', { class: 'pmsdot', 'aria-hidden': 'true' }),
+        h('div', { class: 'pmsbody' },
+          h('div', { class: 'pmshead' }, h('b', { text: m.title }), projTag(m.project_id)),
+          h('small', { text: st === 'done' ? `${T.msDoneOn} ${fmtDate(m.done_on)}` : m.due_date ? `${T.msDue} ${fmtDate(m.due_date)}` : T.msNoDate }),
+          st === 'late' ? pill('overdue', T.msLate) : st === 'done' ? pill('approved', T.msDone) : null),
+        canEdit ? h('div', { class: 'acts pnoprint' },
+          h('button', { class: 'btn line small', type: 'button', text: m.done_on ? T.msUndo : T.msMarkDone, onclick: e => toggle(m, e.currentTarget) }),
+          editBtn(() => msEdit(li, m)),
+          h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
+            if (!win.confirm(T.confirmRemove)) return;
+            const { error } = await sb.from('milestones').delete().eq('id', m.id);
+            if (error) return win.alert(T.failed);
+            reload();
+          } })) : null);
+      return li;
+    });
+    const msEdit = (li, m) => {
+      const before = [...li.childNodes];
+      const note = h('small', { class: 'pmsg' });
+      const f = h('form', { class: 'pform pinline', novalidate: true }, h('div', { class: 'pinlinegrid' }, msFields(m)),
+        h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
+          h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => clear(li).append(...before) }), note));
+      f.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!val(f, 'title')) return msg(note, T.required);
+        await saveEdit('milestones', m.id, msRecord(f), note, reload);
+      });
+      clear(li).append(f);
+    };
+    return h('section', { class: 'psec' },
+      h('h2', { text: T.msTitle }),
+      list.length ? h('div', { class: 'pmsprog' },
+        h('div', { class: 'pdline' }, h('span', { class: 'plabel', text: T.msProgress }),
+          h('b', { dir: 'ltr', text: `${done} / ${list.length} · ${p}%` })),
+        barLine(p, true),
+        nextOne ? h('p', { class: 'note', text: `${T.msNext}: ${nextOne.title}${nextOne.due_date ? ` · ${fmtDate(nextOne.due_date)}` : ''}` }) : h('p', { class: 'note', text: T.msAllDone })) : null,
+      h('div', { class: canEdit ? 'pgrid' : null },
+        list.length ? h('ol', { class: 'pmslist' }, items) : h('p', { class: 'pempty', text: T.msEmpty }),
+        canEdit ? simpleForm(T.msAdd, msFields({}), async (f, note) => {
+          if (!val(f, 'title')) return msg(note, T.required);
+          const { error } = await sb.from('milestones').insert(Object.assign({ client_id: cid }, msRecord(f)));
+          if (error) return msg(note, T.failed);
+          reload(); return true;
+        }) : null));
+  }
+  const msFields = m => [
+    field(T.msName, h('input', { name: 'title', required: true, maxlength: '200', value: m.title || '' })),
+    field(T.msDue, h('input', { type: 'date', name: 'due_date', value: m.due_date || '' })),
+    m.id ? field(T.msDoneOn, h('input', { type: 'date', name: 'done_on', value: m.done_on || '' })) : null,
+    projField(m.id ? (m.project_id || '') : undefined)
+  ];
+  const msRecord = f => Object.assign({ title: val(f, 'title'), due_date: val(f, 'due_date') || null },
+    f.elements.done_on ? { done_on: val(f, 'done_on') || null } : {}, projRec(f));
+
+  // --- statement of account: invoices and payments in date order with a running balance ----
+  // One table per currency. Cancelled invoices are left out. Opens in place of the tab, ready to print.
+  function statementView(panelEl, data, company, logoPath, back) {
+    const live = data.invoices.filter(i => !i.cancelled);
+    const curOf = i => i.currency || 'EGP';
+    const invById = new Map(data.invoices.map(i => [i.id, i]));
+    const currencies = [...new Set(live.map(curOf))];
+    const blocks = currencies.map(c => {
+      const lines = [];
+      live.filter(i => curOf(i) === c).forEach(i => lines.push({ d: i.issue_date, k: 0, inv: i, amt: Number(i.amount) }));
+      data.payments.filter(pm => { const i = invById.get(pm.invoice_id); return i && !i.cancelled && curOf(i) === c; })
+        .forEach(pm => lines.push({ d: pm.paid_on, k: 1, pay: pm, inv: invById.get(pm.invoice_id), amt: Number(pm.amount) }));
+      lines.sort((a, b) => String(a.d).localeCompare(String(b.d)) || a.k - b.k);
+      let bal = 0, inSum = 0, paySum = 0;
+      const rows = lines.map(l => {
+        if (l.k === 0) { bal += l.amt; inSum += l.amt; } else { bal -= l.amt; paySum += l.amt; }
+        const desc = l.k === 0
+          ? `${T.stInvoice} ${l.inv.invoice_no}${l.inv.description ? ` · ${l.inv.description}` : ''}${l.inv.due_date ? ` (${T.colDue} ${fmtDate(l.inv.due_date)})` : ''}`
+          : `${T.stPayment} · ${T.stForInvoice} ${l.inv.invoice_no}${l.pay.method ? ` · ${l.pay.method}` : ''}${l.pay.reference ? ` · ${l.pay.reference}` : ''}`;
+        return h('tr', null, h('td', { text: fmtDate(l.d) }), h('td', { text: desc }),
+          h('td', { class: 'num', dir: 'ltr', text: l.k === 0 ? fmtNum(l.amt) : '' }),
+          h('td', { class: 'num', dir: 'ltr', text: l.k === 1 ? fmtNum(l.amt) : '' }),
+          h('td', { class: 'num', dir: 'ltr', text: fmtNum(bal) }));
+      });
+      const overdue = live.filter(i => curOf(i) === c).filter(i => {
+        const paid = data.payments.filter(pm => pm.invoice_id === i.id).reduce((a, pm) => a + Number(pm.amount), 0);
+        return invoiceState(i, paid) === 'overdue';
+      });
+      return h('div', { class: 'pstmtblock' },
+        currencies.length > 1 ? h('h3', { text: `${T.stCurrency}: ${curLabel(c)}` }) : null,
+        table([T.colDate, T.stDetails, `${T.stInvoiced} (${curLabel(c)})`, `${T.stPaid} (${curLabel(c)})`, `${T.stBalance} (${curLabel(c)})`], rows, T.invEmpty),
+        h('div', { class: 'pstats pstmttotals' },
+          [[T.sumInvoiced, money(inSum, c)], [T.sumPaid, money(paySum, c)], [T.sumDue, money(bal, c), bal > 0.004]]
+            .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v })))),
+        overdue.length ? h('p', { class: 'pmsg err', text: `${T.stOverdue}: ${overdue.map(i => i.invoice_no).join(', ')}` }) : null);
+    });
+    const pname = projName(projById(PROJ.cur));
+    clear(panelEl).append(
+      printHead(pname ? `${company} · ${pname}` : company, logoPath, T.stTitle),
+      h('div', { class: 'ptitlebar pnoprint' }, h('h2', null, T.stTitle, h('small', { class: 'pprojname', text: pname ? `${company} · ${pname}` : company })),
+        h('div', { class: 'acts' },
+          h('button', { class: 'btn red small', type: 'button', text: T.stPrint, onclick: () => win.print() }),
+          h('button', { class: 'btn line small', type: 'button', text: T.stBack, onclick: back }))),
+      h('p', { class: 'note', text: `${T.stAsOf} ${fmtDate(today())}` }),
+      ...(currencies.length ? blocks : [h('p', { class: 'pempty', text: T.invEmpty })]));
+    win.scrollTo(0, 0);
+  }
+  const statementBtn = onclick => h('button', { class: 'btn line small pnoprint', type: 'button', text: T.stOpen, onclick });
 
   // progress for a set of work items: average of everything that is not on hold
   function progressOf(work) {
@@ -922,8 +1137,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // optional copy of an invoice (PDF or picture), kept in clients/<company>/invoices/
   const INV_TYPES = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
   const invFileOk = f => !!INV_TYPES[f.type] && f.size <= 20 * 1024 * 1024;
-  async function saveInvoiceFile(inv, f) {
-    if (!invFileOk(f)) return T.invFileBad;
+  async function saveInvoiceFile(inv, raw) {
+    if (!invFileOk(raw)) return T.invFileBad;
+    const f = await lighter(raw);
     const path = `clients/${inv.client_id}/invoices/${inv.id}-${Date.now()}.${INV_TYPES[f.type]}`;
     const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type, upsert: false });
     if (up.error) return T.failed;
@@ -1002,10 +1218,57 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     });
   }
 
+  // A file's earlier versions: each new version points the one before it at itself.
+  function olderVersions(d, docs) {
+    const prevOf = new Map();
+    docs.forEach(x => { if (x.replaced_by) prevOf.set(x.replaced_by, x); });
+    const out = [];
+    for (let x = prevOf.get(d.id); x && out.length < 50; x = prevOf.get(x.id)) out.push(x);
+    return out;
+  }
+  async function uploadNewVersion(d, f, text) {
+    const file = await lighter(f);
+    const path = (d.area === 'client' ? `clients/${d.client_id}/` : 'internal/') + `${Date.now()}-${safeName(file.name)}`;
+    const up = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+    if (up.error) return T.failed;
+    const ins = await sb.from('documents').insert({ area: d.area, client_id: d.client_id, title: d.title, category: d.category,
+      project_id: d.project_id || null, body: text || null, storage_path: path, file_name: file.name, size_bytes: file.size,
+      mime_type: file.type || null }).select('id').single();
+    if (ins.error || !ins.data) { await sb.storage.from(BUCKET).remove([path]); return T.failed; }
+    const { error } = await sb.from('documents').update({ replaced_by: ins.data.id }).eq('id', d.id);
+    if (error) { await sb.from('documents').delete().eq('id', ins.data.id); await sb.storage.from(BUCKET).remove([path]); return T.failed; }
+    return null;
+  }
   function docRows(docs, canDelete, reload, comments) {
-    return docs.flatMap(d => {
+    const ids = new Set(docs.map(x => x.id));
+    return docs.filter(d => !d.replaced_by || !ids.has(d.replaced_by)).flatMap(d => {
+      const older = olderVersions(d, docs);
       const dl = d.storage_path ? h('button', { class: 'btn red small', type: 'button', text: T.download }) : null;
       if (dl) dl.addEventListener('click', () => download(d, dl));
+      const oldBox = older.length ? h('div', { class: 'pversions' }, h('b', { text: T.verOlderTitle }),
+        h('ul', null, older.map((o, i) => {
+          const b = o.storage_path ? h('button', { class: 'btn line small', type: 'button', text: T.download }) : null;
+          if (b) b.addEventListener('click', () => download(o, b));
+          return h('li', null, h('span', null, h('b', { text: `${T.verRev} ${older.length - 1 - i}` }), ` · ${fmtDate(o.created_at)}`,
+            o.file_name ? h('small', { dir: 'ltr', text: o.file_name }) : null, o.body ? h('small', { text: o.body }) : null), b);
+        }))) : null;
+      const oldToggle = oldBox ? h('button', { class: 'linkbtn', type: 'button', 'aria-expanded': 'false',
+        text: `${T.verOlder} (${older.length})`, onclick: () => {
+          oldBox.hidden = !oldBox.hidden; oldToggle.setAttribute('aria-expanded', String(!oldBox.hidden));
+        } }) : null;
+      const newVer = canDelete && d.storage_path ? h('button', { class: 'btn line small', type: 'button', text: T.verNew, onclick: () => {
+        const fileIn = h('input', { type: 'file', name: 'file', required: true });
+        inlineEdit(row, 5, [h('p', { class: 'note', text: `${T.verNewLead} ${d.title}` }), field(T.verFile, fileIn, '50 MB'),
+          field(T.verNote, h('textarea', { name: 'body', rows: '2', maxlength: '8000' }))], async (f, note) => {
+          const file = fileIn.files[0];
+          if (!file) return msg(note, T.required);
+          if (file.size > MAX_FILE) return msg(note, T.fileTooBig);
+          msg(note, T.uploading, true);
+          const err = await uploadNewVersion(d, file, val(f, 'body'));
+          if (err) return msg(note, err);
+          reload();
+        });
+      } }) : null;
       const mine = comments ? comments.filter(c => c.document_id === d.id) : null;
       const box = mine ? commentBox(d, mine, reload) : null;
       const toggle = mine ? h('button', { class: 'linkbtn', type: 'button', 'aria-expanded': 'false',
@@ -1013,12 +1276,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           box.hidden = !box.hidden; toggle.setAttribute('aria-expanded', String(!box.hidden));
         } }) : null;
       const row = h('tr', null,
-        h('td', null, h('b', { text: d.title }), d.file_name ? h('small', { dir: 'ltr', text: d.file_name }) : null,
+        h('td', null, h('b', { text: d.title }), older.length ? h('span', { class: 'pill planned prev', text: `${T.verRev} ${older.length}` }) : null,
+          d.file_name ? h('small', { dir: 'ltr', text: d.file_name }) : null,
           d.body ? h('p', { class: 'pmsgtext', text: d.body }) : null, projTag(d.project_id)),
         h('td', { text: d.storage_path ? (T.cat[d.category] || d.category) : `${T.cat[d.category] || d.category} · ${T.noteOnly}` }),
         h('td', { text: fmtDate(d.created_at) }),
         h('td', { dir: 'ltr', text: fmtSize(d.size_bytes) }),
-        h('td', { class: 'acts' }, dl, toggle, canDelete ? editBtn(() => inlineEdit(row, 5, [
+        h('td', { class: 'acts' }, dl, toggle, oldToggle, newVer, canDelete ? editBtn(() => inlineEdit(row, 5, [
           field(T.colTitle, h('input', { name: 'title', required: true, maxlength: '200', value: d.title || '' })),
           field(T.colType, select('category', CATS.map(c => [c, T.cat[c]]), d.category)),
           field(T.postMsg, (() => { const t = h('textarea', { name: 'body', rows: '3', maxlength: '8000' }); t.value = d.body || ''; return t; })()),
@@ -1032,9 +1296,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           if (d.storage_path) await sb.storage.from(BUCKET).remove([d.storage_path]);
           reload();
         } }) : null));
-      if (!box) return [row];
-      box.hidden = true;
-      return [row, h('tr', { class: 'pcomrow' }, h('td', { colspan: '5' }, box))];
+      const extra = [];
+      if (oldBox) { oldBox.hidden = true; extra.push(h('tr', { class: 'pcomrow' }, h('td', { colspan: '5' }, oldBox))); }
+      if (box) { box.hidden = true; extra.push(h('tr', { class: 'pcomrow' }, h('td', { colspan: '5' }, box))); }
+      return [row, ...extra];
     });
   }
 
@@ -1137,7 +1402,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             if (error) { btn.disabled = false; return msg(note, T.failed); }
           }
           btn.disabled = true; msg(note, T.uploading, true);
-          for (const f of list) {
+          for (const raw of list) {
+            const f = await lighter(raw);
             const path = `clients/${r.client_id}/requests/${Date.now()}-${safeName(f.name)}`;
             const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
             if (up.error) { btn.disabled = false; return msg(note, T.failed); }
@@ -1292,22 +1558,36 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- site updates: dated notes with photos ----------------------------------
   // Photos are made smaller in the browser before upload, to keep within the free storage.
   const PHOTO_TYPES = /^image\/(jpeg|png|webp|heic|heif)$/;
-  function shrinkPhoto(f) {
+  function shrinkPhoto(f, max = 1600, quality = 0.8) {
     return new Promise(resolve => {
       const url = win.URL.createObjectURL(f);
       const img = new win.Image();
       img.onload = () => {
-        const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
         const c = doc.createElement('canvas');
         c.width = Math.max(1, Math.round(img.naturalWidth * scale));
         c.height = Math.max(1, Math.round(img.naturalHeight * scale));
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
         win.URL.revokeObjectURL(url);
-        c.toBlob(b => resolve(b || f), 'image/jpeg', 0.8);
+        c.toBlob(b => resolve(b || f), 'image/jpeg', quality);
       };
       img.onerror = () => { win.URL.revokeObjectURL(url); resolve(f); };
       img.src = url;
     });
+  }
+  // Any picture uploaded as a file is made lighter too (large side 2400 px, so drawings stay readable).
+  // PDFs and other files go up as they are. Small pictures are left alone.
+  async function lighter(f) {
+    if (!f || f.size < 300 * 1024) return f;
+    const isPic = PHOTO_TYPES.test(f.type || '') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name || '');
+    if (!isPic) return f;
+    const b = await shrinkPhoto(f, 2400, 0.85);
+    if (!b || b === f || b.size >= f.size) return f;
+    const name = (f.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+    try { return new win.File([b], name, { type: 'image/jpeg' }); } catch (e) { b.name = name; return b; }
   }
   function photoGrid(paths) {
     if (!paths || !paths.length) return null;
@@ -1390,7 +1670,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function uploadSubmittalFiles(cid, list, note) {
     const paths = [];
     for (let i = 0; i < list.length; i++) {
-      const f = list[i];
+      const f = await lighter(list[i]);
       const path = `clients/${cid}/submittals/${Date.now()}-${i + 1}-${safeName(f.name)}`;
       const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
       if (up.error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return null; }
@@ -1648,6 +1928,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let unread = 0;
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const panel = h('div', { class: 'ppanel' });
+    const coverSlot = h('div');
     const go = k => { current = k; sessionStorageSet('ct', k); draw(); };
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawBar(); } };
     bellGo = () => go('notes'); bellCount = setUnread;
@@ -1657,6 +1938,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
       drawBar();
+      clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
       if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
       const others = data.docs.filter(d => d.category !== 'contract' && !d.request_id);
@@ -1668,8 +1950,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           toReview ? h('div', { class: 'pdrnotice pnoprint' }, h('b', { text: `${T.sbWaiting}: ${toReview}` }),
             h('button', { class: 'btn red small', type: 'button', text: T.sbOpenTab, onclick: () => go('submittals') })) : null,
           h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
-            workDashboard(data.work), summary(data))]
+            workDashboard(data.work), summary(data)),
+          timelineSection(data, false, me.client_id, reloadClient)]
         : current === 'work' ? [
+          h('div', { class: 'ptitlebar pnoprint' }, h('span'), statementBtn(() => statementView(panel, data, company, logoPath, draw))),
           section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
           section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
           section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty))]
@@ -1688,8 +1972,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       ).filter(Boolean));
     };
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
-    clear(body).append(...[picker, tabBar, panel].filter(Boolean));
+    clear(body).append(...[picker, coverSlot, tabBar, panel].filter(Boolean));
     draw();
+    maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
 
@@ -1734,6 +2019,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), tabBar, panel)));
     drawTabs(); show();
+    maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
     if (isAdmin && current !== 'enquiries') {
       sb.from('quote_requests').select('id', { count: 'exact', head: true }).eq('status', 'new')
@@ -1797,7 +2083,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     file.addEventListener('change', () => { if (!title.value && file.files[0]) title.value = file.files[0].name.replace(/\.[^.]+$/, ''); });
     const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
       e.preventDefault();
-      const f = file.files[0];
+      const f = await lighter(file.files[0]);
       const text = body.value.trim();
       if (!title.value.trim() || (!f && !text)) return msg(note, T.pickPost);
       if (f && f.size > MAX_FILE) return msg(note, T.fileTooBig);
@@ -1846,7 +2132,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       setProjects(all.projects, `pp:${cid}`);
       let data = scopeData(all, PROJ.cur);
       const sub = h('div', { class: 'ppanel' });
-      const subs = [['overview', T.subOverview], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
+      const subs = [['overview', T.subOverview], ['projects', T.projTitle], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
         ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle]];
       let cur = sessionStorageGet('pcs') || 'overview';
       if (!subs.some(x => x[0] === cur)) cur = 'overview';
@@ -1860,9 +2146,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const head = h('div');
       const drawHead = () => {
         const pname = projName(projById(PROJ.cur));
-        clear(head).append(printHead(pname ? `${name} · ${pname}` : name, c.logo_path),
-          h('div', { class: 'ptitlebar' }, h('div', { class: 'pco' }, logoImg(c.logo_path, name),
-            h('h2', null, name, pname ? h('small', { class: 'pprojname', text: pname }) : null)), printBtn()));
+        const cover = coverBanner(name, c.logo_path);
+        clear(head).append(...[printHead(pname ? `${name} · ${pname}` : name, c.logo_path),
+          h('div', { class: 'ptitlebar' }, cover ? h('span') : h('div', { class: 'pco' }, logoImg(c.logo_path, name),
+            h('h2', null, name, pname ? h('small', { class: 'pprojname', text: pname }) : null)), printBtn()), cover].filter(Boolean));
       };
       const picker = projPicker(`pp:${cid}`, () => { data = scopeData(all, PROJ.cur); drawHead(); drawSub(); });
       const drawSub = () => {
@@ -1873,11 +2160,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           cur === 'overview' ? [
             workDashboard(data.work),
             can.money ? summary(data) : null,
-            projectsSection(cid, can.work, load),
+            timelineSection(data, can.work, cid, load),
             can.contacts ? h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
               table(contactHeads(true), contactRows(contacts, true, load), T.contactsEmpty),
               contactForm(cid, load))) : null]
+          : cur === 'projects' ? [projectsSection(cid, can.work, load)]
           : cur === 'work' ? [
+            can.money ? h('div', { class: 'ptitlebar pnoprint' }, h('span'), statementBtn(() => statementView(sub, data, name, c.logo_path, drawSub))) : null,
             section(T.workTitle, h('div', { class: 'pgrid' },
               table(workHeads(can.work, !can.money), workRows(data, can.work, load, !can.money), T.workEmpty), can.work ? workForm(cid, load, !can.money) : null)),
             can.money ? section(T.invTitle, h('div', { class: 'pgrid' },
@@ -1903,7 +2192,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               can.requests ? requestForm(cid, load) : null))]
         ).filter(Boolean));
       };
-      clear(body).append(head, picker, subBar, sub);
+      clear(body).append(...[head, picker, subBar, sub].filter(Boolean));
       drawHead(); drawSub();
     }
     load();
