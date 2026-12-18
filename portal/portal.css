@@ -332,3 +332,9 @@ td .pprojtag{display:table;margin:.25rem 0 0}
   .pstmttotals{grid-template-columns:repeat(3,minmax(0,1fr))!important}
   .pmslist::before{display:none}
 }
+
+/* Tab bars stay in view under the site header, and the chosen tab stands out */
+.ptabs:not(.psubtabs){position:sticky;top:var(--ptop,0px);z-index:15;background:#fff;scrollbar-width:none}
+.ptabs:not(.psubtabs) button[aria-selected=true]{background:var(--pink);border-radius:6px 6px 0 0}
+.psubtabs{position:sticky;top:calc(var(--ptop,0px) + var(--ptabh,0px) - 1px);z-index:14;background:#fff;padding-top:8px;margin-top:-4px;box-shadow:0 1px 0 var(--line);scrollbar-width:none}
+.ptabs::-webkit-scrollbar{display:none}

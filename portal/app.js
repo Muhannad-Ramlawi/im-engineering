@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=26';
+import { STR } from './strings.js?v=27';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -13,6 +13,31 @@ const REQ = ['new', 'accepted', 'in_progress', 'done', 'declined'];
 
 export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const doc = root.ownerDocument;
+  // Keep the tab bars in view and the chosen tab easy to see (sticky bars sit just under the site header)
+  (function keepTabsInView() {
+    const header = doc.querySelector('body > header');
+    const setTop = () => {
+      const hh = header ? header.getBoundingClientRect().height : 0;
+      const main = root.querySelector('.ptabs:not(.psubtabs)');
+      root.style.setProperty('--ptop', `${Math.round(hh)}px`);
+      root.style.setProperty('--ptabh', `${main ? Math.round(main.getBoundingClientRect().height) : 0}px`);
+    };
+    let queued = false;
+    const centre = () => {
+      queued = false; setTop();
+      for (const bar of root.querySelectorAll('.ptabs')) {
+        const on = bar.querySelector('[aria-selected=true]');
+        if (!on || bar.dataset.on === on.textContent) continue;
+        bar.dataset.on = on.textContent;
+        const b = bar.getBoundingClientRect(); const r = on.getBoundingClientRect();
+        if (r.left < b.left || r.right > b.right) bar.scrollLeft += (r.left + r.width / 2) - (b.left + b.width / 2);
+      }
+    };
+    const queue = () => { if (!queued) { queued = true; win.requestAnimationFrame(centre); } };
+    if (win.MutationObserver) new win.MutationObserver(queue).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-selected'] });
+    win.addEventListener('resize', queue);
+    queue();
+  })();
   const T = STR[lang] || STR.en;
   const AR = lang === 'ar';
   const today = () => new Date().toISOString().slice(0, 10);
@@ -312,6 +337,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function signOut() {
     mode = null;
     try { win.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+    try { Object.keys(win.localStorage).filter(k => k.startsWith('im-portal-where:')).forEach(k => win.localStorage.removeItem(k)); } catch (e) { /* ignore */ }
     // this device stops getting the signed-out person's notifications
     try {
       const sub = await pushSub();
@@ -2064,8 +2090,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       ...cards);
   }
 
-  function sessionStorageGet(k) { try { return win.sessionStorage.getItem(k); } catch (e) { return null; } }
-  function sessionStorageSet(k, v) { try { win.sessionStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+  // Where the person was (tab, company, project) is kept on the device, so reopening the app returns them there
+  function sessionStorageGet(k) {
+    try { const v = win.localStorage.getItem(`im-portal-where:${k}`); return v != null ? v : win.sessionStorage.getItem(k); } catch (e) { return null; }
+  }
+  function sessionStorageSet(k, v) {
+    try { win.sessionStorage.setItem(k, v); } catch (e) { /* ignore */ }
+    try { win.localStorage.setItem(`im-portal-where:${k}`, v); } catch (e) { /* ignore */ }
+  }
 
   async function getClients() {
     const { data, error } = await sb.from('clients').select('*').order('name');
