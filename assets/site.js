@@ -2,7 +2,7 @@
   const AR = document.documentElement.lang === 'ar';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // red dot on Sign in when the portal saved new notifications on this device
+  // red dot on the IM Portal link when the portal saved new notifications on this device
   try {
     if (+localStorage.getItem('im-portal-unread') > 0) {
       document.querySelectorAll('header nav a[href]:not(.lang)').forEach(a => {
