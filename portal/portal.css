@@ -525,3 +525,12 @@ details.pnew .pnewclose,details.pnew[open] .pnewopen{display:none}
 details.pnew[open] .pnewclose{display:inline}
 details.pnew[open]>summary{float:inline-end;padding:6px 12px;font-size:14px}
 details.pnew[open]>.pform h3{margin-top:4px}
+/* signed in: lists take the full width; the form to add one sits below as its own white card */
+html.psigned .pmain .pgrid{display:flex;flex-direction:column;gap:18px}
+html.psigned .pmain .pgrid>.pform,html.psigned .pmain .pforms>.pform{background:#fff;border:1px solid var(--line);border-top:3px solid var(--red);border-radius:12px;
+  box-shadow:0 1px 2px rgba(0,0,0,.06);padding:18px 20px;max-width:760px;width:100%;box-sizing:border-box}
+html.psigned .pmain .pform input,html.psigned .pmain .pform select,html.psigned .pmain .pform textarea{width:100%;box-sizing:border-box;min-width:0}
+html.psigned .pmain .pform .row2,html.psigned .pmain .pform .row3{align-items:end}
+html.psigned .pmain .pform label{min-width:0}
+html.psigned .pmain .tablewrap,html.psigned .pmain .pgrid>div{min-width:0;max-width:100%}
+html.psigned .ptable td{overflow-wrap:normal;word-break:normal}html.psigned .ptable td .pcell{overflow-wrap:anywhere}
