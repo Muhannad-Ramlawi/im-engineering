@@ -346,3 +346,9 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .ppweye{position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);width:38px;height:38px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--soft);cursor:pointer}
 .ppweye:hover,.ppweye[aria-pressed=true]{color:var(--red)}
 .ppweye:focus-visible{outline:2px solid var(--red);outline-offset:1px}
+.pprojaccess{margin-top:14px}
+.pprojaccess .psub,.pprojaccess .hint{display:block}
+.pprojaccess .hint{margin:2px 0 6px}
+.pprojgroup{margin:6px 0 10px}
+.pprojgroup .psubhead{display:block;font-weight:600;font-size:14px;margin:8px 0 4px}
+.psubcheck{padding-inline-start:4px}

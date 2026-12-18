@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=30';
+import { STR } from './strings.js?v=31';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -322,6 +322,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (error) return viewError();
     const me = Array.isArray(data) ? data[0] : data;
     if (!me || !me.role) return viewNoAccess(session);
+    MY_PROJECTS = new Set(me.project_ids || []);
     if (me.role === 'client') return viewClient(me);
     return viewStaff(me);
   }
@@ -798,6 +799,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- projects: a company can have several; the page shows one or all of them ---------
   const PROJ = { list: [], cur: '' };
+  // projects the signed-in person is limited to (empty: whole companies)
+  let MY_PROJECTS = new Set();
+  const projLimited = () => PROJ.list.some(p => MY_PROJECTS.has(p.id));
   const projName = p => (p ? (AR && p.name_ar) || p.name : '');
   const projById = id => PROJ.list.find(p => p.id === id);
   function setProjects(list, key) {
@@ -808,8 +812,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // a project box for a form; value undefined means "the project being viewed"
   function projField(value) {
     if (!PROJ.list.length) return null;
-    const v = value === undefined ? PROJ.cur : (value || '');
-    return field(T.projField, select('project_id', [['', T.projNone], ...PROJ.list.map(p => [p.id, projName(p)])], v));
+    let v = value === undefined ? PROJ.cur : (value || '');
+    // someone limited to some projects must file things under one of them
+    const limited = projLimited();
+    if (limited && !v) v = PROJ.list[0].id;
+    return field(T.projField, select('project_id', [...(limited ? [] : [['', T.projNone]]), ...PROJ.list.map(p => [p.id, projName(p)])], v));
   }
   const projRec = f => (f.elements.project_id ? { project_id: val(f, 'project_id') || null } : {});
   // the project's name next to an item, shown only while viewing all projects
@@ -2400,12 +2407,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const load = async () => {
       const flash = loginFlash; loginFlash = '';
       clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
-      let clients, people;
+      let clients, people, allProjects = [];
       try {
         clients = await getClients();
         const r = await sb.rpc('portal_access_list');
         if (r.error) throw r.error;
         people = r.data || [];
+        const pr = await sb.from('projects').select('id, client_id, name, name_ar').order('created_at', { ascending: true });
+        allProjects = (!pr.error && pr.data) || [];
       } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
       const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
 
@@ -2422,6 +2431,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const allBox = box('all_clients', T.allClients, false);
       const outsideBox = box('outside_email', T.pOutside, false);
       const coBoxes = clients.map(c => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name: 'staff_client', value: c.id }), (AR && c.name_ar) || c.name));
+      // projects: tick some to limit this person to them; tick none for the whole company
+      const projBox = p => h('label', { class: 'pcheck psubcheck' }, h('input', { type: 'checkbox', name: 'access_project', value: p.id, 'data-cid': p.client_id }), projName(p));
+      const projBoxes = allProjects.map(projBox);
+      const projGroups = clients.map(c => {
+        const mine = projBoxes.filter(b => b.querySelector('input').dataset.cid === c.id);
+        return mine.length ? h('div', { class: 'pprojgroup', 'data-cid': c.id }, h('span', { class: 'psubhead', text: (AR && c.name_ar) || c.name }), mine) : null;
+      }).filter(Boolean);
+      const projPart = h('div', { class: 'pprojaccess' }, h('b', { class: 'psub', text: T.accProjTitle }),
+        h('span', { class: 'hint', text: T.accProjNote }), projGroups, h('p', { class: 'note pprojnone', text: T.accProjNone }));
       const staffPart = h('fieldset', { class: 'pfield' },
         h('legend', { text: T.perms }), outsideBox, h('span', { class: 'hint', text: T.pOutsideNote }), Object.values(perms),
         h('b', { class: 'psub', text: T.assigned }), allBox, coBoxes,
@@ -2431,6 +2449,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         staffPart.hidden = roleSel.value !== 'staff';
         const all = allBox.querySelector('input').checked;
         coBoxes.forEach(b => { b.querySelector('input').disabled = all; });
+        // show the projects of the companies this person can see
+        const cos = roleSel.value === 'client' ? [coSel.value]
+          : roleSel.value === 'staff' ? (all ? clients.map(c => c.id) : coBoxes.map(b => b.querySelector('input')).filter(i => i.checked).map(i => i.value)) : [];
+        let shown = 0;
+        projGroups.forEach(g => { const on = cos.includes(g.dataset.cid); g.hidden = !on; if (on) shown++; });
+        projPart.hidden = roleSel.value === 'admin';
+        projPart.querySelector('.pprojnone').hidden = shown > 0;
+        projPart.querySelectorAll('.pprojgroup .psubhead').forEach(x => { x.hidden = roleSel.value === 'client'; });
         const mon = perms.money.querySelector('input'), fin = perms.finance.querySelector('input');
         fin.disabled = !mon.checked;
         if (!mon.checked) fin.checked = false;
@@ -2438,10 +2464,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       perms.money.querySelector('input').addEventListener('change', sync);
       roleSel.addEventListener('change', sync);
       allBox.querySelector('input').addEventListener('change', sync);
+      coSel.addEventListener('change', sync);
+      coBoxes.forEach(b => b.querySelector('input').addEventListener('change', sync));
 
       const personForm = simpleForm(T.addPerson, [
         field(T.email, email), field(T.personName, fullName),
-        field(T.role, roleSel, T.staffDomain), coField, staffPart
+        field(T.role, roleSel, T.staffDomain), coField, staffPart, projPart
       ], async (f, note) => {
         const em = email.value.trim().toLowerCase();
         const role = roleSel.value;
@@ -2469,6 +2497,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           const ins = await sb.from('staff_clients').insert(picked);
           if (ins.error) return msg(note, T.failed);
         }
+        // replace the projects this person is limited to
+        const delP = await sb.from('access_projects').delete().eq('email', em);
+        if (delP.error) return msg(note, T.failed);
+        const okCos = role === 'client' ? [coSel.value] : role === 'staff'
+          ? (row.all_clients ? clients.map(c => c.id) : picked.map(x => x.client_id)) : [];
+        const projPicked = projBoxes.map(b => b.querySelector('input'))
+          .filter(i => i.checked && okCos.includes(i.dataset.cid))
+          .map(i => ({ email: em, client_id: i.dataset.cid, project_id: i.value }));
+        if (projPicked.length) {
+          const insP = await sb.from('access_projects').insert(projPicked);
+          if (insP.error) return msg(note, T.failed);
+        }
         load(); return true;
       }, T.savePerson);
       sync();
@@ -2481,6 +2521,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         set('can_requests', p.can_requests); set('can_internal', p.can_internal); set('all_clients', p.all_clients);
         set('can_money', p.can_money !== false); set('outside_email', p.outside_email); set('can_contacts', p.can_contacts);
         coBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.staff_client_ids || []).includes(i.value); });
+        projBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.project_ids || []).includes(i.value); });
         sync();
         personForm.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       };
@@ -2509,13 +2550,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         load(); return true;
       });
 
+      const projNames = p => (p.project_ids || []).map(id => projName(allProjects.find(x => x.id === id))).filter(Boolean);
       const permText = p => {
         if (p.role === 'admin') return T.roles.admin;
-        if (p.role === 'client') return p.client_name || coName(p.client_id) || '-';
+        if (p.role === 'client') {
+          const pn = projNames(p);
+          return pn.length ? [h('b', { text: p.client_name || coName(p.client_id) || '-' }), h('small', { text: `${T.accOnly}: ${pn.join(', ')}` })]
+            : (p.client_name || coName(p.client_id) || '-');
+        }
         const where = p.all_clients ? T.allClients : (p.staff_client_ids || []).map(coName).filter(Boolean).join(', ') || '-';
         const what = [p.outside_email && T.pOutsideShort, p.can_work && T.pWork, p.can_files && T.pFiles, p.can_money !== false ? T.pMoneyShort : T.pNoMoney,
           p.can_finance && T.pFinance, p.can_requests && T.pRequests, p.can_internal && T.pInternal, p.can_contacts && T.pContactsShort].filter(Boolean).join(' · ');
-        return [h('b', { text: where }), h('small', { text: what || '-' })];
+        const pn = projNames(p);
+        return [h('b', { text: where }), pn.length ? h('small', { text: `${T.accOnly}: ${pn.join(', ')}` }) : null, h('small', { text: what || '-' })];
       };
 
       const rows = people.map(p => h('tr', null,

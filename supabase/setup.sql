@@ -988,6 +988,7 @@ declare
   co text;
   who_role text;
   t text;
+  pid uuid;
 begin
   perform set_config('portal.noemail', 'off', true);
   if tg_table_name = 'quote_requests' then
@@ -1010,9 +1011,19 @@ begin
     if new.request_id is not null then perform set_config('portal.sec', 'data', true); end if;
   end if;
   select name into co from public.clients where id = new.client_id;
+  -- the project the item belongs to, so people limited to other projects don't hear about it
+  pid := nullif(to_jsonb(new) ->> 'project_id', '')::uuid;
+  if tg_table_name = 'documents' then
+    if pid is null and new.request_id is not null then
+      select project_id into pid from public.data_requests where id = new.request_id;
+    end if;
+  elsif tg_table_name = 'document_comments' then
+    select coalesce(d.project_id, r.project_id) into pid from public.documents d
+      left join public.data_requests r on r.id = d.request_id where d.id = new.document_id;
+  end if;
   if tg_table_name = 'invoices' then
     if not new.cancelled then
-      perform public.portal_email(public.client_emails(new.client_id),
+      perform public.portal_email(public.client_emails(new.client_id, pid),
         'New invoice ' || new.invoice_no || ' from IM Engineering',
         'IM Engineering has added a new invoice to your portal.',
         'Invoice ' || new.invoice_no || ': ' || to_char(new.amount, 'FM999,999,999,990.00') || ' ' || new.currency
@@ -1023,36 +1034,36 @@ begin
       select role into who_role from public.portal_access where email = new.uploaded_by;
       if who_role = 'client' then
         select title into t from public.data_requests where id = new.request_id;
-        perform public.portal_email(public.team_emails(new.client_id),
+        perform public.portal_email(public.team_emails(new.client_id, pid),
           co || ' sent a file in the portal',
           co || ' uploaded a file' || coalesce(' for the data request "' || t || '"', '') || '.',
           new.title);
       else
-        perform public.portal_email(public.client_emails(new.client_id),
+        perform public.portal_email(public.client_emails(new.client_id, pid),
           'New file in your IM Engineering portal',
           'IM Engineering has added a new file to your portal.', new.title);
       end if;
     end if;
   elsif tg_table_name = 'data_requests' then
-    perform public.portal_email(public.client_emails(new.client_id),
+    perform public.portal_email(public.client_emails(new.client_id, pid),
       'IM Engineering needs information from you',
       'IM Engineering has asked you for information. You can upload the files in the portal, under Data requests.',
       new.title || coalesce(' (needed by ' || to_char(new.due_date, 'DD Mon YYYY') || ')', ''));
   elsif tg_table_name = 'submittals' then
     t := coalesce(new.ref || ' ', '') || new.title || ' (rev ' || new.revision || ')';
     if tg_op = 'INSERT' then
-      perform public.portal_email(public.client_emails(new.client_id),
+      perform public.portal_email(public.client_emails(new.client_id, pid),
         'New submittal for your review',
         'IM Engineering sent you a submittal to review. You can answer it in the portal, under Submittals.', t);
     elsif new.status is distinct from old.status then
       if new.status = 'submitted' then
-        perform public.portal_email(public.client_emails(new.client_id),
+        perform public.portal_email(public.client_emails(new.client_id, pid),
           'Revised submittal for your review',
           'IM Engineering sent a revised submittal for you to review in the portal, under Submittals.', t);
       else
         select role into who_role from public.portal_access where email = new.reviewed_by;
         if who_role = 'client' then
-          perform public.portal_email(public.team_emails(new.client_id),
+          perform public.portal_email(public.team_emails(new.client_id, pid),
             co || ' reviewed a submittal',
             co || ' marked a submittal as ' || case new.status when 'approved' then 'Approved'
               when 'approved_noted' then 'Approved as noted' when 'revise' then 'Revise and resubmit'
@@ -1062,23 +1073,23 @@ begin
       end if;
     end if;
   elsif tg_table_name = 'site_updates' then
-    perform public.portal_email(public.client_emails(new.client_id),
+    perform public.portal_email(public.client_emails(new.client_id, pid),
       'New site update from IM Engineering',
       'IM Engineering has posted a new progress update for your project.', new.title);
   elsif tg_table_name = 'client_requests' then
     select role into who_role from public.portal_access where email = new.requested_by;
     if who_role = 'client' then
-      perform public.portal_email(public.team_emails(new.client_id),
+      perform public.portal_email(public.team_emails(new.client_id, pid),
         'New job request from ' || co, co || ' asked for new work in the portal.', new.title);
     end if;
   elsif tg_table_name = 'document_comments' then
     select title into t from public.documents where id = new.document_id;
     if new.from_client then
-      perform public.portal_email(public.team_emails(new.client_id),
+      perform public.portal_email(public.team_emails(new.client_id, pid),
         co || ' commented on a file', coalesce(new.author_name, co) || ' commented on "' || coalesce(t, 'a file') || '".',
         left(new.body, 500));
     else
-      perform public.portal_email(public.client_emails(new.client_id),
+      perform public.portal_email(public.client_emails(new.client_id, pid),
         'New comment from IM Engineering', 'IM Engineering commented on "' || coalesce(t, 'a file') || '".',
         left(new.body, 500));
     end if;
@@ -1154,6 +1165,158 @@ as $$
 $$;
 revoke all on function public.portal_storage_used() from public, anon;
 grant execute on function public.portal_storage_used() to authenticated;
+
+
+-- 4g. Access by project ---------------------------------------------------------------
+-- The admin can limit a team member or a client login to some projects of a company.
+-- No rows for a person and company: they see the whole company, as before.
+-- Rows: they see only those projects, and items not tied to any project stay hidden from them.
+create table if not exists public.access_projects (
+  email      text not null references public.portal_access(email) on delete cascade on update cascade,
+  client_id  uuid not null,
+  project_id uuid not null,
+  primary key (email, project_id),
+  foreign key (project_id, client_id) references public.projects (id, client_id) on delete cascade
+);
+create index if not exists access_projects_client_idx on public.access_projects (email, client_id);
+alter table public.access_projects enable row level security;
+revoke all on public.access_projects from anon;
+grant select, insert, update, delete on public.access_projects to authenticated;
+drop policy if exists access_projects_admin on public.access_projects;
+create policy access_projects_admin on public.access_projects for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- May the signed-in person see an item of this company and project?
+create or replace function public.project_ok(cid uuid, pid uuid)
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select coalesce((
+    select case
+      when a.role = 'admin' then true
+      when not exists (select 1 from public.access_projects x where x.email = a.email and x.client_id = cid) then true
+      else pid is not null and exists (select 1 from public.access_projects x
+                                       where x.email = a.email and x.client_id = cid and x.project_id = pid)
+    end
+    from public.my_access() a), true)
+$$;
+revoke all on function public.project_ok(uuid, uuid) from public, anon;
+grant execute on function public.project_ok(uuid, uuid) to authenticated;
+
+-- These rules add to the ones above: an item must also pass the project check.
+do $$
+declare t text;
+begin
+  foreach t in array array['work_items', 'invoices', 'site_updates', 'submittals', 'data_requests',
+                           'client_requests', 'milestones'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_by_project', t);
+    execute format('create policy %I on public.%I as restrictive for all to authenticated '
+                   'using (public.project_ok(client_id, project_id)) with check (public.project_ok(client_id, project_id))',
+                   t || '_by_project', t);
+  end loop;
+end $$;
+drop policy if exists projects_by_project on public.projects;
+create policy projects_by_project on public.projects as restrictive for all to authenticated
+  using (public.project_ok(client_id, id)) with check (public.project_ok(client_id, id));
+drop policy if exists documents_by_project on public.documents;
+create policy documents_by_project on public.documents as restrictive for all to authenticated
+  using (client_id is null or public.project_ok(client_id, coalesce(project_id,
+           (select r.project_id from public.data_requests r where r.id = request_id))))
+  with check (client_id is null or public.project_ok(client_id, coalesce(project_id,
+           (select r.project_id from public.data_requests r where r.id = request_id))));
+drop policy if exists payments_by_project on public.payments;
+create policy payments_by_project on public.payments as restrictive for all to authenticated
+  using (public.project_ok(client_id, (select i.project_id from public.invoices i where i.id = invoice_id)))
+  with check (public.project_ok(client_id, (select i.project_id from public.invoices i where i.id = invoice_id)));
+drop policy if exists comments_by_project on public.document_comments;
+create policy comments_by_project on public.document_comments as restrictive for all to authenticated
+  using (public.project_ok(client_id, (select coalesce(d.project_id, r.project_id) from public.documents d
+           left join public.data_requests r on r.id = d.request_id where d.id = document_id)))
+  with check (public.project_ok(client_id, (select coalesce(d.project_id, r.project_id) from public.documents d
+           left join public.data_requests r on r.id = d.request_id where d.id = document_id)));
+
+-- Files: someone limited to some projects of a company may open only that company's files that
+-- belong to an item they can see (or its logo).
+create or replace function public.file_ok(path text)
+returns boolean language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  cid uuid;
+begin
+  if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
+  cid := split_part(path, '/', 2)::uuid;
+  if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
+                 where x.client_id = cid and a.role <> 'admin') then return true; end if;
+  return exists (select 1 from public.clients c where c.id = cid and c.logo_path = path)
+      or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
+                 where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
+      or exists (select 1 from public.invoices i where i.file_path = path and public.project_ok(i.client_id, i.project_id))
+      or exists (select 1 from public.site_updates u where path = any (u.photos) and public.project_ok(u.client_id, u.project_id))
+      or exists (select 1 from public.submittals s where path = any (s.files) and public.project_ok(s.client_id, s.project_id))
+      or exists (select 1 from public.projects p where p.cover_path = path and public.project_ok(p.client_id, p.id));
+end $$;
+revoke all on function public.file_ok(text) from public, anon;
+grant execute on function public.file_ok(text) to authenticated;
+drop policy if exists portal_files_by_project on storage.objects;
+create policy portal_files_by_project on storage.objects as restrictive for select to authenticated
+  using (bucket_id <> 'portal' or public.file_ok(name));
+
+-- who hears about an item: as before, without people limited to other projects of that company
+create or replace function public.client_emails(cid uuid, pid uuid)
+returns text[] language sql stable security definer set search_path = ''
+as $$ select coalesce(array_agg(distinct e), '{}') from unnest(public.client_emails(cid)) e
+      where not exists (select 1 from public.access_projects x where x.email = e and x.client_id = cid)
+         or (pid is not null and exists (select 1 from public.access_projects x
+                                         where x.email = e and x.client_id = cid and x.project_id = pid)) $$;
+create or replace function public.team_emails(cid uuid, pid uuid)
+returns text[] language sql stable security definer set search_path = ''
+as $$ select coalesce(array_agg(distinct e), '{}') from unnest(public.team_emails(cid)) e
+      where not exists (select 1 from public.access_projects x where x.email = e and x.client_id = cid)
+         or (pid is not null and exists (select 1 from public.access_projects x
+                                         where x.email = e and x.client_id = cid and x.project_id = pid)) $$;
+revoke all on function public.client_emails(uuid, uuid), public.team_emails(uuid, uuid) from public, anon, authenticated;
+
+-- The page and the Accounts tab learn which projects someone is limited to.
+drop function if exists public.portal_me();
+create or replace function public.portal_me()
+returns table (email text, full_name text, role text, client_id uuid, client_name text, client_name_ar text,
+               all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
+               can_requests boolean, can_internal boolean, can_money boolean, can_contacts boolean,
+               project_ids uuid[])
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
+         a.role = 'admin' or a.all_clients,
+         a.role = 'admin' or a.can_work, a.role = 'admin' or a.can_files,
+         a.role = 'admin' or (a.can_finance and a.can_money), a.role = 'admin' or a.can_requests,
+         a.role = 'admin' or a.can_internal, a.role <> 'staff' or a.can_money,
+         a.role = 'admin' or (a.role = 'staff' and a.can_contacts),
+         case when a.role = 'admin' then '{}'::uuid[]
+              else coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}') end
+  from public.my_access() a
+  left join public.clients c on c.id = a.client_id
+$$;
+drop function if exists public.portal_access_list();
+create or replace function public.portal_access_list()
+returns table (email text, full_name text, role text, client_id uuid, client_name text, active boolean,
+               all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
+               can_requests boolean, can_internal boolean, staff_client_ids uuid[],
+               has_login boolean, last_sign_in timestamptz, can_money boolean, outside_email boolean,
+               can_contacts boolean, project_ids uuid[])
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role, a.client_id, c.name, a.active,
+         a.all_clients, a.can_work, a.can_files, a.can_finance, a.can_requests, a.can_internal,
+         coalesce((select array_agg(s.client_id) from public.staff_clients s where s.email = a.email), '{}'),
+         (u.id is not null), u.last_sign_in_at, a.can_money, a.outside_email, a.can_contacts,
+         coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}')
+  from public.portal_access a
+  left join public.clients c on c.id = a.client_id
+  left join auth.users u on lower(u.email) = a.email
+  where public.is_admin()
+  order by a.role, c.name nulls first, a.email
+$$;
+revoke all on function public.portal_me(), public.portal_access_list() from public, anon;
+grant execute on function public.portal_me(), public.portal_access_list() to authenticated;
 
 
 -- 5. First admin -----------------------------------------------------------------
