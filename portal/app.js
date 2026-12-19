@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=61';
+import { STR } from './strings.js?v=62';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -60,11 +60,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // phones: while typing in a chat, hide the bottom bar and fit the chat above the keyboard
   (function chatKeyboard() {
     const vv = win.visualViewport;
-    const setH = () => { if (vv) doc.documentElement.style.setProperty('--pvvh', `${Math.round(vv.height)}px`); };
-    if (vv) { vv.addEventListener('resize', setH); setH(); }
+    // iPhone keeps the page full height and slides it up under the keyboard, so pin the chat to the visible area itself
+    const setH = () => {
+      if (!vv) return;
+      const st = doc.documentElement.style;
+      st.setProperty('--pvvh', `${Math.round(vv.height)}px`);
+      st.setProperty('--pvvtop', `${Math.round(vv.offsetTop)}px`);
+      if (doc.documentElement.classList.contains('pkbd')) { const box = root.querySelector('.pchatpage .pchat'); if (box) box.scrollTop = box.scrollHeight; }
+    };
+    if (vv) { vv.addEventListener('resize', setH); vv.addEventListener('scroll', setH); setH(); }
     const typing = on => {
       doc.documentElement.classList.toggle('pkbd', on);
-      if (on) win.setTimeout(() => { const box = root.querySelector('.pchatpage .pchat'); if (box) box.scrollTop = box.scrollHeight; }, 300);
+      setH();
+      if (on) [100, 300, 600].forEach(ms => win.setTimeout(setH, ms));
     };
     root.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('.pchatform')) typing(true); });
     root.addEventListener('focusout', e => { if (e.target.closest && e.target.closest('.pchatform')) win.setTimeout(() => { if (!root.querySelector('.pchatform :focus')) typing(false); }, 150); });
