@@ -534,3 +534,22 @@ html.psigned .pmain .pform .row2,html.psigned .pmain .pform .row3{align-items:en
 html.psigned .pmain .pform label{min-width:0}
 html.psigned .pmain .tablewrap,html.psigned .pmain .pgrid>div{min-width:0;max-width:100%}
 html.psigned .ptable td{overflow-wrap:normal;word-break:normal}html.psigned .ptable td .pcell{overflow-wrap:anywhere}
+
+/* ---- Smoother feel (Dec 2026): pages slide in, taps respond, pull down to refresh ---- */
+html.psigned{-webkit-tap-highlight-color:transparent;scroll-behavior:smooth}
+@keyframes pin{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+html.psigned .ppanel>*{animation:pin .28s cubic-bezier(.2,.7,.2,1) both}
+html.psigned .ppanel>*:nth-child(2){animation-delay:.04s}
+html.psigned .ppanel>*:nth-child(3){animation-delay:.08s}
+html.psigned .ppanel>*:nth-child(n+4){animation-delay:.12s}
+html.psigned .ptabs button,html.psigned .pmnav button,html.psigned .pmtile,html.psigned .btn,html.psigned .pbell{transition:transform .12s ease,background-color .2s ease,color .2s ease,box-shadow .2s ease}
+html.psigned .ptabs button:active,html.psigned .pmnav button:active,html.psigned .pmtile:active,html.psigned .btn:active,html.psigned .pbell:active{transform:scale(.96)}
+html.psigned .pdr,html.psigned .ptltask,html.psigned .pthread li{transition:box-shadow .2s ease,transform .2s ease}
+html.inapp.psigned body{overscroll-behavior-y:contain}
+/* the pull-to-refresh circle */
+.pptr{position:fixed;top:calc(var(--ptop,0px) + env(safe-area-inset-top,0px));left:50%;z-index:70;width:40px;height:40px;border-radius:50%;background:#fff;color:var(--soft);
+  display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.18);transform:translate(-50%,-48px);opacity:0;pointer-events:none}
+.pptr.ready{color:var(--red)}
+.pptr.spin svg{animation:pspin .8s linear infinite}
+@keyframes pspin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){html.psigned .ppanel>*{animation:none}html.psigned{scroll-behavior:auto}}
