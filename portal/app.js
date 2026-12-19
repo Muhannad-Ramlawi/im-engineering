@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=62';
+import { STR } from './strings.js?v=63';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -78,15 +78,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     root.addEventListener('focusout', e => { if (e.target.closest && e.target.closest('.pchatform')) win.setTimeout(() => { if (!root.querySelector('.pchatform :focus')) typing(false); }, 150); });
   })();
 
-  // chat boxes: grow with the text, and on a computer Enter sends (Shift+Enter starts a new line)
+  // chat boxes: grow with the text; Enter (the keyboard's Send key on phones) sends, Shift+Enter starts a new line
   (function chatBoxes() {
     const grow = t => { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight + 2, 160)}px`; };
     root.addEventListener('input', e => { const t = e.target; if (t.tagName === 'TEXTAREA' && t.closest('.pchatform')) grow(t); });
+    root.addEventListener('focusin', e => { const t = e.target; if (t.tagName === 'TEXTAREA' && t.closest('.pchatform')) t.setAttribute('enterkeyhint', 'send'); });
     root.addEventListener('keydown', e => {
       const t = e.target;
-      if (t.tagName !== 'TEXTAREA' || !t.closest('.pchatform') || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-      if (!(win.matchMedia && win.matchMedia('(hover: hover) and (pointer: fine)').matches) && !(e.ctrlKey || e.metaKey)) return;
-      e.preventDefault(); t.closest('form').requestSubmit();
+      if (t.tagName !== 'TEXTAREA' || !t.closest('.pchatform') || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (!t.value.trim()) return;
+      t.closest('form').requestSubmit();
     });
   })();
 
@@ -2663,7 +2665,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           conv = id; sessionStorageSet(convKey, id); drawConvs(); shown = everything.filter(inConv); listBox.dataset.done = ''; paint();
         } })));
     };
-    const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.chatPh });
+    const text = h('textarea', { name: 'body', rows: '1', enterkeyhint: 'send', maxlength: '4000', placeholder: T.chatPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
     let everything = data.messages.filter(m => m.kind === 'chat');
@@ -2742,7 +2744,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const saved = sessionStorageGet('tc');
     if (saved && (people.some(p => p.email === saved) || (isAdmin && saved === '*'))) toSel.value = saved;
     const listBox = h('div', { class: 'pchat' });
-    const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.tcPh });
+    const text = h('textarea', { name: 'body', rows: '1', enterkeyhint: 'send', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
     let all = [];
@@ -2828,7 +2830,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function tabClientPrivate(panel, me) {
     const myEmail = (me.email || '').toLowerCase();
     const listBox = h('div', { class: 'pchat' });
-    const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.tcPh });
+    const text = h('textarea', { name: 'body', rows: '1', enterkeyhint: 'send', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
     let all = [];

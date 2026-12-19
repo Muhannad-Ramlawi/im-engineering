@@ -687,6 +687,7 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
   /* the chat takes exactly the visible area above the keyboard (and its bar), like Messenger */
   html.pkbd.psigned .pchatpage{position:fixed;left:0;right:0;top:var(--pvvtop,0px);height:var(--pvvh,100dvh);min-height:0;margin:0;border-radius:0;box-shadow:none;z-index:900;padding:8px 10px 6px;padding-top:max(8px,calc(env(safe-area-inset-top,0px) - var(--pvvtop,0px)))}
   html.pkbd.psigned .pchatpage>h2,html.pkbd.psigned .pchatpage>.note{display:none}
-  html.pkbd.psigned .pchatpage form.pchatform{padding-bottom:0!important}
+  html.pkbd.psigned .pchatpage form.pchatform{position:static;flex:none;padding-bottom:0!important}
+  html.pkbd.psigned .pchatpage{overflow:hidden}
   html.pkbd.psigned body{overflow:hidden}
 }
