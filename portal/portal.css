@@ -664,3 +664,7 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .pmentionbtn:hover{background:var(--pink)}
 .pmention{color:#1d3f8a}
 .pbub.mine .pmention{color:#fff;text-decoration:underline}
+.prowpos{display:block;margin-top:6px;padding:6px 10px;border-radius:999px;font-size:14px;max-width:160px}
+.pnudge{background:#fff;border:1px solid var(--line);border-inline-start:4px solid var(--red);border-radius:12px;padding:12px 16px;margin-bottom:12px;display:grid;gap:6px}
+.pnudge .note{margin:0}
+.pnudge .linkbtn{justify-self:start}

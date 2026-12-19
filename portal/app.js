@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=59';
+import { STR } from './strings.js?v=60';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -649,6 +649,26 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const fmtWhen = d => {
     const dt = new Date(d);
     return isNaN(dt) ? '-' : dt.toLocaleString(AR ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  };
+
+  // a small card asking to turn on notifications on this device, until they are on or put off
+  const pushNudge = async slot => {
+    try {
+      if (win.localStorage.getItem('im-portal-push-nudge-off') === '1') return;
+      if (pushSupported()) {
+        if (win.Notification.permission === 'denied') return;
+        const sub = await pushSub();
+        let parked = false; try { parked = !!win.localStorage.getItem('im-portal-push-owner'); } catch (e) { parked = false; }
+        if (sub && win.Notification.permission === 'granted' && !parked) return;
+      } else if (!(isIos() && !isStandalone())) return;
+      const card = h('div', { class: 'pnudge pnoprint' },
+        h('b', { text: T.nudgeTitle }), h('p', { class: 'note', text: T.nudgeText }), pushControls(),
+        h('button', { class: 'linkbtn', type: 'button', text: T.nudgeLater, onclick: () => {
+          try { win.localStorage.setItem('im-portal-push-nudge-off', '1'); } catch (e) { /* ignore */ }
+          card.remove();
+        } }));
+      clear(slot).append(card);
+    } catch (e) { /* the Settings tab still has the switch */ }
   };
 
   function pushControls() {
@@ -3106,7 +3126,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       ).filter(Boolean));
     };
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
-    clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[picker, coverSlot, panel].filter(Boolean))), mnav);
+    const nudgeSlot = h('div');
+    clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[nudgeSlot, picker, coverSlot, panel].filter(Boolean))), mnav);
+    pushNudge(nudgeSlot);
     draw();
     openPending(n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
     maybeTour(me); pushResume(me);
@@ -3146,6 +3168,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawTabs(); } };
     bellGo = () => goTab('notes'); bellCount = setUnread; searchGo = () => goTab('search');
     let coNames = new Map();
+    const nudgeSlot = h('div');
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
       if (n.section === 'teamchat') {
@@ -3179,7 +3202,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
-      h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, panel)), mnav)));
+      h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, nudgeSlot, panel)), mnav)));
+    pushNudge(nudgeSlot);
     drawTabs(); show();
     refreshView = () => show();
     openPending(openNote);
@@ -3664,7 +3688,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const rows = people.map(p => h('tr', null,
         h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null),
-        h('td', null, h('span', { text: T.roles[p.role] || p.role }), p.role === 'staff' ? h('small', { text: posLabel(p.job_position) }) : null),
+        h('td', null, h('span', { text: T.roles[p.role] || p.role }), p.role === 'staff' ? (() => {
+          // the position can be changed right here, and it saves at once
+          const ps = select('row_position', [['member', T.posMember], ['senior', T.posSenior], ['manager', T.posManager]], p.job_position || 'member');
+          ps.classList.add('prowpos'); ps.setAttribute('aria-label', T.jobPosition);
+          ps.addEventListener('change', async () => {
+            ps.disabled = true;
+            const { error } = await sb.from('portal_access').update({ job_position: ps.value }).eq('email', p.email);
+            ps.disabled = false;
+            if (error) { ps.value = p.job_position || 'member'; win.alert(T.failed); } else { p.job_position = ps.value; }
+          });
+          return ps;
+        })() : null),
         h('td', null, permText(p)),
         h('td', null, pill(p.has_login ? 'paid' : 'due', p.has_login ? T.loginYes : T.loginNo),
           p.last_sign_in ? h('small', { text: `${T.colLast}: ${fmtDate(p.last_sign_in)}` }) : null),
