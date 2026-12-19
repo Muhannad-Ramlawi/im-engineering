@@ -607,3 +607,13 @@ html,body{max-width:100%;overflow-x:clip}
   .pms .pmsbody{flex:1 1 calc(100% - 28px)}
   .pms>.acts{flex-basis:100%;padding-inline-start:28px}
 }
+/* cards with answer boxes never run past the screen; on phones their boxes stack, with Send last */
+.pdr{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.pdr label,.pdr .pform,.pdracts>*{min-width:0;max-width:100%}
+.pdr input,.pdr select,.pdr textarea{max-width:100%}
+.pdr input[type=file]{width:100%}
+@media (max-width:640px){
+  .pdracts{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch}
+  .pdracts>.btn,.pdracts>button{justify-self:start}
+  .pdr{padding:14px}
+}
