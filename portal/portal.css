@@ -631,3 +631,36 @@ html,body{max-width:100%;overflow-x:clip}
 #portal select{max-width:100%}
 #portal label{min-width:0}
 @media (max-width:640px){ #portal .ppanel select{width:100%} }
+/* ---- chats like a messaging app (Dec 2026) ---- */
+.pchat{max-height:min(62vh,560px);min-height:220px;border:0;border-radius:14px;background:#f7f8fa;padding:10px 12px;scroll-behavior:smooth}
+.pbubbles{gap:2px;margin:0}
+.pbubbles li{max-width:none;padding:0;background:none;border-radius:0}
+.pbubbles .pday{align-self:center;margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--soft);background:#e9ebee;border-radius:999px;padding:3px 12px}
+.pbubbles .pbub{display:flex;flex-direction:column;align-items:flex-start;margin-top:8px;max-width:82%}
+.pbubbles .pbub.cont{margin-top:2px}
+.pbubbles .pbub.mine{align-self:flex-end;align-items:flex-end}
+.pbubwho{font-size:12px;font-weight:600;color:var(--soft);margin:0 12px 3px}
+.pbubbody{background:#fff;border-radius:18px;padding:8px 14px 6px;box-shadow:0 1px 1px rgba(0,0,0,.06);animation:pin .18s var(--ease, ease) both}
+.pbub.mine .pbubbody{background:var(--red);color:#fff}
+.pbub.cont:not(.mine) .pbubbody{border-start-start-radius:6px}
+.pbub.cont.mine .pbubbody{border-start-end-radius:6px}
+.pbubbody p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+.pbubtime{display:block;font-size:11px;color:var(--mute,#8a8d91);margin-top:2px;text-align:end}
+.pbub.mine .pbubtime{color:#ffffffc7}
+.pbub.mine .pbubtime .ppriv{color:#fff}
+.pthreadbox .pchat,.pthreadbox .pbubbles{background:none}
+/* the box to write in: one rounded line that grows, with Send beside it */
+form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-top:10px;
+  background:none!important;border:0!important;box-shadow:none!important;padding:0!important;max-width:none!important}
+.pchatform>label{flex:1 1 220px;font-size:0;margin:0;min-width:0}
+.pchatform>label textarea{font-size:16px;width:100%;min-height:44px;max-height:160px;resize:none;border-radius:22px;padding:11px 16px;line-height:1.35;overflow-y:auto;background:#f0f2f5;border:1px solid transparent}
+.pchatform>label textarea:focus{background:#fff;border-color:var(--line)}
+.pchatform>.btn{border-radius:999px;min-height:44px;padding-inline:20px}
+.pchatform>.pmsg{flex-basis:100%;margin:0}
+.pchatform>.pfield,.pchatform>label.pfield{flex-basis:100%}
+.pmentions{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.pmentions[hidden]{display:none}
+.pmentionbtn{border:0;background:#f0f2f5;border-radius:999px;padding:6px 12px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.pmentionbtn:hover{background:var(--pink)}
+.pmention{color:#1d3f8a}
+.pbub.mine .pmention{color:#fff;text-decoration:underline}

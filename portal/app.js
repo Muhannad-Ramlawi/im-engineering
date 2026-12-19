@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=58';
+import { STR } from './strings.js?v=59';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -54,6 +54,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       try { await refreshView(); } catch (e) { /* the page shows its own error */ }
       await new Promise(r => win.setTimeout(r, Math.max(0, 600 - (Date.now() - started))));
       ind.classList.remove('spin'); set(0, true); pull = 0; busy = false;
+    });
+  })();
+
+  // chat boxes: grow with the text, and on a computer Enter sends (Shift+Enter starts a new line)
+  (function chatBoxes() {
+    const grow = t => { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight + 2, 160)}px`; };
+    root.addEventListener('input', e => { const t = e.target; if (t.tagName === 'TEXTAREA' && t.closest('.pchatform')) grow(t); });
+    root.addEventListener('keydown', e => {
+      const t = e.target;
+      if (t.tagName !== 'TEXTAREA' || !t.closest('.pchatform') || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      if (!(win.matchMedia && win.matchMedia('(hover: hover) and (pointer: fine)').matches) && !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault(); t.closest('form').requestSubmit();
     });
   })();
 
@@ -2423,13 +2435,40 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- questions under a submittal or an RFI, open to both sides ----------------------
   // the team writes as "Team member"; the IM team also sees which member it was
-  const teamName = (name, clientView) => name === 'Admin' ? 'Admin'
-    : clientView || !name ? T.teamMember : `${T.teamMember} · ${name}`;
+  const posLabel = p => (p === 'manager' ? T.posManager : p === 'senior' ? T.posSenior : T.posMember);
+  // clients see a team member's position only; the IM team sees the name and the position
+  const teamName = (name, clientView, pos) => name === 'Admin' ? 'Admin'
+    : clientView || !name ? (pos && pos !== 'member' ? `${T.imTeamMember} · ${posLabel(pos)}` : T.imTeamMember)
+    : `${name} · ${posLabel(pos)}`;
+  // chat bubbles, like a messaging app: mine on one side, others on the other, a day line
+  // when the day changes, and the sender's name once above a run of their messages
+  const fmtTime = d => { const dt = new Date(d); return isNaN(dt) ? '' : dt.toLocaleTimeString(AR ? 'ar-EG' : 'en-GB', { hour: 'numeric', minute: '2-digit' }); };
+  const dayLabel = d => {
+    const dt = new Date(d); if (isNaN(dt)) return '';
+    const k = x => x.toDateString(); const now = new Date(); const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (k(dt) === k(now)) return T.today;
+    if (k(dt) === k(y)) return T.yesterday;
+    return dt.toLocaleDateString(AR ? 'ar-EG' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: dt.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  };
+  function bubbles(list, isMine, who, extra, fmt) {
+    const out = []; let lastDay = ''; let lastWho = null;
+    for (const m of list) {
+      const day = new Date(m.created_at).toDateString();
+      if (day !== lastDay) { out.push(h('li', { class: 'pday', text: dayLabel(m.created_at) })); lastDay = day; lastWho = null; }
+      const mine = isMine(m);
+      const w = mine ? '' : who(m);
+      const key = (mine ? 'me' : 'them') + '|' + (m.author_email || w);
+      out.push(h('li', { class: 'pbub' + (mine ? ' mine' : '') + (key === lastWho ? ' cont' : '') },
+        !mine && key !== lastWho ? h('span', { class: 'pbubwho', text: w }) : null,
+        h('div', { class: 'pbubbody' }, fmt ? h('p', null, fmt(m.body || '')) : h('p', { text: m.body }),
+          h('span', { class: 'pbubtime' }, extra ? extra(m) : null, fmtTime(m.created_at)))));
+      lastWho = key;
+    }
+    return h('ul', { class: 'pthread pbubbles' }, out);
+  }
   function msgList(list, mineSide) {
-    return h('ul', { class: 'pthread' }, list.map(m => h('li', { class: (m.from_client ? 'client' : 'team') + (m.from_client === mineSide ? ' mine' : '') },
-      h('div', { class: 'meta' }, h('b', { text: m.from_client ? (m.author_name || m.author_email || '') : teamName(m.author_name, mineSide) }),
-        ` · ${m.from_client ? T.fromClient : T.fromTeam} · ${fmtWhen(m.created_at)}`),
-      h('p', { text: m.body }))));
+    return bubbles(list, m => m.from_client === mineSide,
+      m => m.from_client ? `${m.author_name || m.author_email || ''} · ${T.fromClient}` : teamName(m.author_name, mineSide, m.author_position));
   }
   function threadBox(kind, item, all, reload) {
     const list = (all || []).filter(m => m.kind === kind && m.item_id === item.id);
@@ -2564,7 +2603,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- Messages: a chat between a company and the team members on it -----------------
   function chatSection(data, mode, cid, reload) {
     const listBox = h('div', { class: 'pchat' });
-    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.chatPh });
+    const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.chatPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
     let shown = data.messages.filter(m => m.kind === 'chat');
@@ -2594,11 +2633,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const { error } = await sb.from('messages').insert({ client_id: cid, kind: 'chat', body: text.value.trim(), ...projRec(form) });
       btn.disabled = false;
       if (error) return msg(note, T.failed);
-      text.value = ''; msg(note, '');
+      text.value = ''; text.style.height = ''; msg(note, '');
       listBox.dataset.done = '';
       win.clearTimeout(timer); refresh();
     } }, h('label', null, T.chatWrite, text), PROJ.list.length ? projField() : null, btn, note);
-    text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
     win.setTimeout(paint, 0);
     later(15000);
     return h('section', { class: 'psec' }, h('h2', { text: T.chatTitle }),
@@ -2622,11 +2660,26 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('option', { value: '', text: T.tcEveryone }),
       isAdmin ? h('option', { value: '*', text: T.tcAllPrivate }) : null,
       people.map(p => h('option', { value: p.email,
-        text: `${p.email} · ${teamRole(p.role)}${p.role === 'client' && p.client_name ? ` · ${p.client_name}` : ''}${p.full_name ? ` · ${p.full_name}` : ''}` })));
+        text: `${p.full_name || p.email} · ${p.role === 'staff' ? posLabel(p.job_position) : teamRole(p.role)}${p.role === 'client' && p.client_name ? ` · ${p.client_name}` : ''}` })));
+    const nameOf = em => { const p = people.find(x => x.email === em); return p ? (p.full_name || p.email) : em; };
+    // @mentions in the whole-team chat
+    const mentionable = people.filter(p => p.role !== 'client').map(p => ({ email: p.email, label: p.full_name || p.email.split('@')[0] }));
+    const everyName = [...mentionable.map(x => x.label), me.full_name || ''].filter(Boolean).sort((a, b) => b.length - a.length);
+    const highlight = body => {
+      const parts = []; let i = 0;
+      while (i < body.length) {
+        const at = body.indexOf('@', i);
+        if (at < 0) { parts.push(body.slice(i)); break; }
+        const hit = everyName.find(n => body.startsWith(n, at + 1));
+        if (!hit) { parts.push(body.slice(i, at + 1)); i = at + 1; continue; }
+        parts.push(body.slice(i, at), h('b', { class: 'pmention', text: `@${hit}` })); i = at + 1 + hit.length;
+      }
+      return parts;
+    };
     const saved = sessionStorageGet('tc');
     if (saved && (people.some(p => p.email === saved) || (isAdmin && saved === '*'))) toSel.value = saved;
     const listBox = h('div', { class: 'pchat' });
-    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.tcPh });
+    const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
     let all = [];
@@ -2643,12 +2696,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (!force && key === lastKey) return;
       lastKey = key;
       const atEnd = listBox.scrollHeight - listBox.scrollTop - listBox.clientHeight < 40;
-      clear(listBox).append(list.length ? h('ul', { class: 'pthread' }, list.map(m => h('li', { class: 'team' + (m.author_email === myEmail ? ' mine' : '') },
-        h('div', { class: 'meta' }, h('b', { dir: 'ltr', text: m.author_email || '' }),
-          ` · ${teamRole(m.author_role)}${m.author_name ? ` · ${m.author_name}` : ''} · ${fmtWhen(m.created_at)}`,
-          m.to_email ? h('span', { class: 'ppriv', text: ` · ${T.tcPrivate}` }) : null,
-          m.to_email && toSel.value === '*' ? h('span', { dir: 'ltr', text: ` → ${m.to_email}` }) : null),
-        h('p', { text: m.body }))))
+      const all3 = toSel.value === '*';
+      clear(listBox).append(list.length ? bubbles(list, m => !all3 && m.author_email === myEmail,
+        m => `${m.author_name || m.author_email || ''} · ${m.author_role === 'staff' ? posLabel(m.author_position) : teamRole(m.author_role)}${all3 && m.to_email ? ` → ${nameOf(m.to_email)}` : ''}`,
+        m => (m.to_email && !toSel.value) || all3 ? h('span', { class: 'ppriv', text: `${T.tcPrivate} · ` }) : null, highlight)
         : h('p', { class: 'pempty', text: toSel.value === '*' ? T.tcEmptyAll : toSel.value ? T.tcEmptyOne : T.tcEmpty }));
       form.hidden = toSel.value === '*';
       if (force || atEnd) listBox.scrollTop = listBox.scrollHeight;
@@ -2661,18 +2712,39 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (!error && data) { all = data.reverse(); paint(false); }
       later(doc.hidden ? 60000 : 15000);
     };
-    toSel.addEventListener('change', () => { sessionStorageSet('tc', toSel.value); paint(true); });
+    toSel.addEventListener('change', () => { sessionStorageSet('tc', toSel.value); text.placeholder = toSel.value ? T.tcPh : `${T.tcPh} · ${T.tcMentionHint}`; paint(true); });
+    text.placeholder = toSel.value ? T.tcPh : `${T.tcPh} · ${T.tcMentionHint}`;
+    const sugg = h('div', { class: 'pmentions', hidden: true });
+    const showSugg = () => {
+      if (toSel.value) { sugg.hidden = true; return; }
+      const upto = text.value.slice(0, text.selectionStart || text.value.length);
+      const at = upto.lastIndexOf('@');
+      const q = at >= 0 ? upto.slice(at + 1) : null;
+      if (q === null || /\n/.test(q) || q.length > 30 || (at > 0 && !/\s/.test(upto[at - 1]))) { sugg.hidden = true; return; }
+      const hits = mentionable.filter(x => x.label.toLowerCase().includes(q.toLowerCase())).slice(0, 6);
+      if (!hits.length) { sugg.hidden = true; return; }
+      clear(sugg).append(...hits.map(x => h('button', { type: 'button', class: 'pmentionbtn', text: `@${x.label}`, onmousedown: e => e.preventDefault(), onclick: () => {
+        const rest = text.value.slice(upto.length);
+        text.value = `${upto.slice(0, at)}@${x.label} ${rest}`;
+        const pos = at + x.label.length + 2; text.focus(); text.setSelectionRange(pos, pos);
+        sugg.hidden = true;
+      } })));
+      sugg.hidden = false;
+    };
     const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
       e.preventDefault();
       if (!text.value.trim()) return msg(note, T.required);
       btn.disabled = true;
-      const { error } = await sb.from('team_messages').insert({ body: text.value.trim(), to_email: toSel.value || null });
+      const body = text.value.trim();
+      const mentions = toSel.value ? [] : mentionable.filter(x => body.includes(`@${x.label}`)).map(x => x.email);
+      const { error } = await sb.from('team_messages').insert(Object.assign({ body, to_email: toSel.value || null }, mentions.length ? { mentions } : {}));
       btn.disabled = false;
       if (error) return msg(note, T.failed);
-      text.value = ''; msg(note, '');
+      text.value = ''; text.style.height = ''; msg(note, '');
       win.clearTimeout(timer); await refresh(); paint(true);
-    } }, h('label', null, T.tcWrite, text), btn, note);
-    text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+    } }, sugg, h('label', null, T.tcWrite, text), btn, note);
+    text.addEventListener('input', showSugg);
+    text.addEventListener('blur', () => win.setTimeout(() => { sugg.hidden = true; }, 200));
     clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabTeamChat }),
       h('p', { class: 'note', text: T.tcLead }), field(T.tcTo, toSel), listBox, form));
     await refresh();
@@ -2693,15 +2765,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function tabClientPrivate(panel, me) {
     const myEmail = (me.email || '').toLowerCase();
     const listBox = h('div', { class: 'pchat' });
-    const text = h('textarea', { name: 'body', rows: '2', maxlength: '4000', placeholder: T.tcPh });
+    const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
     let all = [];
     const admin = () => { const m = [...all].reverse().find(x => x.author_email !== myEmail); return m ? m.author_email : null; };
     const paint = () => {
-      clear(listBox).append(all.length ? h('ul', { class: 'pthread' }, all.map(m => h('li', { class: m.author_email === myEmail ? 'client mine' : 'team' },
-        h('div', { class: 'meta' }, h('b', { text: m.author_email === myEmail ? (m.author_name || m.author_email) : 'Admin' }), ` · ${fmtWhen(m.created_at)}`),
-        h('p', { text: m.body })))) : h('p', { class: 'pempty', text: T.tcEmptyOne }));
+      clear(listBox).append(all.length ? bubbles(all, m => m.author_email === myEmail, () => 'Admin') : h('p', { class: 'pempty', text: T.tcEmptyOne }));
       listBox.scrollTop = listBox.scrollHeight;
       form.hidden = !admin();
     };
@@ -2719,7 +2789,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const { error } = await sb.from('team_messages').insert({ body: text.value.trim(), to_email: admin() });
       btn.disabled = false;
       if (error) return msg(note, T.failed);
-      text.value = ''; msg(note, '');
+      text.value = ''; text.style.height = ''; msg(note, '');
       all = []; refresh();
     } }, h('label', null, T.tcWrite, text), btn, note);
     clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabPrivate }),
@@ -3441,6 +3511,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const roleSel = select('role', [['client', T.roles.client], ['staff', T.roles.staff], ['moderator', T.roles.moderator], ['admin', T.roles.admin]], 'client');
       const coSel = select('client_id', clients.map(c => [c.id, (AR && c.name_ar) || c.name]), clients[0] && clients[0].id);
       const coField = field(T.company, coSel);
+      const posSel = select('job_position', [['member', T.posMember], ['senior', T.posSenior], ['manager', T.posManager]], 'member');
+      const posField = field(T.jobPosition, posSel, T.jobPositionNote);
       const box = (name, label, checked) => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name, checked: checked ? true : null }), label);
       const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), money: box('can_money', T.pMoney, true), finance: box('can_finance', T.pFinance, false),
         requests: box('can_requests', T.pRequests, true), internal: box('can_internal', T.pInternal, true),
@@ -3467,6 +3539,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         modNote.hidden = roleSel.value !== 'moderator';
         coField.hidden = roleSel.value !== 'client';
         staffPart.hidden = roleSel.value !== 'staff';
+        posField.hidden = roleSel.value !== 'staff';
         outsidePart.hidden = roleSel.value !== 'staff' && roleSel.value !== 'moderator';
         const all = allBox.querySelector('input').checked;
         coBoxes.forEach(b => { b.querySelector('input').disabled = all; });
@@ -3490,7 +3563,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const personForm = simpleForm(T.addPerson, [
         field(T.email, email), field(T.personName, fullName),
-        field(T.role, roleSel, T.staffDomain), modNote, coField, outsidePart, staffPart, projPart
+        field(T.role, roleSel, T.staffDomain), posField, modNote, coField, outsidePart, staffPart, projPart
       ], async (f, note) => {
         const em = email.value.trim().toLowerCase();
         const role = roleSel.value;
@@ -3506,7 +3579,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           can_money: role !== 'staff' || flag('can_money'),
           can_finance: role === 'staff' && flag('can_money') && flag('can_finance'), can_requests: role !== 'staff' || flag('can_requests'),
           can_internal: role !== 'staff' || flag('can_internal'), outside_email: outside,
-          can_contacts: role === 'staff' && flag('can_contacts') };
+          can_contacts: role === 'staff' && flag('can_contacts'),
+          job_position: role === 'staff' ? (posSel.value || 'member') : null };
         const up = await sb.from('portal_access').upsert(row);
         if (up.error) return msg(note, T.failed);
         // replace the companies this team member works on
@@ -3537,6 +3611,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const fillForm = p => {
         email.value = p.email; fullName.value = p.full_name || '';
         roleSel.value = p.role; if (p.client_id) coSel.value = p.client_id;
+        posSel.value = p.job_position || 'member';
         const set = (k, v) => { const i = personForm.elements[k]; if (i) i.checked = !!v; };
         set('can_work', p.can_work); set('can_files', p.can_files); set('can_finance', p.can_finance);
         set('can_requests', p.can_requests); set('can_internal', p.can_internal); set('all_clients', p.all_clients);
@@ -3589,7 +3664,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
       const rows = people.map(p => h('tr', null,
         h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null),
-        h('td', { text: T.roles[p.role] || p.role }),
+        h('td', null, h('span', { text: T.roles[p.role] || p.role }), p.role === 'staff' ? h('small', { text: posLabel(p.job_position) }) : null),
         h('td', null, permText(p)),
         h('td', null, pill(p.has_login ? 'paid' : 'due', p.has_login ? T.loginYes : T.loginNo),
           p.last_sign_in ? h('small', { text: `${T.colLast}: ${fmtDate(p.last_sign_in)}` }) : null),

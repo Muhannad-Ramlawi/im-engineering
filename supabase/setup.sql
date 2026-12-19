@@ -1719,6 +1719,7 @@ create policy team_messages_remove on public.team_messages for delete to authent
   using (public.is_staff() and author_email = lower(auth.jwt() ->> 'email') and created_at > now() - interval '15 minutes');
 
 -- who is on the team, so anyone on it can pick a person to write to
+drop function if exists public.team_directory();
 create or replace function public.team_directory()
 returns table (email text, full_name text, role text)
 language sql stable security definer set search_path = ''
@@ -2372,6 +2373,108 @@ end $$;
 drop trigger if exists name_requests_alert on public.name_requests;
 create trigger name_requests_alert after insert or update on public.name_requests for each row execute function public.name_request_alert();
 revoke all on function public.name_request_check(), public.name_request_alert() from public, anon, authenticated;
+
+
+-- 4n. Job positions for the IM team (Manager, Senior, Team member), shown on their messages
+alter table public.portal_access add column if not exists job_position text;
+alter table public.portal_access drop constraint if exists portal_access_position_ok;
+alter table public.portal_access add constraint portal_access_position_ok
+  check (job_position is null or job_position in ('manager', 'senior', 'member'));
+alter table public.messages add column if not exists author_position text;
+alter table public.team_messages add column if not exists author_position text;
+
+-- every new message carries its writer's position at the time it was sent
+create or replace function public.stamp_position()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  new.author_position := (select case when a.role = 'staff' then coalesce(a.job_position, 'member') end
+                          from public.portal_access a where a.email = lower(auth.jwt() ->> 'email'));
+  return new;
+end $$;
+drop trigger if exists zz_messages_position on public.messages;
+create trigger zz_messages_position before insert on public.messages for each row execute function public.stamp_position();
+drop trigger if exists zz_team_messages_position on public.team_messages;
+create trigger zz_team_messages_position before insert on public.team_messages for each row execute function public.stamp_position();
+
+drop function if exists public.portal_access_list();
+create or replace function public.portal_access_list()
+returns table (email text, full_name text, role text, client_id uuid, client_name text, active boolean,
+               all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
+               can_requests boolean, can_internal boolean, staff_client_ids uuid[],
+               has_login boolean, last_sign_in timestamptz, can_money boolean, outside_email boolean,
+               can_contacts boolean, project_ids uuid[], job_position text)
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role, a.client_id, c.name, a.active,
+         a.all_clients, a.can_work, a.can_files, a.can_finance, a.can_requests, a.can_internal,
+         coalesce((select array_agg(s.client_id) from public.staff_clients s where s.email = a.email), '{}'),
+         (u.id is not null), u.last_sign_in_at, a.can_money, a.outside_email, a.can_contacts,
+         coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}'),
+         a.job_position
+  from public.portal_access a
+  left join public.clients c on c.id = a.client_id
+  left join auth.users u on lower(u.email) = a.email
+  where public.is_admin()
+  order by a.role, c.name nulls first, a.email
+$$;
+revoke all on function public.portal_access_list() from public, anon;
+grant execute on function public.portal_access_list() to authenticated;
+
+drop function if exists public.team_directory();
+create or replace function public.team_directory()
+returns table (email text, full_name text, role text, job_position text)
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role, a.job_position from public.portal_access a
+  where public.is_staff() and a.active and a.role <> 'client'
+  order by case a.role when 'admin' then 0 when 'moderator' then 1 else 2 end, a.email
+$$;
+revoke all on function public.team_directory() from public, anon;
+grant execute on function public.team_directory() to authenticated;
+
+
+-- @mentions in the whole-team chat: the people named get "mentioned you" instead of the usual alert
+alter table public.team_messages add column if not exists mentions text[] not null default '{}';
+create or replace function public.team_message_alert()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  who text := coalesce(nullif(new.author_name, ''), new.author_email);
+  rcpt text[];
+  named text[];
+  to_role text;
+begin
+  perform set_config('portal.noemail', 'on', true);
+  perform set_config('portal.cid', '', true);
+  perform set_config('portal.sec', 'teamchat', true);
+  -- a private message opens the chat with its sender; a team message opens the whole-team chat
+  perform set_config('portal.ref', case when new.to_email is not null then new.author_email else '' end, true);
+  if new.to_email is not null then
+    rcpt := array[new.to_email];
+    select role into to_role from public.portal_access where email = new.to_email;
+    -- clients see the admin as "Admin"
+    if to_role = 'client' then who := 'Admin, IM Engineering'; end if;
+    perform public.portal_email(rcpt, 'Private message from ' || who, who || ' wrote to you in the portal.', left(new.body, 500));
+  else
+    select array_agg(a.email) into named from public.portal_access a
+    where a.active and a.role <> 'client' and a.email <> new.author_email
+      and a.email = any(coalesce(new.mentions, '{}'));
+    select array_agg(a.email) into rcpt from public.portal_access a
+    where a.active and a.role <> 'client' and a.email <> new.author_email
+      and not (a.email = any(coalesce(named, '{}')));
+    if named is not null then
+      perform public.portal_email(named, who || ' mentioned you in the team chat', who || ' mentioned you in the team chat.', left(new.body, 500));
+    end if;
+    if rcpt is not null then
+      perform public.portal_email(rcpt, 'Team chat: ' || who, who || ' wrote to you in the portal.', left(new.body, 500));
+    end if;
+  end if;
+  return null;
+exception when others then
+  raise warning 'team chat alert not sent: %', sqlerrm;
+  return null;
+end $$;
 
 
 -- 5. First admin -----------------------------------------------------------------
