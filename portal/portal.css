@@ -690,4 +690,6 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
   html.pkbd.psigned .pchatpage form.pchatform{position:static;flex:none;padding-bottom:0!important}
   html.pkbd.psigned .pchatpage{overflow:hidden}
   html.pkbd.psigned body{overflow:hidden}
+  /* Android Chrome pins a fixed box to any parent still holding its slide-in animation, so drop those while typing */
+  html.pkbd.psigned .ppanel,html.pkbd.psigned .ppanel *{animation:none!important}
 }
