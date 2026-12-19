@@ -2477,6 +2477,48 @@ exception when others then
 end $$;
 
 
+-- 4o. Submittals, RFIs and snags under a work item -----------------------------
+-- Each can belong to one of the company's work items, or to none ("General").
+do $$
+declare t text;
+begin
+  foreach t in array array['submittals', 'rfis', 'snags'] loop
+    execute format('alter table public.%I add column if not exists work_item_id uuid', t);
+    if not exists (select 1 from pg_constraint where conname = t || '_work_fk') then
+      execute format('alter table public.%I add constraint %I foreign key (work_item_id, client_id) '
+                     'references public.work_items (id, client_id) on delete set null (work_item_id)', t, t || '_work_fk');
+    end if;
+    execute format('create index if not exists %I on public.%I (work_item_id)', t || '_work_idx', t);
+  end loop;
+end $$;
+
+-- runs as the person saving, so a work item they cannot see can't be picked;
+-- a client keeps the work item an item already has; a work item in a project fills in that project
+create or replace function public.work_link_check()
+returns trigger language plpgsql set search_path = ''
+as $$
+declare wp uuid;
+begin
+  if tg_op = 'UPDATE' and public.portal_role() = 'client' then
+    new.work_item_id := old.work_item_id;
+  end if;
+  if new.work_item_id is not null and (tg_op = 'INSERT' or new.work_item_id is distinct from old.work_item_id) then
+    select w.project_id into wp from public.work_items w where w.id = new.work_item_id and w.client_id = new.client_id;
+    if not found then raise exception 'work item not found for this company'; end if;
+    if wp is not null then new.project_id := wp; end if;
+  end if;
+  return new;
+end $$;
+do $$
+declare t text;
+begin
+  foreach t in array array['submittals', 'rfis', 'snags'] loop
+    execute format('drop trigger if exists zz_work_link on public.%I', t);
+    execute format('create trigger zz_work_link before insert or update on public.%I '
+                   'for each row execute function public.work_link_check()', t);
+  end loop;
+end $$;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

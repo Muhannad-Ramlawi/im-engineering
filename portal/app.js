@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=63';
+import { STR } from './strings.js?v=65';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1144,6 +1144,35 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const p = projById(id);
     return p ? h('small', { class: 'pprojtag', text: projName(p) }) : null;
   };
+  // --- a submittal, RFI or snag can sit under one work item, or under General -----------
+  // a work item box for a form: open work items, plus the one already chosen
+  function workField(list, value) {
+    const open = (list || []).filter(w => w.status !== 'approved' || w.id === value);
+    if (!open.length) return null;
+    return field(T.workField, select('work_item_id', [['', T.workGeneral], ...open.map(w => [w.id, w.title])], value || ''), T.workFieldHint);
+  }
+  const workRec = f => (f.elements.work_item_id ? { work_item_id: val(f, 'work_item_id') || null } : {});
+  // the list split into one group per work item, then General; no headings while nothing is linked
+  function byWork(items, work, render) {
+    const ids = new Set((work || []).map(w => w.id));
+    if (!items.some(x => x.work_item_id && ids.has(x.work_item_id))) return h('div', { class: 'pdrlist' }, render(items));
+    const groups = (work || []).map(w => [w, items.filter(x => x.work_item_id === w.id)]).filter(([, l]) => l.length)
+      .map(([w, l]) => h('div', { class: 'pwgroup' }, h('h3', { class: 'pwghead' }, h('span', { text: w.title }), h('small', { text: ` · ${l.length}` }), pill(w.status, T.status[w.status] || w.status)),
+        h('div', { class: 'pdrlist' }, render(l))));
+    const rest = items.filter(x => !x.work_item_id || !ids.has(x.work_item_id));
+    if (rest.length) groups.push(h('div', { class: 'pwgroup' }, h('h3', { class: 'pwghead' }, h('span', { text: T.workGeneral }), h('small', { text: ` · ${rest.length}` })),
+      h('div', { class: 'pdrlist' }, render(rest))));
+    return h('div', { class: 'pwgroups' }, groups);
+  }
+  // under a work item: how many submittals, RFIs and snags are filed there
+  function workLinks(data, id) {
+    const n = (l, open) => (l || []).filter(x => x.work_item_id === id && open(x)).length;
+    const parts = [
+      [n(data.submittals, () => true), T.tabSubmittals],
+      [n(data.rfis, x => x.status !== 'closed'), T.workOpenRfis],
+      [n(data.snags, x => x.status !== 'closed'), T.workOpenSnags]].filter(([c]) => c > 0);
+    return parts.length ? h('small', { class: 'pworklinks', text: parts.map(([c, t]) => `${t}: ${c}`).join(' · ') }) : null;
+  }
   function scopeData(data, pid) {
     if (!pid) return data;
     const mine = x => x.project_id === pid;
@@ -1517,7 +1546,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   function workRows(data, editable, reload, hideFee) {
     return data.work.map(w => {
       const cells = [
-        h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null, projTag(w.project_id)),
+        h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null, projTag(w.project_id), workLinks(data, w.id)),
         h('td', null, editable ? null : pill(w.status, T.status[w.status] || w.status)),
         h('td', { class: 'ptdprog' }, h('div', { class: 'pbarline' }, h('i', { style: `width:${w.progress || 0}%` })), h('small', { text: `${w.progress || 0}%` })),
         hideFee ? null : h('td', { class: 'num', dir: 'ltr', text: w.fee != null ? money(w.fee, w.currency) : '-' }),
@@ -2105,9 +2134,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (list.some(f => f.size > MAX_FILE)) { msg(note, T.fileTooBig); return false; }
     return true;
   }
-  function submittalCards(data, mode, reload, canEdit) {
+  function submittalCards(data, mode, reload, canEdit, list) {
     // mode: 'client' (gives a review) or 'team' (canEdit = may change, resend and delete)
-    return data.submittals.map(sm => {
+    return (list || data.submittals).map(sm => {
       const note = h('p', { class: 'pmsg' });
       const files = (sm.files || []).map((path, i) => {
         const d = { storage_path: path, file_name: (sm.file_names || [])[i] || path.split('/').pop() };
@@ -2150,6 +2179,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               field(T.sbKind, select('kind', SB_KINDS.map(k => [k, T.sbKinds[k]]), sm.kind)),
               field(T.sbNote, desc),
               field(T.sbReplace, more, T.sbReplaceHint),
+              workField(data.work, sm.work_item_id),
               projField(sm.project_id || ''),
               h('div', { class: 'pcrow acts' }, h('button', { class: 'btn small', type: 'submit', text: T.save }),
                 h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { f.replaceWith(card); } }), note2));
@@ -2159,7 +2189,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               if (!val(f, 'title') || !Number.isInteger(rev) || rev < 0 || rev > 99) return msg(note2, T.required);
               const list = [...(more.files || [])];
               if (!checkSubmittalFiles(list, note2)) return;
-              const rec = Object.assign({ ref: val(f, 'ref') || null, title: val(f, 'title'), kind: val(f, 'kind'), note: val(f, 'note') || null, revision: rev }, projRec(f));
+              const rec = Object.assign({ ref: val(f, 'ref') || null, title: val(f, 'title'), kind: val(f, 'kind'), note: val(f, 'note') || null, revision: rev }, projRec(f), workRec(f));
               let paths = null;
               if (list.length) {
                 msg(note2, T.uploading, true);
@@ -2195,7 +2225,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return card;
     });
   }
-  function submittalForm(cid, reload) {
+  function submittalForm(cid, reload, work) {
     const pickF = h('input', { type: 'file', name: 'files', multiple: true });
     return simpleForm(T.sbAdd, [
       h('div', { class: 'row2' },
@@ -2205,6 +2235,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       field(T.sbKind, select('kind', SB_KINDS.map(k => [k, T.sbKinds[k]]), 'drawing')),
       field(T.sbNote, h('textarea', { name: 'note', rows: '3', maxlength: '4000' })),
       field(T.sbFiles, pickF, T.sbFilesHint),
+      workField(work),
       projField()
     ], async (f, note) => {
       const list = [...(pickF.files || [])];
@@ -2216,7 +2247,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const paths = await uploadSubmittalFiles(cid, list, note);
       if (!paths) return false;
       const { error } = await sb.from('submittals').insert({ client_id: cid, ref: val(f, 'ref') || null, title: val(f, 'title'),
-        kind: val(f, 'kind'), revision: rev, note: val(f, 'note') || null, files: paths, file_names: list.map(x => x.name), ...projRec(f) });
+        kind: val(f, 'kind'), revision: rev, note: val(f, 'note') || null, files: paths, file_names: list.map(x => x.name), ...projRec(f), ...workRec(f) });
       if (error) { await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
       msg(note, '');
       reload();
@@ -2225,8 +2256,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
   const submittalsSection = (data, mode, reload, cid, canEdit) => h('section', { class: 'psec' },
     h('h2', { text: T.sbTitle }), h('p', { class: 'note', text: mode === 'client' ? T.sbLeadClient : T.sbLead }),
-    canEdit ? opener(`+ ${T.sbAdd}`, submittalForm(cid, reload)) : null,
-    data.submittals.length ? h('div', { class: 'pdrlist' }, submittalCards(data, mode, reload, canEdit))
+    canEdit ? opener(`+ ${T.sbAdd}`, submittalForm(cid, reload, data.work)) : null,
+    data.submittals.length ? byWork(data.submittals, data.work, l => submittalCards(data, mode, reload, canEdit, l))
       : h('p', { class: 'pempty', text: mode === 'client' ? T.sbEmptyClient : T.sbEmpty }));
 
   // --- Variation orders: a change to the scope with its cost and time, approved by the client
@@ -2337,7 +2368,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       : h('p', { class: 'pempty', text: mode === 'client' ? T.voEmptyClient : T.voEmpty }));
 
   // --- Snag list: defects to fix, with photos, until both sides close them ------------
-  function snagForm(cid, reload, mode, s0) {
+  function snagForm(cid, reload, mode, s0, work) {
     const pickF = h('input', { type: 'file', name: 'photos', multiple: true, accept: 'image/*' });
     const e = s0 || {};
     const fields = [
@@ -2349,12 +2380,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       mode === 'team' ? field(T.snAssigned, h('input', { name: 'assigned_to', maxlength: '200', value: e.assigned_to || '' }), T.snAssignedHint) : null,
       field(T.snDetails, h('textarea', { name: 'details', rows: '3', maxlength: '4000' }, e.details || '')),
       s0 ? null : field(T.snPhotos, pickF, T.snPhotosHint),
+      mode === 'team' || !s0 ? workField(work, e.work_item_id) : null,
       s0 ? null : projField()
     ];
     return simpleForm(s0 ? T.snEdit : T.snAdd, fields, async (f, note) => {
       if (!val(f, 'title')) { msg(note, T.required); return false; }
       const rec = { title: val(f, 'title'), location: val(f, 'location') || null, details: val(f, 'details') || null, priority: val(f, 'priority') };
       if (mode === 'team') Object.assign(rec, { assigned_to: val(f, 'assigned_to') || null, due_date: val(f, 'due_date') || null });
+      Object.assign(rec, workRec(f));
       if (s0) {
         const { error } = await sb.from('snags').update(rec).eq('id', s0.id);
         if (error) { msg(note, T.failed); return false; }
@@ -2375,7 +2408,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const snPill = x => pill(x.status === 'closed' ? 'approved' : x.status === 'fixed' ? 'sb-submitted' : 'r-new', T.snStatus[x.status] || x.status);
   // what waits on whom: the team fixes open snags, the client checks fixed ones
   const snWaitsOn = (x, mode) => (mode === 'client' ? x.status === 'fixed' : x.status === 'open');
-  function snagCards(list, mode, reload, canAct) {
+  function snagCards(list, mode, reload, canAct, work) {
     return list.map(x => {
       const note = h('p', { class: 'pmsg' });
       const set = status => async () => {
@@ -2391,7 +2424,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         x.status === 'fixed' && (mode === 'client' || canAct) ? h('button', { class: 'btn line small', type: 'button', text: T.snNotFixed, onclick: set('open') }) : null,
         mode === 'team' && canAct && x.status === 'closed' ? h('button', { class: 'btn line small', type: 'button', text: T.snReopen, onclick: set('open') }) : null,
         mayEdit ? h('button', { class: 'linkbtn', type: 'button', text: T.edit, onclick: () => {
-          if (editBox.hidden) clear(editBox).append(snagForm(x.client_id, reload, mode, x));
+          if (editBox.hidden) clear(editBox).append(snagForm(x.client_id, reload, mode, x, work));
           editBox.hidden = !editBox.hidden;
         } }) : null,
         (mode === 'team' ? canAct : x.from_client && x.status === 'open') ? h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
@@ -2430,12 +2463,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         .map(([k, t]) => h('button', { type: 'button', class: 'btn small ' + (k === show ? 'red' : 'line'), text: t,
           onclick: () => { show = k; sessionStorageSet('snf', k); draw(); } })));
       const list = data.snags.filter(x => show === 'all' || (show === 'active' ? x.status !== 'closed' : x.status === show));
-      clear(listBox).append(list.length ? h('div', { class: 'pdrlist' }, snagCards(list, mode, reload, canAct))
+      clear(listBox).append(list.length ? byWork(list, data.work, l => snagCards(l, mode, reload, canAct, data.work))
         : h('p', { class: 'pempty', text: data.snags.length ? T.snNoneHere : (mode === 'client' ? T.snEmptyClient : T.snEmpty) }));
     };
     draw();
     return h('section', { class: 'psec' }, h('h2', { text: T.snTitle }), h('p', { class: 'note', text: mode === 'client' ? T.snLeadClient : T.snLead }),
-      canAct || mode === 'client' ? opener(`+ ${T.snAdd}`, snagForm(cid, reload, mode)) : null,
+      canAct || mode === 'client' ? opener(`+ ${T.snAdd}`, snagForm(cid, reload, mode, null, data.work)) : null,
       data.snags.length ? bar : null, listBox);
   }
 
@@ -2552,13 +2585,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }
     return paths;
   }
-  function rfiForm(cid, reload) {
+  function rfiForm(cid, reload, work) {
     const pickF = h('input', { type: 'file', name: 'files', multiple: true });
     return simpleForm(T.rfiAdd, [
       field(T.rfiSubject, h('input', { name: 'subject', maxlength: '200', required: true })),
       field(T.rfiQuestion, h('textarea', { name: 'question', rows: '4', maxlength: '4000', required: true })),
       field(T.rfiDue, h('input', { name: 'due_date', type: 'date' })),
       field(T.rfiFiles, pickF, T.sbFilesHint),
+      workField(work),
       projField()
     ], async (f, note) => {
       const list = [...(pickF.files || [])];
@@ -2567,7 +2601,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       let paths = [];
       if (list.length) { msg(note, T.sbSending, true); paths = await uploadRfiFiles(cid, list, note); if (!paths) return false; }
       const { error } = await sb.from('rfis').insert({ client_id: cid, subject: val(f, 'subject'), question: val(f, 'question'),
-        due_date: val(f, 'due_date') || null, files: paths, file_names: list.map(x => x.name), ...projRec(f) });
+        due_date: val(f, 'due_date') || null, files: paths, file_names: list.map(x => x.name), ...projRec(f), ...workRec(f) });
       if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return false; }
       msg(note, '');
       reload();
@@ -2577,8 +2611,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const rfiStatePill = r => pill(r.status === 'closed' ? 'approved' : r.status === 'answered' ? 'in_progress' : 'r-new', T.rfiStatus[r.status] || r.status);
   // does this RFI wait on the person looking at it?
   const rfiWaitsOn = (r, mode) => r.status === 'open' && (mode === 'client' ? !r.from_client : r.from_client);
-  function rfiCards(data, mode, reload, canAct) {
-    return data.rfis.map(r => {
+  function rfiCards(data, mode, reload, canAct, list) {
+    return (list || data.rfis).map(r => {
       const note = h('p', { class: 'pmsg' });
       const files = (r.files || []).map((path, i) => {
         const d = { storage_path: path, file_name: (r.file_names || [])[i] || path.split('/').pop() };
@@ -2639,8 +2673,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
   const rfiSection = (data, mode, reload, cid, canAct) => h('section', { class: 'psec' },
     h('h2', { text: T.rfiTitle }), h('p', { class: 'note', text: mode === 'client' ? T.rfiLeadClient : T.rfiLead }),
-    canAct || mode === 'client' ? opener(`+ ${T.rfiAdd}`, rfiForm(cid, reload)) : null,
-    data.rfis.length ? h('div', { class: 'pdrlist' }, rfiCards(data, mode, reload, canAct))
+    canAct || mode === 'client' ? opener(`+ ${T.rfiAdd}`, rfiForm(cid, reload, data.work)) : null,
+    data.rfis.length ? byWork(data.rfis, data.work, l => rfiCards(data, mode, reload, canAct, l))
       : h('p', { class: 'pempty', text: T.rfiEmpty }));
 
   // --- Messages: a chat between a company and the team members on it -----------------

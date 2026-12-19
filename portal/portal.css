@@ -693,3 +693,9 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
   /* Android Chrome pins a fixed box to any parent still holding its slide-in animation, so drop those while typing */
   html.pkbd.psigned .ppanel,html.pkbd.psigned .ppanel *{animation:none!important}
 }
+/* submittals, RFIs and snags grouped under each work item, then General */
+.pwgroups{display:grid;gap:18px}
+.pwghead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:16px;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid var(--red)}
+.pwghead small{color:var(--mute);font-weight:600}
+.pwghead .pill{margin-inline-start:auto}
+.pworklinks{display:block;margin-top:4px;color:var(--red);font-weight:600}
