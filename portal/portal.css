@@ -498,7 +498,7 @@ html.psigned .phead .pco .plogo{width:120px;height:52px;max-width:none}
   .pmsignout{width:100%;margin-top:14px;background:#fff}
   html.pmsheet-open{overflow:hidden}
   /* a company's sections sit as a row above its page */
-  html.psigned .psubtabs{top:calc(var(--ptop,0px) + var(--pbarh,64px));margin-inline:calc(-1*clamp(16px,4vw,32px));padding-inline:clamp(16px,4vw,32px)}
+  html.psigned .psubtabs{top:var(--psubtop,calc(var(--ptop,0px) + var(--pbarh,64px)));margin-inline:calc(-1*clamp(16px,4vw,32px));padding-inline:clamp(16px,4vw,32px)}
 }
 @keyframes pmup{from{transform:translateY(100%)}to{transform:none}}
 @keyframes pmfade{from{opacity:0}to{opacity:1}}
@@ -597,4 +597,13 @@ html,body{max-width:100%;overflow-x:clip}
   html.psigned .pbar .pbell svg{width:20px;height:20px}
   html.psigned .pbar .pbell .pdot{top:-3px;inset-inline-end:-3px}
   .pmnav{padding-inline:max(4px,env(safe-area-inset-left,0px)) max(4px,env(safe-area-inset-right,0px))}
+}
+@media (max-width:979px){
+  html.psigned .psubtabs{margin-top:-12px;padding-top:10px;padding-bottom:10px;background:#f0f2f5;box-shadow:0 1px 0 var(--line)}
+}
+/* phones: a timeline step keeps its text full width, with its buttons on the line below */
+@media (max-width:640px){
+  .pms{flex-wrap:wrap}
+  .pms .pmsbody{flex:1 1 calc(100% - 28px)}
+  .pms>.acts{flex-basis:100%;padding-inline-start:28px}
 }

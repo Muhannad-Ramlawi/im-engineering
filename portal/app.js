@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=49';
+import { STR } from './strings.js?v=50';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -66,6 +66,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       root.style.setProperty('--ptabh', `${main ? Math.round(main.getBoundingClientRect().height) : 0}px`);
       const pb = root.querySelector('.pbar');
       root.style.setProperty('--pbarh', `${pb ? Math.round(pb.getBoundingClientRect().height) : 0}px`);
+      // where the company tab row sticks: right under the top bar, wherever the bar itself sticks
+      const barTop = pb ? (parseFloat(win.getComputedStyle(pb).top) || 0) : 0;
+      root.style.setProperty('--psubtop', `${Math.round(barTop + (pb ? pb.getBoundingClientRect().height : 0))}px`);
     };
     let queued = false;
     // an eye button on every password box, to show or hide what is typed
