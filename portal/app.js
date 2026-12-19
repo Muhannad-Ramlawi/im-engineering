@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=53';
+import { STR } from './strings.js?v=54';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -3674,23 +3674,36 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             if (err) { e.currentTarget.disabled = false; return msg(note, usersErr(err)); }
             loginFlash = T.luRemoved.replace('{e}', p.email); load();
           } }) : null, note);
+        // after a login is made: send the details yourself by WhatsApp, your email app, or copy them
+        const shareDetails = (isNew, pass) => {
+          const portal = AR ? 'https://imengineering.net/ar/portal/' : 'https://imengineering.net/portal/';
+          const text = T.luShareText.replace('{n}', p.full_name ? ` ${p.full_name}` : '').replace('{e}', p.email).replace('{p}', pass).replace('{l}', portal);
+          const done = () => { loginFlash = (isNew ? T.luCreated : T.luSaved).replace('{e}', p.email); load(); };
+          const copied = h('small', { class: 'pmsg' });
+          clear(acts).append(h('div', { class: 'pshare' },
+            h('b', { text: (isNew ? T.luCreatedShort : T.luSavedShort) }),
+            h('small', { text: T.luShareHint }),
+            h('div', { class: 'pshareBtns' },
+              h('a', { class: 'btn small pwa', href: `https://wa.me/?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener', text: T.luShareWa }),
+              h('a', { class: 'btn line small', href: `mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent(T.luShareSubject)}&body=${encodeURIComponent(text)}`, text: T.luShareMail }),
+              h('button', { class: 'btn line small', type: 'button', text: T.luShareCopy, onclick: async () => {
+                try { await win.navigator.clipboard.writeText(text); msg(copied, T.luCopied, true); } catch (e) { msg(copied, T.failed); }
+              } })),
+            copied,
+            h('button', { class: 'linkbtn', type: 'button', text: T.luShareDone, onclick: done })));
+        };
         const askPass = isNew => {
           const pw = h('input', { type: 'text', name: 'lu_pass', autocomplete: 'off', spellcheck: 'false', dir: 'ltr', minlength: '8', maxlength: '72', 'aria-label': T.luPassLabel });
           const save = h('button', { class: 'btn red small', type: 'submit', text: isNew ? T.luCreate : T.savePass });
-          const send = h('input', { type: 'checkbox', name: 'lu_send' }); send.checked = true;
           clear(acts).append(h('form', { class: 'pinline pnodraft', novalidate: true, onsubmit: async e => {
             e.preventDefault();
             if (pw.value.length < 8) return msg(note, T.passShort);
             save.disabled = true; msg(note, T.luWorking, true);
-            const res = {};
-            const err = await usersCall({ action: isNew ? 'create' : 'password', email: p.email, password: pw.value, send: send.checked }, res);
+            const err = await usersCall({ action: isNew ? 'create' : 'password', email: p.email, password: pw.value });
             save.disabled = false;
             if (err) return msg(note, usersErr(err));
-            const base = send.checked && res.emailed ? (isNew ? T.luCreatedMailed : T.luSavedMailed) : (isNew ? T.luCreated : T.luSaved);
-            const extra = send.checked && !res.emailed ? ` ${res.email_error === 'no_email_key' ? T.luMailOff : T.luMailFail}` : '';
-            loginFlash = base.replace('{e}', p.email) + extra; load();
+            shareDetails(isNew, pw.value);
           } }, h('label', null, T.luPassLabel, pw),
-            h('label', { class: 'pcheck' }, send, h('span', { text: T.luSend })),
             h('button', { class: 'linkbtn', type: 'button', text: T.luMake, onclick: () => { pw.value = makePassword(); pw.focus(); } }),
             save, h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { msg(note, ''); showButtons(); } }), note));
           pw.focus();
