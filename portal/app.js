@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=55';
+import { STR } from './strings.js?v=56';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2654,7 +2654,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     text.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
     clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabTeamChat }),
       h('p', { class: 'note', text: T.tcLead }), field(T.tcTo, toSel), listBox, form));
-    await refresh(); paint(true);
+    await refresh();
+    if (sessionStorageGet('tc') === '@latest') {
+      const last = [...all].reverse().find(m => m.to_email === myEmail && m.author_email !== myEmail);
+      const pick = last && people.some(p => p.email === last.author_email) ? last.author_email : '';
+      toSel.value = pick; sessionStorageSet('tc', pick);
+    }
+    paint(true);
   }
 
   // --- a client's private messages with the admin -------------------------------------
@@ -3046,7 +3052,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let coNames = new Map();
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
-      if (n.section === 'teamchat') { sessionStorageSet('tc', n.ref || ''); return goTab('teamchat'); }
+      if (n.section === 'teamchat') {
+        // a private message opens the chat with whoever wrote; older notifications carry no sender,
+        // so for those the chat opens on the newest private message sent to me
+        sessionStorageSet('tc', n.ref || (/^Private message/i.test(n.title || '') ? '@latest' : ''));
+        return goTab('teamchat');
+      }
       if (n.section === 'accounts' || n.section === 'settings') return goTab(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
       goTab('dash');
