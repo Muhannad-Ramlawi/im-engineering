@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=47';
+import { STR } from './strings.js?v=48';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -233,7 +233,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const sheet = h('div', { class: 'pmsheet', hidden: true, role: 'dialog', 'aria-label': T.navMore });
     const close = () => { sheet.hidden = true; doc.documentElement.classList.remove('pmsheet-open'); };
     const open = () => { sheet.hidden = false; doc.documentElement.classList.add('pmsheet-open'); };
-    const go = k => { close(); pick(k); win.scrollTo({ top: 0, behavior: 'smooth' }); };
+    const go = k => { close(); toTop(); smooth(() => pick(k)); };
     clear(sheet).append(h('div', { class: 'pmsheetbg', onclick: close }),
       h('div', { class: 'pmsheetbox' },
         h('div', { class: 'pmsheethead' }, h('b', { text: T.navMore }), h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: close })),
@@ -254,7 +254,29 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('span', { text: T.navMore }), rest.some(([k, t]) => dot(labelOf(k, t))) ? h('i', { class: 'pmdot', text: '' }) : null));
     clear(holder).append(bar, sheet);
   }
-  const tabBtn = (k, label, on, go) => h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', onclick: go },
+  // a grey outline of the page that shimmers while it loads, in place of "Loading..."
+  function loadingEl() {
+    const bar = w => h('i', { style: `width:${w}%` });
+    return h('div', { class: 'pskel', role: 'status', 'aria-label': T.loading },
+      h('div', { class: 'pskelcard' }, bar(40), bar(90), bar(75)),
+      h('div', { class: 'pskelcard' }, bar(55), bar(85), bar(65)),
+      h('div', { class: 'pskelcard' }, bar(35), bar(80)));
+  }
+  // switching pages cross-fades the old page into the new one where the browser can, like the phone apps
+  const smooth = fn => {
+    // a cross-fade is only a fade, so it stays on even when the phone asks for less motion
+    if (doc.startViewTransition) {
+      try {
+        const vt = doc.startViewTransition(() => { fn(); });
+        // a fade that gets cut short (the window resized, say) is no error
+        [vt.ready, vt.finished, vt.updateCallbackDone].forEach(pr => pr && pr.catch(() => {}));
+        return;
+      } catch (e) { /* fall through */ }
+    }
+    fn();
+  };
+  const toTop = () => { if (win.scrollY > 120) win.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const tabBtn = (k, label, on, go) => h('button', { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', onclick: () => { toTop(); smooth(go); } },
     tabIcon(k), h('span', { class: 'ptablabel', text: label }));
   // the IM Engineering logo already in the page header, for printouts
   const siteLogo = () => { const i = doc.querySelector('header .brand img'); return i ? i.getAttribute('src') : null; };
@@ -431,7 +453,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const id = ++routeId;
     if (!session) { bellGo = null; bellCount = null; setBell(0); return viewSignIn(); }
     if (mode === 'setpass') return viewSetPass();
-    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, h('p', { class: 'pempty', text: T.loading }))));
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, loadingEl())));
     const { data, error } = await sb.rpc('portal_me');
     if (id !== routeId) return;
     if (error) return viewError();
@@ -639,7 +661,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // The Notifications tab: everything new for this person, newest first. Opening it marks all as read.
   async function tabNotes(panel, open, onCount, companyName, openSettings) {
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     const r = await sb.from('portal_notifications').select('*').order('created_at', { ascending: false }).limit(100);
     if (r.error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
     const rows = r.data || [];
@@ -772,7 +794,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // a new display name, asked for here and approved by the admin in Accounts
   function nameBlock(me) {
-    const box = h('div', { class: 'psetblock' }, h('h3', { text: T.nrTitle }), h('p', { class: 'pempty', text: T.loading }));
+    const box = h('div', { class: 'psetblock' }, h('h3', { text: T.nrTitle }), loadingEl());
     const draw = async () => {
       const { data, error } = await sb.from('name_requests').select('*').eq('email', (me.email || '').toLowerCase())
         .order('created_at', { ascending: false }).limit(1);
@@ -2336,7 +2358,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       sessionStorageSet('sq', q);
       const me = ++n;
       if (q.length < 2) return clear(out).append(h('p', { class: 'note', text: T.srHint }));
-      clear(out).append(h('p', { class: 'pempty', text: T.loading }));
+      clear(out).append(loadingEl());
       const { data, error } = await sb.rpc('portal_search', { q });
       if (me !== n) return;
       if (error) return clear(out).append(h('p', { class: 'pmsg err', text: T.loadFail }));
@@ -2544,7 +2566,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- Team chat: only the admin, moderators and team members, to everyone or to one person
   const teamRole = r => (r === 'admin' ? T.roles.admin : r === 'moderator' ? T.roles.moderator : r === 'client' ? T.roles.client : T.teamMember);
   async function tabTeamChat(panel, me) {
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     const myEmail = (me.email || '').toLowerCase();
     const isAdmin = me.role === 'admin';
     let people = [];
@@ -2655,7 +2677,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- admin: every uploaded file, to clear space before the free 1 GB fills ----------
   const sizeOr0 = n => (n ? fmtSize(n) : '0 KB');
   async function tabStorage(panel) {
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     const { data, error } = await sb.rpc('portal_files');
     if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
     let files = data || [];
@@ -2740,7 +2762,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- admin: who added, changed or removed what, and when ----------------------------
   async function tabActivity(panel) {
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     let clients = [];
     try { clients = await getClients(); } catch (e) { /* names are optional */ }
     const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
@@ -2749,7 +2771,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const typePick = select('type', [['', T.actAllTypes], ...types.map(k => [k, T.actTypes[k]])], sessionStorageGet('actt') || '');
     const listBox = h('div');
     const load = async () => {
-      clear(listBox).append(h('p', { class: 'pempty', text: T.loading }));
+      clear(listBox).append(loadingEl());
       let q = sb.from('activity_log').select('*').order('at', { ascending: false }).limit(300);
       if (coPick.value) q = q.eq('client_id', coPick.value);
       if (typePick.value) q = q.eq('item_type', typePick.value);
@@ -2772,7 +2794,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- admin: money across every company ----------------------------------------
   async function tabMoney(panel, goTab) {
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     let clients, invs, pays;
     try {
       const [c, i, p] = await Promise.all([getClients(),
@@ -2829,7 +2851,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const enqPill = st => pill(st === 'new' ? 'r-new' : st === 'won' ? 'approved' : st === 'lost' ? 'declined' : 'in_progress', T.enqStatus[st] || st);
   async function tabEnquiries(panel, onCount) {
     const load = async () => {
-      clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+      clear(panel).append(loadingEl());
       const { data, error } = await sb.from('quote_requests').select('*').order('created_at', { ascending: false }).limit(500);
       if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
       const list = data || [];
@@ -2878,7 +2900,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', { class: 'phead pnoprint' }, greeting(me),
         h('div', { class: 'pco' }, logoImg(logoPath, company), h('div', null, h('span', { class: 'kicker', text: T.yourCompany }), h('b', { text: company })))),
       body)));
-    body.append(h('p', { class: 'pempty', text: T.loading }));
+    body.append(loadingEl());
     let all;
     try { all = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
     setProjects(all.projects, 'cp');
@@ -3040,7 +3062,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // the team's dashboard: every company this person works on, with the progress of its work
   async function tabDash(panel, me, goTab) {
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     let clients, work, reqs, drs;
     try {
       const [c, w, r, d] = await Promise.all([getClients(),
@@ -3128,7 +3150,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function tabClients(panel, me) {
     const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests, money: me.can_money !== false,
       contacts: !!me.can_contacts };
-    clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+    clear(panel).append(loadingEl());
     let clients;
     try { clients = await getClients(); } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
     if (!clients.length) return clear(panel).append(h('p', { class: 'pempty', text: T.noCompanies }));
@@ -3140,7 +3162,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(panel).append(h('div', { class: 'ppick' }, field(T.pickCompany, pick)), body);
 
     async function load() {
-      clear(body).append(h('p', { class: 'pempty', text: T.loading }));
+      clear(body).append(loadingEl());
       let all;
       try { all = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
       const cr = can.contacts ? await sb.from('client_contacts').select('*').eq('client_id', cid).order('created_at', { ascending: true }) : null;
@@ -3176,7 +3198,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const drawSub = () => {
         clear(subBar).append(...subs.map(([k, t]) => h('button', { type: 'button', role: 'tab',
           'aria-selected': k === cur ? 'true' : 'false', text: label(k, t),
-          onclick: () => { cur = k; sessionStorageSet('pcs', k); drawSub(); } })));
+          onclick: () => smooth(() => { cur = k; sessionStorageSet('pcs', k); drawSub(); }) })));
         clear(sub).append(...(
           cur === 'overview' ? [
             workDashboard(data.work),
@@ -3303,7 +3325,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   async function tabInternal(panel) {
     const load = async () => {
-      clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+      clear(panel).append(loadingEl());
       const { data, error } = await sb.from('documents').select('*').eq('area', 'internal').order('created_at', { ascending: false });
       if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
       clear(panel).append(h('p', { class: 'lead', text: T.internalLead }),
@@ -3338,7 +3360,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let loginFlash = '';
     const load = async () => {
       const flash = loginFlash; loginFlash = '';
-      clear(panel).append(h('p', { class: 'pempty', text: T.loading }));
+      clear(panel).append(loadingEl());
       let clients, people, allProjects = [], nameReqs = [];
       try {
         clients = await getClients();
@@ -3675,7 +3697,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const drawSub = () => {
         clear(subBar).append(...[['people', T.subPeople], ['logins', T.subLogins], ['companies', T.companiesTitle]].map(([k, t]) => h('button', {
           type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: k === 'people' && nameReqs.length ? `${t} (${nameReqs.length})` : t,
-          onclick: () => { cur = k; sessionStorageSet('pas', k); drawSub(); } })));
+          onclick: () => smooth(() => { cur = k; sessionStorageSet('pas', k); drawSub(); }) })));
         clear(sub).append(...(cur === 'people' ? [
           nameReqs.length ? section(T.nrAdminTitle, table([T.colEmail, T.nrFrom, T.nrTo, T.colAdded, ''], nameReqs.map(r => h('tr', null,
             h('td', null, h('b', { dir: 'ltr', text: r.email })), h('td', { text: r.old_name || '-' }), h('td', null, h('b', { text: r.new_name })),
