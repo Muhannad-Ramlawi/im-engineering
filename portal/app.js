@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=57';
+import { STR } from './strings.js?v=58';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -518,10 +518,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     mode = null;
     try { win.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
     try { Object.keys(win.localStorage).filter(k => k.startsWith('im-portal-where:')).forEach(k => win.localStorage.removeItem(k)); } catch (e) { /* ignore */ }
-    // this device stops getting the signed-out person's notifications
+    // this device stops getting the signed-out person's notifications; the phone keeps its
+    // permission, so the same person gets them back by just signing in again
     try {
       const sub = await pushSub();
-      if (sub) { await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+      if (sub) {
+        await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint });
+        const who = (curSession && curSession.user && curSession.user.email) || '';
+        try { win.localStorage.setItem('im-portal-push-owner', who.toLowerCase()); } catch (e) { /* ignore */ }
+      }
     } catch (e) { /* ignore */ }
     // sign out on this device only, so other phones and computers stay signed in
     await sb.auth.signOut({ scope: 'local' });
@@ -562,6 +567,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (!pushSupported()) return null;
     const reg = await nav.serviceWorker.getRegistration();
     return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+  };
+  // after signing back in: if this device had notifications on for this same person, turn them back on
+  const pushResume = async me => {
+    try {
+      const owner = win.localStorage.getItem('im-portal-push-owner');
+      if (!owner || owner !== String(me.email || '').toLowerCase()) return;
+      if (!pushSupported() || win.Notification.permission !== 'granted') return;
+      const sub = await pushSub();
+      if (!sub) return;
+      const j = sub.toJSON();
+      const { error } = await sb.rpc('portal_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: AR ? 'ar' : 'en' });
+      if (!error) win.localStorage.removeItem('im-portal-push-owner');
+    } catch (e) { /* the person can still turn them on in Settings */ }
   };
   const keyBytes = b64 => {
     const pad = '='.repeat((4 - (b64.length % 4)) % 4);
@@ -632,7 +650,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const draw = async () => {
       let sub = null;
       try { sub = await pushSub(); } catch (e) { sub = null; }
-      const on = !!sub && win.Notification.permission === 'granted';
+      let parked = false;
+      try { parked = !!win.localStorage.getItem('im-portal-push-owner'); } catch (e) { parked = false; }
+      const on = !!sub && win.Notification.permission === 'granted' && !parked;
       btn.textContent = on ? T.pushOff : T.pushOn;
       btn.onclick = on ? turnOff : turnOn;
     };
@@ -650,6 +670,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const j = sub.toJSON();
         const { error } = await sb.rpc('portal_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: AR ? 'ar' : 'en' });
         if (error) { await sub.unsubscribe(); throw error; }
+        try { win.localStorage.removeItem('im-portal-push-owner'); } catch (e) { /* ignore */ }
         msg(note, T.pushDone, true);
       } catch (e) { msg(note, T.pushFail); }
       btn.disabled = false; draw();
@@ -3018,7 +3039,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[picker, coverSlot, panel].filter(Boolean))), mnav);
     draw();
     openPending(n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
-    maybeTour(me);
+    maybeTour(me); pushResume(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
 
@@ -3092,7 +3113,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     drawTabs(); show();
     refreshView = () => show();
     openPending(openNote);
-    maybeTour(me);
+    maybeTour(me); pushResume(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
     if (isMgr && current !== 'enquiries') {
       sb.from('quote_requests').select('id', { count: 'exact', head: true }).eq('status', 'new')
