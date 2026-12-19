@@ -1104,6 +1104,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
     const [vo, sn] = await Promise.all([by(sb.from('variations').select('*')).order('created_at', { ascending: false }),
       by(sb.from('snags').select('*')).order('created_at', { ascending: false })]);
+    const wl = await sb.from('rfis').select('work_item_id').limit(1);
+    WORK_DB = !wl.error;
     const [pr, ms, rf, mg] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
       by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }),
       by(sb.from('rfis').select('*')).order('created_at', { ascending: false }),
@@ -1146,7 +1148,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   };
   // --- a submittal, RFI or snag can sit under one work item, or under General -----------
   // a work item box for a form: open work items, plus the one already chosen
+  // stays hidden until the database has the work item link
+  let WORK_DB = false;
   function workField(list, value) {
+    if (!WORK_DB) return null;
     const open = (list || []).filter(w => w.status !== 'approved' || w.id === value);
     if (!open.length) return null;
     return field(T.workField, select('work_item_id', [['', T.workGeneral], ...open.map(w => [w.id, w.title])], value || ''), T.workFieldHint);
