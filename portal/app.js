@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=56';
+import { STR } from './strings.js?v=57';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2661,6 +2661,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       toSel.value = pick; sessionStorageSet('tc', pick);
     }
     paint(true);
+    // opened from a notification: go straight to the reply box
+    if (sessionStorageGet('tcreply') === '1') {
+      sessionStorageSet('tcreply', '');
+      win.setTimeout(() => { try { form.scrollIntoView({ block: 'center', behavior: 'smooth' }); text.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 350);
+    }
   }
 
   // --- a client's private messages with the admin -------------------------------------
@@ -3056,6 +3061,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         // a private message opens the chat with whoever wrote; older notifications carry no sender,
         // so for those the chat opens on the newest private message sent to me
         sessionStorageSet('tc', n.ref || (/^Private message/i.test(n.title || '') ? '@latest' : ''));
+        sessionStorageSet('tcreply', '1');
         return goTab('teamchat');
       }
       if (n.section === 'accounts' || n.section === 'settings') return goTab(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
