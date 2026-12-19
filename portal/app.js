@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=48';
+import { STR } from './strings.js?v=49';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -529,7 +529,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const USERS_URL = `${cfg.url}/functions/v1/portal-users`;
   const usersCall = async body => {
     try {
-      const { data } = await sb.auth.getSession();
+      let { data } = await sb.auth.getSession();
+      if (data && data.session && data.session.expires_at && data.session.expires_at * 1000 < Date.now() + 60000) ({ data } = await sb.auth.refreshSession());
       const tok = data && data.session && data.session.access_token;
       const res = await win.fetch(USERS_URL, { method: 'POST', body: JSON.stringify(body),
         headers: { 'Content-Type': 'application/json', apikey: cfg.key, Authorization: `Bearer ${tok}` } });
@@ -538,7 +539,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return j.error || (res.status === 404 ? 'not_set_up' : 'failed');
     } catch (e) { return 'not_set_up'; }
   };
-  const usersErr = code => ({ not_set_up: T.luNotReady, bad_password: T.passShort, weak_or_taken: T.luWeak, exists: T.luExists }[code] || T.failed);
+  const usersErr = code => ({ not_set_up: T.luNotReady, bad_password: T.passShort, weak_or_taken: T.luWeak, exists: T.luExists, signed_out: T.luSignedOut, not_admin: T.luNotAdmin, key_problem: T.luKey, no_login: T.luNoLogin }[code] || T.failed);
   const makePassword = () => {
     const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
     const r = new Uint32Array(12); win.crypto.getRandomValues(r);
