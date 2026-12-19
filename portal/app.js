@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=50';
+import { STR } from './strings.js?v=51';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -523,7 +523,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const sub = await pushSub();
       if (sub) { await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
     } catch (e) { /* ignore */ }
-    await sb.auth.signOut();
+    // sign out on this device only, so other phones and computers stay signed in
+    await sb.auth.signOut({ scope: 'local' });
   }
 
   // --- notifications -----------------------------------------------------------
@@ -539,6 +540,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         headers: { 'Content-Type': 'application/json', apikey: cfg.key, Authorization: `Bearer ${tok}` } });
       const j = await res.json().catch(() => ({}));
       if (res.ok && j.ok) return null;
+      // an ended sign-in: try a fresh one once before giving up
+      if (j.error === 'signed_out' && !body._retried) {
+        const r2 = await sb.auth.refreshSession();
+        if (!r2.error && r2.data && r2.data.session) return usersCall(Object.assign({}, body, { _retried: true }));
+      }
       return j.error || (res.status === 404 ? 'not_set_up' : 'failed');
     } catch (e) { return 'not_set_up'; }
   };
