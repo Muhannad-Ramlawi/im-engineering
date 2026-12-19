@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=60';
+import { STR } from './strings.js?v=61';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -55,6 +55,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       await new Promise(r => win.setTimeout(r, Math.max(0, 600 - (Date.now() - started))));
       ind.classList.remove('spin'); set(0, true); pull = 0; busy = false;
     });
+  })();
+
+  // phones: while typing in a chat, hide the bottom bar and fit the chat above the keyboard
+  (function chatKeyboard() {
+    const vv = win.visualViewport;
+    const setH = () => { if (vv) doc.documentElement.style.setProperty('--pvvh', `${Math.round(vv.height)}px`); };
+    if (vv) { vv.addEventListener('resize', setH); setH(); }
+    const typing = on => {
+      doc.documentElement.classList.toggle('pkbd', on);
+      if (on) win.setTimeout(() => { const box = root.querySelector('.pchatpage .pchat'); if (box) box.scrollTop = box.scrollHeight; }, 300);
+    };
+    root.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('.pchatform')) typing(true); });
+    root.addEventListener('focusout', e => { if (e.target.closest && e.target.closest('.pchatform')) win.setTimeout(() => { if (!root.querySelector('.pchatform :focus')) typing(false); }, 150); });
   })();
 
   // chat boxes: grow with the text, and on a computer Enter sends (Shift+Enter starts a new line)
@@ -2623,10 +2636,30 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- Messages: a chat between a company and the team members on it -----------------
   function chatSection(data, mode, cid, reload) {
     const listBox = h('div', { class: 'pchat' });
+    // one conversation per project, plus a general one, so each project's talk stays together
+    const limited = projLimited();
+    const convs = PROJ.list.length ? [...(limited ? [] : [['', T.chatGeneral]]), ...PROJ.list.map(p => [p.id, projName(p)])] : [];
+    const convKey = `chatp:${cid || 'me'}`;
+    let conv = (() => {
+      const saved = sessionStorageGet(convKey);
+      if (PROJ.cur && convs.some(c => c[0] === PROJ.cur)) return PROJ.cur;
+      if (saved !== null && convs.some(c => c[0] === saved)) return saved;
+      return convs.length ? convs[0][0] : '';
+    })();
+    const inConv = m => !convs.length || (m.project_id || '') === conv;
+    const convBar = convs.length ? h('div', { class: 'pconvs', role: 'tablist', 'aria-label': T.chatConvs }) : null;
+    const drawConvs = () => {
+      if (!convBar) return;
+      clear(convBar).append(...convs.map(([id, name]) => h('button', { type: 'button', role: 'tab', class: 'pconv' + (id === conv ? ' on' : ''),
+        'aria-selected': id === conv ? 'true' : 'false', text: name, onclick: () => {
+          conv = id; sessionStorageSet(convKey, id); drawConvs(); shown = everything.filter(inConv); listBox.dataset.done = ''; paint();
+        } })));
+    };
     const text = h('textarea', { name: 'body', rows: '1', maxlength: '4000', placeholder: T.chatPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
-    let shown = data.messages.filter(m => m.kind === 'chat');
+    let everything = data.messages.filter(m => m.kind === 'chat');
+    let shown = everything.filter(inConv);
     const paint = () => {
       const atEnd = listBox.scrollHeight - listBox.scrollTop - listBox.clientHeight < 40;
       clear(listBox).append(shown.length ? msgList(shown, mode === 'client') : h('p', { class: 'pempty', text: T.chatEmpty }));
@@ -2641,7 +2674,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (cid) q = q.eq('client_id', cid);
       const { data: rows, error } = await q;
       if (!error && rows) {
-        const list = rows.reverse().filter(m => !PROJ.cur || !m.project_id || m.project_id === PROJ.cur);
+        everything = rows.reverse();
+        const list = everything.filter(inConv);
         if (list.length !== shown.length || (list.length && list[list.length - 1].id !== shown[shown.length - 1].id)) { shown = list; paint(); }
       }
       later(doc.hidden ? 60000 : 15000);
@@ -2650,17 +2684,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       e.preventDefault();
       if (!text.value.trim()) return msg(note, T.required);
       btn.disabled = true;
-      const { error } = await sb.from('messages').insert({ client_id: cid, kind: 'chat', body: text.value.trim(), ...projRec(form) });
+      const { error } = await sb.from('messages').insert({ client_id: cid, kind: 'chat', body: text.value.trim(), project_id: convs.length ? (conv || null) : null });
       btn.disabled = false;
       if (error) return msg(note, T.failed);
       text.value = ''; text.style.height = ''; msg(note, '');
       listBox.dataset.done = '';
       win.clearTimeout(timer); refresh();
-    } }, h('label', null, T.chatWrite, text), PROJ.list.length ? projField() : null, btn, note);
+    } }, h('label', null, T.chatWrite, text), btn, note);
+    drawConvs();
     win.setTimeout(paint, 0);
     later(15000);
-    return h('section', { class: 'psec' }, h('h2', { text: T.chatTitle }),
-      h('p', { class: 'note', text: mode === 'client' ? T.chatLeadClient : T.chatLead }), listBox, form);
+    return h('section', { class: 'psec pchatpage' }, h('h2', { text: T.chatTitle }),
+      h('p', { class: 'note', text: mode === 'client' ? T.chatLeadClient : T.chatLead }), convBar, listBox, form);
   }
 
   // --- Team chat: only the admin, moderators and team members, to everyone or to one person
@@ -2765,7 +2800,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     } }, sugg, h('label', null, T.tcWrite, text), btn, note);
     text.addEventListener('input', showSugg);
     text.addEventListener('blur', () => win.setTimeout(() => { sugg.hidden = true; }, 200));
-    clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabTeamChat }),
+    clear(panel).append(h('section', { class: 'psec pchatpage' }, h('h2', { text: T.tabTeamChat }),
       h('p', { class: 'note', text: T.tcLead }), field(T.tcTo, toSel), listBox, form));
     await refresh();
     if (sessionStorageGet('tc') === '@latest') {
@@ -2812,7 +2847,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       text.value = ''; text.style.height = ''; msg(note, '');
       all = []; refresh();
     } }, h('label', null, T.tcWrite, text), btn, note);
-    clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabPrivate }),
+    clear(panel).append(h('section', { class: 'psec pchatpage' }, h('h2', { text: T.tabPrivate }),
       h('p', { class: 'note', text: T.tcLeadClient }), listBox, form));
     await refresh();
   }
