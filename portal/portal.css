@@ -575,3 +575,26 @@ html.psigned .ppanel>*:nth-child(n+4){animation-delay:.09s}
   .pskelcard i{animation:none}
   html.psigned .ptabs button:active,html.psigned .pmnav button:active,html.psigned .pmtile:active,html.psigned .btn:active,html.psigned .pbell:active{transform:none}
 }
+
+/* ---- iPhone fit (Dec 2026): no zoom when typing, no sideways drift, cleaner top bar ---- */
+html,body{max-width:100%;overflow-x:clip}
+.pagehead h1,.pagehead p{overflow-wrap:anywhere}
+#portal form,#portal .pform{max-width:100%}
+@media (max-width:979px),(hover:none){
+  input,select,textarea{font-size:16px!important}
+}
+@media (max-width:979px){
+  html.psigned .pbar{padding-top:calc(10px + env(safe-area-inset-top,0px));padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px));
+    margin-inline:calc(-1*max(5vw,16px));gap:10px;min-height:60px;box-shadow:0 1px 0 var(--line)}
+  html.inapp.psigned .pbar{top:0}
+  html.psigned .pbar .pavatar{width:36px;height:36px;font-size:13px}
+  html.psigned .pbar .pwho{min-width:0;flex:1 1 auto}
+  html.psigned .pbar .pwho{display:flex;align-items:center;gap:10px}
+  html.psigned .pbar .pwho>span:last-child{min-width:0;display:grid}
+  html.psigned .pbar .pbarorg{max-width:none}
+  html.psigned .pbar .pbarbtns{flex:none;gap:8px}
+  html.psigned .pbar .pbell{width:38px;height:38px;border:0;border-radius:50%;background:#e9ebee}
+  html.psigned .pbar .pbell svg{width:20px;height:20px}
+  html.psigned .pbar .pbell .pdot{top:-3px;inset-inline-end:-3px}
+  .pmnav{padding-inline:max(4px,env(safe-area-inset-left,0px)) max(4px,env(safe-area-inset-right,0px))}
+}
