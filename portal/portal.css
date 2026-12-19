@@ -617,3 +617,10 @@ html,body{max-width:100%;overflow-x:clip}
   .pdracts>.btn,.pdracts>button{justify-self:start}
   .pdr{padding:14px}
 }
+/* phones: each work card shows its progress bar first, right under the card's top line */
+@media (max-width:640px){
+  .ptable tbody tr:has(> td.ptdprog){display:flex;flex-direction:column}
+  .ptable td.ptdprog{order:-1;grid-template-columns:1fr auto;align-items:center;padding:10px 0}
+  .ptable td.ptdprog::before{content:none}
+  .ptable td.ptdprog small{font-weight:700;color:var(--ink)}
+}

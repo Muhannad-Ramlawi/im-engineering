@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=51';
+import { STR } from './strings.js?v=52';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1432,7 +1432,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const cells = [
         h('td', null, h('b', { text: w.title }), w.details ? h('small', { text: w.details }) : null, projTag(w.project_id)),
         h('td', null, editable ? null : pill(w.status, T.status[w.status] || w.status)),
-        h('td', null, h('div', { class: 'pbarline' }, h('i', { style: `width:${w.progress || 0}%` })), h('small', { text: `${w.progress || 0}%` })),
+        h('td', { class: 'ptdprog' }, h('div', { class: 'pbarline' }, h('i', { style: `width:${w.progress || 0}%` })), h('small', { text: `${w.progress || 0}%` })),
         hideFee ? null : h('td', { class: 'num', dir: 'ltr', text: w.fee != null ? money(w.fee, w.currency) : '-' }),
         h('td', { text: fmtDate(w.submitted_on) }),
         h('td', { text: fmtDate(w.approved_on) })
