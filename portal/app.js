@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=54';
+import { STR } from './strings.js?v=55';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -885,15 +885,26 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (r && r.error) msg(emailNote, T.setFail);
   }
 
-  // ?open=notes, from a tapped notification, opens the Notifications tab once
+  // ?open=notes, from a tapped notification, opens the Notifications tab once;
+  // with &n=<id> it opens that notification's own place (like the chat with who wrote)
+  let pendingNote = 0;
   const wantNotes = () => {
     try {
       const u = new URL(win.location.href);
       if (u.searchParams.get('open') !== 'notes') return false;
-      u.searchParams.delete('open');
+      pendingNote = Number(u.searchParams.get('n')) || 0;
+      u.searchParams.delete('open'); u.searchParams.delete('n');
       win.history.replaceState(null, '', u.pathname + u.search + u.hash);
-      return true;
+      return !pendingNote;
     } catch (e) { return false; }
+  };
+  const openPending = async openIt => {
+    const id = pendingNote; pendingNote = 0;
+    if (!id) return;
+    const r = await sb.from('portal_notifications').select('*').eq('id', id).maybeSingle();
+    if (r.error || !r.data) return;
+    sb.from('portal_notifications').update({ read_at: new Date().toISOString() }).eq('id', id).is('read_at', null).then(() => {}, () => {});
+    openIt(r.data);
   };
 
   function viewError() {
@@ -2995,6 +3006,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
     clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[picker, coverSlot, panel].filter(Boolean))), mnav);
     draw();
+    openPending(n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
@@ -3034,7 +3046,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let coNames = new Map();
     const openNote = n => {
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
-      if (n.section === 'teamchat') return goTab('teamchat');
+      if (n.section === 'teamchat') { sessionStorageSet('tc', n.ref || ''); return goTab('teamchat'); }
       if (n.section === 'accounts' || n.section === 'settings') return goTab(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
       goTab('dash');
@@ -3062,6 +3074,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, panel)), mnav)));
     drawTabs(); show();
     refreshView = () => show();
+    openPending(openNote);
     maybeTour(me);
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
     if (isMgr && current !== 'enquiries') {

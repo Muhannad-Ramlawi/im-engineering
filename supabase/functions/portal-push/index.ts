@@ -111,7 +111,7 @@ export async function sendIds(sql: any, ids: number[], fetcher = fetch) {
   let sent = 0;
   for (const n of notes) {
     for (const s of subs.filter((x: { email: string }) => x.email === n.email)) {
-      const url = (s.lang === "ar" ? "/ar/portal/" : "/portal/") + "?open=notes";
+      const url = (s.lang === "ar" ? "/ar/portal/" : "/portal/") + "?open=notes&n=" + n.id;
       try {
         const status = await pushOne(s, { title: n.title, body: n.body || "", url, tag: "im-" + n.id }, keys, fetcher);
         if (status === 404 || status === 410) await sql`delete from public.push_subscriptions where endpoint = ${s.endpoint}`;

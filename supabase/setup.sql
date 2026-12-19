@@ -838,6 +838,8 @@ create table if not exists public.portal_notifications (
   pushed_at timestamptz
 );
 create index if not exists portal_notifications_email_idx on public.portal_notifications (email, created_at desc);
+-- what a tap should open inside its tab, such as the person who sent a private team chat message
+alter table public.portal_notifications add column if not exists ref text;
 alter table public.portal_notifications enable row level security;
 revoke all on public.portal_notifications from anon, authenticated;
 grant select, delete on public.portal_notifications to authenticated;
@@ -930,9 +932,10 @@ begin
   -- the Notifications tab and phone notifications first, whether or not email is set up
   if coalesce(cardinality(recipients), 0) > 0 then
     with ins as (
-      insert into public.portal_notifications (email, client_id, title, body, section)
+      insert into public.portal_notifications (email, client_id, title, body, section, ref)
       select distinct lower(x), nullif(current_setting('portal.cid', true), '')::uuid, subject,
-        coalesce(nullif(item, ''), intro), nullif(current_setting('portal.sec', true), '')
+        coalesce(nullif(item, ''), intro), nullif(current_setting('portal.sec', true), ''),
+        nullif(current_setting('portal.ref', true), '')
       from unnest(recipients) x
       returning id)
     select array_agg(id) into ids from ins;
@@ -1738,6 +1741,8 @@ begin
   perform set_config('portal.noemail', 'on', true);
   perform set_config('portal.cid', '', true);
   perform set_config('portal.sec', 'teamchat', true);
+  -- a private message opens the chat with its sender; a team message opens the whole-team chat
+  perform set_config('portal.ref', case when new.to_email is not null then new.author_email else '' end, true);
   if new.to_email is not null then
     rcpt := array[new.to_email];
   else
@@ -2261,6 +2266,8 @@ begin
   perform set_config('portal.noemail', 'on', true);
   perform set_config('portal.cid', '', true);
   perform set_config('portal.sec', 'teamchat', true);
+  -- a private message opens the chat with its sender; a team message opens the whole-team chat
+  perform set_config('portal.ref', case when new.to_email is not null then new.author_email else '' end, true);
   if new.to_email is not null then
     rcpt := array[new.to_email];
     select role into to_role from public.portal_access where email = new.to_email;
