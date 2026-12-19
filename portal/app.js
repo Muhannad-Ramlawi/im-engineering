@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=52';
+import { STR } from './strings.js?v=53';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -531,7 +531,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const PUSH_URL = `${cfg.url}/functions/v1/portal-push`;
   // sign-in accounts, made by the admin from the portal (Supabase Edge Function portal-users)
   const USERS_URL = `${cfg.url}/functions/v1/portal-users`;
-  const usersCall = async body => {
+  const usersCall = async (body, resOut) => {
     try {
       let { data } = await sb.auth.getSession();
       if (data && data.session && data.session.expires_at && data.session.expires_at * 1000 < Date.now() + 60000) ({ data } = await sb.auth.refreshSession());
@@ -539,11 +539,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const res = await win.fetch(USERS_URL, { method: 'POST', body: JSON.stringify(body),
         headers: { 'Content-Type': 'application/json', apikey: cfg.key, Authorization: `Bearer ${tok}` } });
       const j = await res.json().catch(() => ({}));
-      if (res.ok && j.ok) return null;
+      if (res.ok && j.ok) { if (resOut) Object.assign(resOut, j); return null; }
       // an ended sign-in: try a fresh one once before giving up
       if (j.error === 'signed_out' && !body._retried) {
         const r2 = await sb.auth.refreshSession();
-        if (!r2.error && r2.data && r2.data.session) return usersCall(Object.assign({}, body, { _retried: true }));
+        if (!r2.error && r2.data && r2.data.session) return usersCall(Object.assign({}, body, { _retried: true }), resOut);
       }
       return j.error || (res.status === 404 ? 'not_set_up' : 'failed');
     } catch (e) { return 'not_set_up'; }
@@ -3677,15 +3677,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const askPass = isNew => {
           const pw = h('input', { type: 'text', name: 'lu_pass', autocomplete: 'off', spellcheck: 'false', dir: 'ltr', minlength: '8', maxlength: '72', 'aria-label': T.luPassLabel });
           const save = h('button', { class: 'btn red small', type: 'submit', text: isNew ? T.luCreate : T.savePass });
+          const send = h('input', { type: 'checkbox', name: 'lu_send' }); send.checked = true;
           clear(acts).append(h('form', { class: 'pinline pnodraft', novalidate: true, onsubmit: async e => {
             e.preventDefault();
             if (pw.value.length < 8) return msg(note, T.passShort);
             save.disabled = true; msg(note, T.luWorking, true);
-            const err = await usersCall({ action: isNew ? 'create' : 'password', email: p.email, password: pw.value });
+            const res = {};
+            const err = await usersCall({ action: isNew ? 'create' : 'password', email: p.email, password: pw.value, send: send.checked }, res);
             save.disabled = false;
             if (err) return msg(note, usersErr(err));
-            loginFlash = (isNew ? T.luCreated : T.luSaved).replace('{e}', p.email); load();
+            const base = send.checked && res.emailed ? (isNew ? T.luCreatedMailed : T.luSavedMailed) : (isNew ? T.luCreated : T.luSaved);
+            const extra = send.checked && !res.emailed ? ` ${res.email_error === 'no_email_key' ? T.luMailOff : T.luMailFail}` : '';
+            loginFlash = base.replace('{e}', p.email) + extra; load();
           } }, h('label', null, T.luPassLabel, pw),
+            h('label', { class: 'pcheck' }, send, h('span', { text: T.luSend })),
             h('button', { class: 'linkbtn', type: 'button', text: T.luMake, onclick: () => { pw.value = makePassword(); pw.focus(); } }),
             save, h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: () => { msg(note, ''); showButtons(); } }), note));
           pw.focus();

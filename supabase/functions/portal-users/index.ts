@@ -57,6 +57,46 @@ if (D && D.serve) {
     return cleanEmail(u && u.email);
   };
 
+  // email the sign-in details to the person, from info@imengineering.net, through Resend
+  // (needs the Resend key in Supabase Vault as resend_api_key, and imengineering.net verified in Resend)
+  const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+  const sendDetails = async (email: string, password: string, isNew: boolean) => {
+    try {
+      const k = await sql`select decrypted_secret from vault.decrypted_secrets where name = 'resend_api_key' limit 1`;
+      const key = k.length ? String(k[0].decrypted_secret || "") : "";
+      if (!key) return "no_email_key";
+      const who = await sql`select full_name from public.portal_access where email = ${email} limit 1`;
+      const name = who.length && who[0].full_name ? String(who[0].full_name) : "";
+      const link = "https://imengineering.net/portal/";
+      const linkAr = "https://imengineering.net/ar/portal/";
+      const subject = isNew ? "Your IM Engineering Portal sign-in" : "Your new IM Engineering Portal password";
+      const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#222">
+<p>Hi${name ? " " + esc(name) : ""},</p>
+<p>${isNew ? "Your sign-in to the IM Engineering Portal is ready." : "Your IM Engineering Portal password has been changed."}</p>
+<p><b>Email:</b> ${esc(email)}<br><b>Password:</b> <span style="font-family:monospace">${esc(password)}</span></p>
+<p><a href="${link}" style="color:#D62027;font-weight:bold">Open the IM Engineering Portal</a></p>
+<p>Please change your password after you sign in, from Settings.</p>
+<p>IM Engineering</p>
+<hr style="border:0;border-top:1px solid #ddd;margin:24px 0">
+<div dir="rtl" style="text-align:right">
+<p>${isNew ? "حساب الدخول إلى بوابة IM Engineering جاهز." : "تم تغيير كلمة مرور بوابة IM Engineering الخاصة بك."}</p>
+<p><b>البريد الإلكتروني:</b> <span dir="ltr">${esc(email)}</span><br><b>كلمة المرور:</b> <span dir="ltr" style="font-family:monospace">${esc(password)}</span></p>
+<p><a href="${linkAr}" style="color:#D62027;font-weight:bold">افتح بوابة IM Engineering</a></p>
+<p>من فضلك غيّر كلمة المرور بعد الدخول من صفحة الإعدادات.</p>
+</div></div>`;
+      const r = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: "IM Engineering <info@imengineering.net>", to: [email], subject, html }),
+      });
+      if (!r.ok) { console.error("portal-users: email not sent:", r.status, (await r.text()).slice(0, 200)); return "email_failed"; }
+      return null;
+    } catch (e) {
+      console.error("portal-users: email error:", e && (e as Error).message);
+      return "email_failed";
+    }
+  };
+
   D.serve(async (req: Request) => {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (req.method !== "POST") return out({ error: "not_found" }, 404);
@@ -86,7 +126,8 @@ if (D && D.serve) {
         if (id) return out({ error: "exists" }, 409);
         const r = await admin.admin.createUser({ email, password: j.password, email_confirm: true });
         if (r.error) { console.error("portal-users: create failed:", r.error.status, r.error.message); return out({ error: r.error.status === 422 ? "weak_or_taken" : "failed" }, 400); }
-        return out({ ok: true });
+        const mailErr = j.send ? await sendDetails(email, j.password, true) : null;
+        return out({ ok: true, emailed: !!j.send && !mailErr, email_error: mailErr });
       }
       if (action === "password") {
         if (!okPassword(j.password)) return out({ error: "bad_password" }, 400);
@@ -94,7 +135,8 @@ if (D && D.serve) {
         const r = await admin.admin.updateUserById(id, { password: j.password });
         if (r.error) console.error("portal-users: password failed:", r.error.status, r.error.message);
         if (r.error) return out({ error: r.error.status === 422 ? "weak_or_taken" : "failed" }, 400);
-        return out({ ok: true });
+        const mailErr = j.send ? await sendDetails(email, j.password, false) : null;
+        return out({ ok: true, emailed: !!j.send && !mailErr, email_error: mailErr });
       }
       if (action === "remove") {
         if (email === me) return out({ error: "self" }, 400);
