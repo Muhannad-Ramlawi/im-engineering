@@ -309,3 +309,15 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 .unitlabel{margin:44px 0 -22px;font-size:20px;font-weight:700;color:var(--ink,#1d1d1f)}
 .unitlabel span{display:block;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--red);margin-bottom:4px}
 [dir=rtl] .unitlabel span{letter-spacing:0}
+.dcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:36px 0 8px}
+.dcard{position:relative;background:#fff;border-radius:4px;padding:26px 28px 28px;border-top:4px solid var(--red)}
+.dlogo{height:72px;display:flex;align-items:center;margin-bottom:18px}
+.dlogo img{max-height:72px;max-width:220px;width:auto;height:auto;object-fit:contain}
+.dcard h3{font-size:20px;margin:0}
+.dcard .dsub{color:var(--soft);margin:4px 0 14px}
+.dcard dl{margin:0}.dcard dt{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--mute);font-weight:600}
+.dcard dd{margin:4px 0 0;font-weight:600}
+.dstatus{position:absolute;top:22px;inset-inline-end:22px;font-size:12px;font-weight:700;color:var(--red);background:#fdecec;border-radius:999px;padding:4px 10px}
+[dir=rtl] .dcard dt{letter-spacing:0}
+@media(max-width:900px){.dcards{grid-template-columns:1fr}}
+@media(max-width:520px){.dstatus{position:static;display:inline-block;margin-top:14px}}
