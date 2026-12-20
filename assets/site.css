@@ -304,3 +304,5 @@ html.no-vt body.leaving main{opacity:0;transform:translateY(-14px);transition:op
 /* red dot on Sign in when the portal has new notifications */
 header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;width:9px;height:9px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #fff}
 [dir=rtl] header nav a.hasnote::before{right:auto;left:3px}
+.divs.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:900px){.divs.two{grid-template-columns:1fr}}
