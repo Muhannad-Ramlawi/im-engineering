@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=65';
+import { STR } from './strings.js?v=67';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2531,6 +2531,58 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (k(dt) === k(y)) return T.yesterday;
     return dt.toLocaleDateString(AR ? 'ar-EG' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: dt.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
   };
+  // --- files and photos in a chat: a paperclip by the write box, files shown in the message
+  const IMG_RE = /\.(jpe?g|png|gif|webp|heic|heif)$/i;
+  // the paperclip shows once the database can keep files on messages
+  let chatFilesReady = null;
+  const chatFilesOk = () => (chatFilesReady = chatFilesReady || sb.from('team_messages').select('files').limit(1).then(r => !r.error, () => false));
+  function chatAttach() {
+    const input = h('input', { type: 'file', multiple: true, hidden: true });
+    const chips = h('div', { class: 'pattchips', hidden: true });
+    let files = [];
+    const draw = () => {
+      chips.hidden = !files.length;
+      clear(chips).append(...files.map((f, i) => h('span', { class: 'pattchip' }, h('span', { dir: 'ltr', text: f.name }),
+        h('button', { type: 'button', 'aria-label': T.remove, text: '×', onclick: () => { files.splice(i, 1); draw(); } }))));
+    };
+    input.addEventListener('change', () => { files = files.concat([...(input.files || [])]).slice(0, 10); input.value = ''; draw(); });
+    const btn = h('button', { type: 'button', class: 'pattbtn', title: T.chatAttach, 'aria-label': T.chatAttach, onclick: () => input.click() });
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg>';
+    btn.hidden = true;
+    chatFilesOk().then(ok => { btn.hidden = !ok; });
+    return { btn, input, chips, list: () => files, reset: () => { files = []; draw(); } };
+  }
+  // uploads a chat's files; folder is clients/<id>/chat for a company chat, team for team and private chats
+  async function chatUpload(cid, list, note) {
+    if (!list.length) return [];
+    if (list.some(f => f.size > MAX_FILE)) { msg(note, T.fileTooBig); return null; }
+    msg(note, T.uploading, true);
+    if (cid) return uploadTo(cid, 'chat', list, note);
+    const paths = [];
+    for (let i = 0; i < list.length; i++) {
+      const f = await lighter(list[i]);
+      const path = `team/${Date.now()}-${i + 1}-${safeName(f.name)}`;
+      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+      if (up.error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); msg(note, T.failed); return null; }
+      paths.push(path);
+    }
+    return paths;
+  }
+  // what a message says when it only carries files
+  const filesBody = list => list.map(f => f.name).join(', ').slice(0, 4000);
+  function bubbleFiles(m) {
+    const paths = m.files || [];
+    if (!paths.length) return null;
+    const names = m.file_names || [];
+    const pics = paths.filter((p, i) => IMG_RE.test(names[i] || p));
+    const docs = paths.map((p, i) => [p, names[i] || p.split('/').pop()]).filter(([p, n]) => !IMG_RE.test(n || p));
+    return h('div', { class: 'pbubfiles' }, pics.length ? photoGrid(pics) : null,
+      docs.length ? h('ul', { class: 'pbubdocs' }, docs.map(([p, n]) => {
+        const dl = h('button', { class: 'linkbtn', type: 'button', text: T.download });
+        dl.addEventListener('click', () => download({ storage_path: p, file_name: n }, dl));
+        return h('li', null, h('span', { dir: 'ltr', text: n }), dl);
+      })) : null);
+  }
   function bubbles(list, isMine, who, extra, fmt) {
     const out = []; let lastDay = ''; let lastWho = null;
     for (const m of list) {
@@ -2541,7 +2593,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const key = (mine ? 'me' : 'them') + '|' + (m.author_email || w);
       out.push(h('li', { class: 'pbub' + (mine ? ' mine' : '') + (key === lastWho ? ' cont' : '') },
         !mine && key !== lastWho ? h('span', { class: 'pbubwho', text: w }) : null,
-        h('div', { class: 'pbubbody' }, fmt ? h('p', null, fmt(m.body || '')) : h('p', { text: m.body }),
+        h('div', { class: 'pbubbody' }, bubbleFiles(m),
+          (m.files || []).length && m.body === (m.file_names || []).join(', ') ? null : fmt ? h('p', null, fmt(m.body || '')) : h('p', { text: m.body }),
           h('span', { class: 'pbubtime' }, extra ? extra(m) : null, fmtTime(m.created_at)))));
       lastWho = key;
     }
@@ -2707,6 +2760,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const text = h('textarea', { name: 'body', rows: '1', enterkeyhint: 'send', maxlength: '4000', placeholder: T.chatPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
+    const att = chatAttach();
     let everything = data.messages.filter(m => m.kind === 'chat');
     let shown = everything.filter(inConv);
     const paint = () => {
@@ -2731,15 +2785,19 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
       e.preventDefault();
-      if (!text.value.trim()) return msg(note, T.required);
+      const list = att.list();
+      if (!text.value.trim() && !list.length) return msg(note, T.required);
       btn.disabled = true;
-      const { error } = await sb.from('messages').insert({ client_id: cid, kind: 'chat', body: text.value.trim(), project_id: convs.length ? (conv || null) : null });
+      const paths = await chatUpload(cid, list, note);
+      if (!paths) { btn.disabled = false; return; }
+      const { error } = await sb.from('messages').insert({ client_id: cid, kind: 'chat', body: text.value.trim() || filesBody(list),
+        project_id: convs.length ? (conv || null) : null, ...(paths.length ? { files: paths, file_names: list.map(f => f.name) } : {}) });
       btn.disabled = false;
-      if (error) return msg(note, T.failed);
-      text.value = ''; text.style.height = ''; msg(note, '');
+      if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); return msg(note, T.failed); }
+      text.value = ''; text.style.height = ''; msg(note, ''); att.reset();
       listBox.dataset.done = '';
       win.clearTimeout(timer); refresh();
-    } }, h('label', null, T.chatWrite, text), btn, note);
+    } }, att.chips, att.input, att.btn, h('label', null, T.chatWrite, text), btn, note);
     drawConvs();
     win.setTimeout(paint, 0);
     later(15000);
@@ -2786,6 +2844,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const text = h('textarea', { name: 'body', rows: '1', enterkeyhint: 'send', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
+    const att = chatAttach();
     let all = [];
     const view = () => {
       const to = toSel.value;
@@ -2837,16 +2896,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
       e.preventDefault();
-      if (!text.value.trim()) return msg(note, T.required);
+      const list = att.list();
+      if (!text.value.trim() && !list.length) return msg(note, T.required);
       btn.disabled = true;
-      const body = text.value.trim();
+      const paths = await chatUpload(null, list, note);
+      if (!paths) { btn.disabled = false; return; }
+      const body = text.value.trim() || filesBody(list);
       const mentions = toSel.value ? [] : mentionable.filter(x => body.includes(`@${x.label}`)).map(x => x.email);
-      const { error } = await sb.from('team_messages').insert(Object.assign({ body, to_email: toSel.value || null }, mentions.length ? { mentions } : {}));
+      const { error } = await sb.from('team_messages').insert(Object.assign({ body, to_email: toSel.value || null }, mentions.length ? { mentions } : {},
+        paths.length ? { files: paths, file_names: list.map(f => f.name) } : {}));
       btn.disabled = false;
-      if (error) return msg(note, T.failed);
-      text.value = ''; text.style.height = ''; msg(note, '');
+      if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); return msg(note, T.failed); }
+      text.value = ''; text.style.height = ''; msg(note, ''); att.reset();
       win.clearTimeout(timer); await refresh(); paint(true);
-    } }, sugg, h('label', null, T.tcWrite, text), btn, note);
+    } }, sugg, att.chips, att.input, att.btn, h('label', null, T.tcWrite, text), btn, note);
     text.addEventListener('input', showSugg);
     text.addEventListener('blur', () => win.setTimeout(() => { sugg.hidden = true; }, 200));
     clear(panel).append(h('section', { class: 'psec pchatpage' }, h('h2', { text: T.tabTeamChat }),
@@ -2872,6 +2935,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const text = h('textarea', { name: 'body', rows: '1', enterkeyhint: 'send', maxlength: '4000', placeholder: T.tcPh });
     const note = h('p', { class: 'pmsg' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.send });
+    const att = chatAttach();
     let all = [];
     const admin = () => { const m = [...all].reverse().find(x => x.author_email !== myEmail); return m ? m.author_email : null; };
     const paint = () => {
@@ -2888,14 +2952,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const form = h('form', { class: 'pform pchatform pnodraft', novalidate: true, onsubmit: async e => {
       e.preventDefault();
-      if (!text.value.trim()) return msg(note, T.required);
+      const list = att.list();
+      if (!text.value.trim() && !list.length) return msg(note, T.required);
       btn.disabled = true;
-      const { error } = await sb.from('team_messages').insert({ body: text.value.trim(), to_email: admin() });
+      const paths = await chatUpload(null, list, note);
+      if (!paths) { btn.disabled = false; return; }
+      const { error } = await sb.from('team_messages').insert({ body: text.value.trim() || filesBody(list), to_email: admin(),
+        ...(paths.length ? { files: paths, file_names: list.map(f => f.name) } : {}) });
       btn.disabled = false;
-      if (error) return msg(note, T.failed);
-      text.value = ''; text.style.height = ''; msg(note, '');
+      if (error) { if (paths.length) await sb.storage.from(BUCKET).remove(paths); return msg(note, T.failed); }
+      text.value = ''; text.style.height = ''; msg(note, ''); att.reset();
       all = []; refresh();
-    } }, h('label', null, T.tcWrite, text), btn, note);
+    } }, att.chips, att.input, att.btn, h('label', null, T.tcWrite, text), btn, note);
     clear(panel).append(h('section', { class: 'psec pchatpage' }, h('h2', { text: T.tabPrivate }),
       h('p', { class: 'note', text: T.tcLeadClient }), listBox, form));
     await refresh();

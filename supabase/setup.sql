@@ -2519,6 +2519,160 @@ begin
   end loop;
 end $$;
 
+-- 4p. Files and photos in chats ----------------------------------------------------
+-- Company chats keep files in clients/<company id>/chat/; team and private chats in team/.
+alter table public.messages add column if not exists files text[] not null default '{}';
+alter table public.messages add column if not exists file_names text[] not null default '{}';
+alter table public.team_messages add column if not exists files text[] not null default '{}';
+alter table public.team_messages add column if not exists file_names text[] not null default '{}';
+
+create or replace function public.chat_files_check()
+returns trigger language plpgsql set search_path = ''
+as $$
+declare p text; pre text;
+begin
+  if cardinality(new.files) > 10 or cardinality(new.file_names) <> cardinality(new.files) then
+    raise exception 'up to 10 files, each with its name';
+  end if;
+  if tg_table_name = 'messages' then pre := 'clients/' || (to_jsonb(new) ->> 'client_id') || '/chat/'; else pre := 'team/'; end if;
+  foreach p in array new.files loop
+    if p not like pre || '%' or p like '%..%' then raise exception 'file path is outside this chat''s folder'; end if;
+  end loop;
+  return new;
+end $$;
+drop trigger if exists zz_chat_files on public.messages;
+create trigger zz_chat_files before insert on public.messages for each row execute function public.chat_files_check();
+drop trigger if exists zz_chat_files on public.team_messages;
+create trigger zz_chat_files before insert on public.team_messages for each row execute function public.chat_files_check();
+
+-- both sides of a company chat may add files; team and private chat files can be added by anyone
+-- with portal access, and read only by people who can see a message that carries them
+drop policy if exists portal_files_chat on storage.objects;
+create policy portal_files_chat on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'chat'
+              and (public.staff_can((storage.foldername(name))[2], 'view')
+                   or (storage.foldername(name))[2] = public.my_client_id()::text));
+drop policy if exists portal_files_team_add on storage.objects;
+create policy portal_files_team_add on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'team' and exists (select 1 from public.my_access()));
+drop policy if exists portal_files_team_read on storage.objects;
+create policy portal_files_team_read on storage.objects for select to authenticated
+  using (bucket_id = 'portal' and (storage.foldername(name))[1] = 'team'
+         and exists (select 1 from public.team_messages m where name = any (m.files)));
+
+create or replace function public.file_ok(path text)
+returns boolean language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  cid uuid;
+begin
+  if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
+  cid := split_part(path, '/', 2)::uuid;
+  -- variation files only for those who see fees
+  if split_part(path, '/', 3) = 'variations' and not (public.staff_can(cid::text, 'money') or cid = public.my_client_id()) then
+    return false;
+  end if;
+  if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
+                 where x.client_id = cid and a.role not in ('admin', 'moderator')) then return true; end if;
+  return exists (select 1 from public.clients c where c.id = cid and c.logo_path = path)
+      or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
+                 where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
+      or exists (select 1 from public.invoices i where i.file_path = path and public.project_ok(i.client_id, i.project_id))
+      or exists (select 1 from public.site_updates u where path = any (u.photos) and public.project_ok(u.client_id, u.project_id))
+      or exists (select 1 from public.submittals s where path = any (s.files) and public.project_ok(s.client_id, s.project_id))
+      or exists (select 1 from public.rfis f where path = any (f.files) and public.project_ok(f.client_id, f.project_id))
+      or exists (select 1 from public.variations v where path = any (v.files) and public.project_ok(v.client_id, v.project_id))
+      or exists (select 1 from public.snags g where path = any (g.photos) and public.project_ok(g.client_id, g.project_id))
+      or exists (select 1 from public.messages m where path = any (m.files) and public.project_ok(m.client_id, m.project_id))
+      or exists (select 1 from public.projects p where p.cover_path = path and public.project_ok(p.client_id, p.id));
+end $$;
+
+
+create or replace function public.portal_files()
+returns table (path text, size_bytes bigint, uploaded_at timestamptz, client_id uuid, client_name text,
+               place text, item_title text, item_date timestamptz, project_name text, uploaded_by text)
+language sql stable security definer set search_path = ''
+as $$
+  with f as (
+    select o.name as path, coalesce((o.metadata ->> 'size')::bigint, 0) as size_bytes, o.created_at as uploaded_at,
+           case when split_part(o.name, '/', 1) = 'clients' and split_part(o.name, '/', 2) ~ '^[0-9a-f-]{36}$'
+                then split_part(o.name, '/', 2)::uuid end as cid
+    from storage.objects o where o.bucket_id = 'portal'
+  )
+  select f.path, f.size_bytes, f.uploaded_at, f.cid, c.name,
+         coalesce(ref.place, case when f.path like 'internal/%' then 'team_files' else 'unused' end),
+         ref.title, ref.at, p.name, ref.who
+  from f
+  left join public.clients c on c.id = f.cid
+  left join lateral (
+    select * from (
+      select case when d.request_id is not null then 'data_request' when d.category = 'contract' then 'contract'
+                  when d.area = 'internal' then 'team_files' else 'files' end as place,
+             d.title, d.created_at as at, d.project_id as pid, d.uploaded_by as who, 1 as k
+        from public.documents d where d.storage_path = f.path
+      union all select 'invoice', i.invoice_no, i.created_at, i.project_id, null, 2 from public.invoices i where i.file_path = f.path
+      union all select 'site_update', u.title, u.created_at, u.project_id, u.posted_by, 3 from public.site_updates u where f.path = any (u.photos)
+      union all select 'submittal', coalesce(s.ref || ' ', '') || s.title, s.created_at, s.project_id, s.submitted_by, 4 from public.submittals s where f.path = any (s.files)
+      union all select 'rfi', r.ref || ' ' || r.subject, r.created_at, r.project_id, r.asked_by, 5 from public.rfis r where f.path = any (r.files)
+      union all select 'variation', v.ref || ' ' || v.title, v.created_at, v.project_id, v.raised_by, 6 from public.variations v where f.path = any (v.files)
+      union all select 'snag', g.ref || ' ' || g.title, g.created_at, g.project_id, g.raised_by, 7 from public.snags g where f.path = any (g.photos)
+      union all select 'logo', cl.name, null, null, null, 8 from public.clients cl where cl.logo_path = f.path
+      union all select 'project_cover', pr.name, pr.created_at, pr.id, null, 9 from public.projects pr where pr.cover_path = f.path
+      union all select 'chat', left(m.body, 80), m.created_at, m.project_id, m.author_email, 10 from public.messages m where f.path = any (m.files)
+      union all select 'team_chat', left(t.body, 80), t.created_at, null, t.author_email, 11 from public.team_messages t where f.path = any (t.files)
+    ) x order by k limit 1
+  ) ref on true
+  left join public.projects p on p.id = ref.pid
+  where public.is_manager()
+  order by f.size_bytes desc
+$$;
+
+
+create or replace function public.portal_file_forget(p_path text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_manager() then raise exception 'not admin'; end if;
+  delete from public.documents where storage_path = p_path;
+  update public.invoices set file_path = null where file_path = p_path;
+  update public.site_updates set photos = array_remove(photos, p_path) where p_path = any (photos);
+  update public.snags set photos = array_remove(photos, p_path) where p_path = any (photos);
+  update public.clients set logo_path = null where logo_path = p_path;
+  update public.projects set cover_path = null where cover_path = p_path;
+  update public.messages m set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select m2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.messages m2, unnest(m2.files, m2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (m2.files) group by m2.id) x
+    where m.id = x.id;
+  update public.team_messages m set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select m2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.team_messages m2, unnest(m2.files, m2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (m2.files) group by m2.id) x
+    where m.id = x.id;
+  -- submittals, RFIs and variations keep their file names in step with their files
+  update public.submittals s set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select s2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.submittals s2, unnest(s2.files, s2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (s2.files) group by s2.id) x
+    where s.id = x.id;
+  update public.rfis r set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select r2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.rfis r2, unnest(r2.files, r2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (r2.files) group by r2.id) x
+    where r.id = x.id;
+  update public.variations v set files = coalesce(x.files, '{}'), file_names = coalesce(x.names, '{}')
+    from (select v2.id, array_agg(t.f order by t.n) filter (where t.f <> p_path) as files,
+                 array_agg(t.nm order by t.n) filter (where t.f <> p_path) as names
+          from public.variations v2, unnest(v2.files, v2.file_names) with ordinality t(f, nm, n)
+          where p_path = any (v2.files) group by v2.id) x
+    where v.id = x.id;
+end $$;
+
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 
