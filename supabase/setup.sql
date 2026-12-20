@@ -2673,6 +2673,151 @@ begin
 end $$;
 
 
+-- 4q. Phone numbers (Dec 2026) ----------------------------------------------
+-- Everyone adds a phone number on first sign-in and confirms it by sending a code to the
+-- company WhatsApp; the admin then marks it confirmed in Accounts. The admin can also mark
+-- an account "no phone check", and the admin's own account never needs the check.
+alter table public.portal_access add column if not exists phone text;
+alter table public.portal_access add column if not exists phone_verified boolean not null default false;
+alter table public.portal_access add column if not exists phone_code text;
+alter table public.portal_access add column if not exists phone_sent_at timestamptz;
+alter table public.portal_access add column if not exists phone_verified_at timestamptz;
+alter table public.portal_access add column if not exists phone_skip boolean not null default false;
+alter table public.portal_config add column if not exists whatsapp text;
+
+-- a person saves their own number; it needs confirming again, with a new code
+create or replace function public.portal_set_phone(p_phone text)
+returns text language plpgsql security definer set search_path = ''
+as $$
+declare me public.portal_access; ph text; code text;
+begin
+  select * into me from public.my_access() limit 1;
+  if me.email is null then raise exception 'No portal access'; end if;
+  ph := regexp_replace(coalesce(p_phone, ''), '[^0-9+]', '', 'g');
+  if ph like '00%' then ph := '+' || substr(ph, 3); end if;
+  if ph !~ '^\+[1-9][0-9]{7,14}$' then raise exception 'bad phone'; end if;
+  code := lpad((floor(random() * 1000000))::int::text, 6, '0');
+  update public.portal_access
+     set phone = ph, phone_code = code, phone_sent_at = null,
+         phone_verified = (me.role = 'admin'), phone_verified_at = case when me.role = 'admin' then now() end
+   where email = me.email;
+  return code;
+end $$;
+revoke all on function public.portal_set_phone(text) from public, anon;
+grant execute on function public.portal_set_phone(text) to authenticated;
+
+-- they sent the code on WhatsApp: tell the admin
+create or replace function public.portal_phone_sent()
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare me public.portal_access;
+begin
+  select * into me from public.my_access() limit 1;
+  if me.email is null or me.phone is null or me.phone_verified then return; end if;
+  update public.portal_access set phone_sent_at = now() where email = me.email;
+  begin
+    perform set_config('portal.noemail', 'off', true);
+    perform set_config('portal.cid', '', true);
+    perform set_config('portal.sec', 'accounts', true);
+    perform public.portal_email((select array_agg(email) from public.portal_access where role = 'admin' and active),
+      'Phone number to confirm',
+      coalesce(nullif(me.full_name, ''), me.email) || ' sent their phone number on WhatsApp. You can confirm it in Accounts.',
+      me.phone || ' · code ' || coalesce(me.phone_code, '-'));
+  exception when others then raise warning 'phone alert skipped: %', sqlerrm;
+  end;
+end $$;
+revoke all on function public.portal_phone_sent() from public, anon;
+grant execute on function public.portal_phone_sent() to authenticated;
+
+-- the admin confirms a number: stamp it and tell the person
+create or replace function public.portal_phone_confirmed()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.phone_verified and not old.phone_verified then
+    new.phone_verified_at := now();
+    if new.email <> lower(coalesce(auth.jwt() ->> 'email', '')) then
+      begin
+        perform set_config('portal.noemail', 'off', true);
+        perform set_config('portal.cid', '', true);
+        perform set_config('portal.sec', 'settings', true);
+        perform public.portal_email(array[new.email], 'Your phone number is confirmed',
+          'IM Engineering confirmed your phone number. You can use the portal now.', new.phone);
+      exception when others then raise warning 'phone confirm alert skipped: %', sqlerrm;
+      end;
+    end if;
+  elsif not new.phone_verified then
+    new.phone_verified_at := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists zz_phone_confirmed on public.portal_access;
+create trigger zz_phone_confirmed before update on public.portal_access for each row execute function public.portal_phone_confirmed();
+
+create or replace function public.portal_set_whatsapp(p_number text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare ph text;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can change this'; end if;
+  ph := regexp_replace(coalesce(p_number, ''), '[^0-9]', '', 'g');
+  if ph like '00%' then ph := substr(ph, 3); end if;
+  if ph <> '' and ph !~ '^[1-9][0-9]{7,14}$' then raise exception 'bad phone'; end if;
+  update public.portal_config set whatsapp = nullif(ph, ''), updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_whatsapp(text) from public, anon;
+grant execute on function public.portal_set_whatsapp(text) to authenticated;
+
+drop function if exists public.portal_me();
+create or replace function public.portal_me()
+returns table (email text, full_name text, role text, client_id uuid, client_name text, client_name_ar text,
+               all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
+               can_requests boolean, can_internal boolean, can_money boolean, can_contacts boolean,
+               project_ids uuid[], phone text, phone_verified boolean, phone_skip boolean,
+               phone_code text, phone_sent_at timestamptz, company_whatsapp text)
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
+         a.role in ('admin', 'moderator') or a.all_clients,
+         a.role in ('admin', 'moderator') or a.can_work, a.role in ('admin', 'moderator') or a.can_files,
+         a.role in ('admin', 'moderator') or (a.can_finance and a.can_money), a.role in ('admin', 'moderator') or a.can_requests,
+         a.role in ('admin', 'moderator') or a.can_internal, a.role <> 'staff' or a.can_money,
+         a.role in ('admin', 'moderator') or (a.role = 'staff' and a.can_contacts),
+         case when a.role in ('admin', 'moderator') then '{}'::uuid[]
+              else coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}') end,
+         a.phone, a.phone_verified or a.role = 'admin', a.phone_skip, a.phone_code, a.phone_sent_at,
+         (select k.whatsapp from public.portal_config k where k.id)
+  from public.my_access() a
+  left join public.clients c on c.id = a.client_id
+$$;
+revoke all on function public.portal_me() from public, anon;
+grant execute on function public.portal_me() to authenticated;
+
+drop function if exists public.portal_access_list();
+create or replace function public.portal_access_list()
+returns table (email text, full_name text, role text, client_id uuid, client_name text, active boolean,
+               all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
+               can_requests boolean, can_internal boolean, staff_client_ids uuid[],
+               has_login boolean, last_sign_in timestamptz, can_money boolean, outside_email boolean,
+               can_contacts boolean, project_ids uuid[], job_position text,
+               phone text, phone_verified boolean, phone_skip boolean, phone_code text, phone_sent_at timestamptz)
+language sql stable security definer set search_path = ''
+as $$
+  select a.email, a.full_name, a.role, a.client_id, c.name, a.active,
+         a.all_clients, a.can_work, a.can_files, a.can_finance, a.can_requests, a.can_internal,
+         coalesce((select array_agg(s.client_id) from public.staff_clients s where s.email = a.email), '{}'),
+         (u.id is not null), u.last_sign_in_at, a.can_money, a.outside_email, a.can_contacts,
+         coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}'),
+         a.job_position, a.phone, a.phone_verified, a.phone_skip, a.phone_code, a.phone_sent_at
+  from public.portal_access a
+  left join public.clients c on c.id = a.client_id
+  left join auth.users u on lower(u.email) = a.email
+  where public.is_admin()
+  order by a.role, c.name nulls first, a.email
+$$;
+revoke all on function public.portal_access_list() from public, anon;
+grant execute on function public.portal_access_list() to authenticated;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

@@ -497,6 +497,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (error) return viewError();
     const me = Array.isArray(data) ? data[0] : data;
     if (!me || !me.role) return viewNoAccess(session);
+    if (needsPhone(me)) return viewPhone(me);
     MY_PROJECTS = new Set(me.project_ids || []);
     if (me.role === 'client') return viewClient(me);
     return viewStaff(me);
@@ -548,6 +549,121 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
       note);
   };
+
+  // --- phone check ---------------------------------------------------------
+  // Everyone adds a phone number and confirms it by WhatsApp before using the portal,
+  // unless they are the admin or the admin marked them "No phone check".
+  // ('phone_verified' only comes back once the database has the phone columns.)
+  const needsPhone = me => !!me && ('phone_verified' in me) && !me.phone_verified && !me.phone_skip;
+  const phoneErr = error => (/bad phone/i.test((error && error.message) || '') ? T.phBad : T.failed);
+  const meAgain = async () => { const { data, error } = await sb.rpc('portal_me'); return error ? null : (Array.isArray(data) ? data[0] : data); };
+  const phoneInput = value => h('input', { type: 'tel', name: 'phone', inputmode: 'tel', autocomplete: 'tel', dir: 'ltr',
+    maxlength: '24', placeholder: T.phPh, value: value || (AR ? '+20 ' : '+20 ') });
+
+  function viewPhone(me) {
+    const card = h('div', { class: 'pcard pphone' });
+    const head = h('div', { class: 'pbar' },
+      h('span', { class: 'pwho' }, h('span', { class: 'pavatar', 'aria-hidden': 'true', text: initials(me) }),
+        h('span', null, h('b', { class: 'pbarname', text: me.full_name || firstName(me) }),
+          h('small', null, h('span', { dir: 'ltr', text: me.email })))),
+      h('span', { class: 'pbarbtns' }, h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })));
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, head, card)));
+    let step = !me.phone ? 'enter' : (me.phone_sent_at ? 'wait' : 'send');
+    const refresh = async quiet => {
+      const m = await meAgain();
+      if (!card.isConnected) return;
+      if (m && !needsPhone(m)) return route(curSession);
+      if (m) me = m;
+      if (!quiet) draw(T.phNotYet);
+    };
+    const onVis = () => { if (!card.isConnected) return doc.removeEventListener('visibilitychange', onVis); if (doc.visibilityState === 'visible' && step === 'wait') refresh(true); };
+    doc.addEventListener('visibilitychange', onVis);
+    const change = h('button', { class: 'linkbtn', type: 'button', text: T.phChange, onclick: () => { step = 'enter'; draw(); } });
+    function draw(flash) {
+      const note = h('p', { class: 'pmsg' });
+      if (step === 'enter') {
+        const inp = phoneInput(me.phone ? me.phone : '');
+        const btn = h('button', { class: 'btn red', type: 'submit', text: T.phNext });
+        const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+          e.preventDefault(); msg(note, '');
+          if (!/[0-9]{6,}/.test(inp.value.replace(/[^0-9]/g, ''))) return msg(note, T.phBad);
+          btn.disabled = true;
+          const { error } = await sb.rpc('portal_set_phone', { p_phone: inp.value });
+          if (error) { btn.disabled = false; return msg(note, phoneErr(error)); }
+          const m = await meAgain();
+          if (m && !needsPhone(m)) return route(curSession);
+          if (m) me = m;
+          step = 'send'; draw();
+        } }, h('label', null, T.phLabel, inp), btn, note);
+        clear(card).append(h('h2', { text: T.phTitle }), h('p', { class: 'lead', text: T.phLead }), form);
+        win.setTimeout(() => { try { inp.focus(); const v = inp.value; inp.setSelectionRange(v.length, v.length); } catch (e) { /* ignore */ } }, 50);
+        return;
+      }
+      const phone = h('b', { dir: 'ltr', text: me.phone || '' });
+      const lead = (txt) => { const [a, b] = txt.split('{p}'); return h('p', { class: 'lead' }, a, phone, b || ''); };
+      const sent = async () => { await sb.rpc('portal_phone_sent'); me.phone_sent_at = new Date().toISOString(); step = 'wait'; draw(); };
+      const codeBox = h('p', { class: 'pphonecode' }, h('small', { text: T.phCode }), h('b', { dir: 'ltr', text: me.phone_code || '' }));
+      const waText = T.phWaText.replace('{c}', me.phone_code || '').replace('{e}', me.email || '');
+      const waBtn = me.company_whatsapp
+        ? h('a', { class: 'btn small pwa', href: `https://wa.me/${encodeURIComponent(me.company_whatsapp)}?text=${encodeURIComponent(waText)}`,
+            target: '_blank', rel: 'noopener', text: T.phSendWa, onclick: () => { win.setTimeout(sent, 400); } })
+        : null;
+      if (step === 'send') {
+        clear(card).append(h('h2', { text: T.phSendTitle }),
+          me.company_whatsapp ? lead(T.phSendLead) : h('p', { class: 'lead', text: T.phNoWa }), codeBox,
+          h('div', { class: 'pphonebtns' }, waBtn || h('button', { class: 'btn red', type: 'button', text: T.phNext, onclick: sent }), change), note);
+        return;
+      }
+      clear(card).append(h('h2', { text: T.phWaitTitle }), lead(T.phWaitLead), codeBox,
+        h('div', { class: 'pphonebtns' },
+          h('button', { class: 'btn red small', type: 'button', text: T.phCheck, onclick: e => { e.currentTarget.disabled = true; refresh(false); } }),
+          me.company_whatsapp ? h('button', { class: 'btn line small', type: 'button', text: T.phResend, onclick: () => { step = 'send'; draw(); } }) : null,
+          change), note);
+      if (flash) msg(note, flash);
+    }
+    draw();
+  }
+
+  // Settings: see and change your own number
+  function phoneBlock(me) {
+    if (!('phone_verified' in me)) return null;
+    const note = h('p', { class: 'pmsg' });
+    const status = me.phone_skip && !me.phone ? T.phStatusSkip : !me.phone ? T.phStatusNone : me.phone_verified ? T.phStatusOk : T.phStatusWait;
+    const kind = me.phone_verified && me.phone ? 'paid' : (me.phone ? 'due' : 'on_hold');
+    const inp = phoneInput(me.phone || '');
+    const btn = h('button', { class: 'btn line small', type: 'submit', text: T.phSave });
+    const form = h('form', { class: 'pform pnodraft pphoneform', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); msg(note, '');
+      btn.disabled = true;
+      const { error } = await sb.rpc('portal_set_phone', { p_phone: inp.value });
+      btn.disabled = false;
+      if (error) return msg(note, phoneErr(error));
+      const m = await meAgain();
+      if (m && needsPhone(m)) return route(curSession);
+      if (m) Object.assign(me, m);
+      msg(note, T.waSaved, true);
+    } }, h('label', null, T.phLabel, inp), btn, note);
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.phSetTitle }),
+      h('p', null, me.phone ? h('b', { dir: 'ltr', text: me.phone }) : null, me.phone ? ' ' : null, pill(kind, status)),
+      me.role === 'admin' ? null : h('p', { class: 'note', text: T.phChangeHint }), form);
+  }
+
+  // Settings (admin): the company WhatsApp number people send their code to
+  function whatsappBlock(me) {
+    if (me.role !== 'admin' || !('company_whatsapp' in me)) return null;
+    const note = h('p', { class: 'pmsg' });
+    const inp = phoneInput(me.company_whatsapp ? `+${me.company_whatsapp}` : '');
+    const btn = h('button', { class: 'btn line small', type: 'submit', text: T.waSave });
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.waTitle }), h('p', { class: 'note', text: T.waLead }),
+      h('form', { class: 'pform pnodraft pphoneform', novalidate: true, onsubmit: async e => {
+        e.preventDefault(); msg(note, ''); btn.disabled = true;
+        const { error } = await sb.rpc('portal_set_whatsapp', { p_number: inp.value });
+        btn.disabled = false;
+        if (error) return msg(note, phoneErr(error));
+        me.company_whatsapp = inp.value.replace(/[^0-9]/g, '').replace(/^00/, '');
+        msg(note, T.waSaved, true);
+      } }, h('label', null, T.phLabel, inp), btn, note));
+  }
 
   async function signOut() {
     mode = null;
@@ -950,9 +1066,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
       h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart),
       nameBlock(me),
+      phoneBlock(me),
       passBlock(),
       h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
         h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
+      whatsappBlock(me),
       isManager(me) ? emailSwitchBlock() : null,
       isManager(me) ? storageBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
@@ -3838,8 +3956,34 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         return [h('b', { text: where }), pn.length ? h('small', { text: `${T.accOnly}: ${pn.join(', ')}` }) : null, h('small', { text: what || '-' })];
       };
 
+      // phone check: the number, where it stands, and the admin's confirm and bypass buttons
+      const phoneLine = p => {
+        if (!('phone_verified' in p)) return null;
+        if (p.phone_skip && !p.phone) return h('small', { class: 'pphoneline' }, pill('on_hold', T.phStatusSkip));
+        if (!p.phone) return p.role === 'admin' ? null : h('small', { class: 'pphoneline' }, pill('on_hold', T.phStatusNone));
+        const ok = p.phone_verified || p.role === 'admin';
+        return h('small', { class: 'pphoneline' }, h('span', { dir: 'ltr', text: p.phone }), ' ',
+          pill(ok ? 'paid' : (p.phone_skip ? 'on_hold' : 'due'), ok ? T.phStatusOk : (p.phone_skip ? T.phStatusSkip : T.phStatusWait)),
+          !ok && p.phone_code ? h('span', null, ` ${T.phCodeLbl} `, h('b', { dir: 'ltr', text: p.phone_code })) : null);
+      };
+      const phoneSave = async (p, change) => {
+        const { error } = await sb.from('portal_access').update(change).eq('email', p.email);
+        if (error) return win.alert(T.failed);
+        load();
+      };
+      const phoneActs = p => {
+        if (!('phone_verified' in p) || p.role === 'admin') return [];
+        const out = [];
+        if (p.phone && !p.phone_verified) out.push(h('button', { class: 'btn small', type: 'button', text: T.phConfirm, onclick: () => {
+          if (!win.confirm(T.phConfirmAsk.replace('{p}', p.phone).replace('{e}', p.email).replace('{c}', p.phone_code || '-'))) return;
+          phoneSave(p, { phone_verified: true });
+        } }));
+        if (p.phone && p.phone_verified) out.push(h('button', { class: 'linkbtn', type: 'button', text: T.phUnconfirm, onclick: () => phoneSave(p, { phone_verified: false }) }));
+        out.push(h('button', { class: 'linkbtn', type: 'button', text: p.phone_skip ? T.phSkipOff : T.phSkipOn, onclick: () => phoneSave(p, { phone_skip: !p.phone_skip }) }));
+        return out;
+      };
       const rows = people.map(p => h('tr', null,
-        h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null),
+        h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null, phoneLine(p)),
         h('td', null, h('span', { text: T.roles[p.role] || p.role }), p.role === 'staff' ? (() => {
           // the position can be changed right here, and it saves at once
           const ps = select('row_position', [['member', T.posMember], ['senior', T.posSenior], ['manager', T.posManager]], p.job_position || 'member');
@@ -3860,6 +4004,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           p.active && p.email !== myAdminEmail ? h('button', { class: 'btn red small', type: 'button', text: T.tcMessage, onclick: () => {
             sessionStorageSet('tc', p.email); goTab('teamchat');
           } }) : null,
+          ...phoneActs(p),
           h('button', { class: 'btn line small', type: 'button', text: T.edit, onclick: () => fillForm(p) }),
           h('button', { class: 'linkbtn', type: 'button', text: p.active ? T.pause : T.resume, onclick: async () => {
             const { error } = await sb.from('portal_access').update({ active: !p.active }).eq('email', p.email);
