@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=75';
+import { STR } from './strings.js?v=76';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -4248,6 +4248,22 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         out.push(h('button', { class: 'linkbtn', type: 'button', text: p.phone_skip ? T.phSkipOff : T.phSkipOn, onclick: () => phoneSave(p, { phone_skip: !p.phone_skip }) }));
         return out;
       };
+      // People and Sign-in accounts are shown in groups: the IM Engineering team first, then each company
+      const byCompany = (_unused, heads, rowList) => {
+        const groups = new Map();
+        people.forEach((p, n) => {
+          const key = p.role === 'client' ? (p.client_id || '-') : '__team';
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(rowList[n]);
+        });
+        const keys = [...groups.keys()].sort((a, b) => a === '__team' ? -1 : b === '__team' ? 1
+          : (coName(a) || '').localeCompare(coName(b) || '', AR ? 'ar' : 'en'));
+        if (!keys.length) return [table(heads, [], '-')];
+        return keys.map(k => h('div', { class: 'paccgroup' },
+          h('h3', { class: 'paccgrouphead' }, k === '__team' ? T.accTeamGroup : (coName(k) || T.company),
+            h('span', { class: 'pcount', text: String(groups.get(k).length) })),
+          table(heads, groups.get(k), '-')));
+      };
       const rows = people.map(p => h('tr', null,
         h('td', null, h('b', { dir: 'ltr', text: p.email }), p.full_name ? h('small', { text: p.full_name }) : null, phoneLine(p)),
         h('td', null, h('span', { text: T.roles[p.role] || p.role }), p.role === 'staff' ? (() => {
@@ -4496,12 +4512,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
                 load();
               } })))), '-')) : null,
           h('p', { class: 'note pnote', text: T.accountsNote }),
-          section(T.tabAccounts, table([T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows, '-')),
+          section(T.tabAccounts, ...byCompany(heads => table(heads, [], '-'), [T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows)),
           h('div', { class: 'pforms' }, personForm)]
           : cur === 'logins' ? [
             flash ? h('p', { class: 'pmsg ok', text: flash }) : null,
             section(T.subLogins, h('p', { class: 'note', text: T.luLead }),
-              table([T.colEmail, T.colRole, T.colLogin, ''], loginRows, '-'))].filter(Boolean)
+              ...byCompany(null, [T.colEmail, T.colRole, T.colLogin, ''], loginRows))].filter(Boolean)
           : [section(T.companiesTitle, h('p', { class: 'note', text: T.logoHint }),
               table([T.colLogo, T.company, ''], logoRows, T.noCompanies)),
             h('div', { class: 'pforms' }, companyForm)]));

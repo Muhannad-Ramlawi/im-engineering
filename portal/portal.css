@@ -771,3 +771,8 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .ppaidnote{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:13px}
 .pill.wait{background:#efe6f7;color:#47216a}
 .pqr{image-rendering:pixelated}
+/* Accounts grouped by company */
+.paccgroup{margin-top:18px}
+.paccgroup:first-of-type{margin-top:6px}
+.paccgrouphead{display:flex;align-items:center;gap:8px;font-size:16px;margin:0 0 6px;padding-bottom:6px;border-bottom:2px solid var(--red)}
+.paccgrouphead .pcount{font-size:12px;font-weight:700;background:var(--mist);color:var(--soft);border-radius:999px;padding:2px 8px}
