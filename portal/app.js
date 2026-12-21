@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=81';
+import { STR } from './strings.js?v=82';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -3533,7 +3533,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         dl.addEventListener('click', () => download({ storage_path: f.path, file_name: nameOf(f) }, dl));
         return h('tr', null,
           h('td', null, box),
-          h('td', null, h('b', { dir: 'ltr', text: nameOf(f) }), h('small', { dir: 'ltr', text: f.path })),
+          h('td', null, h('b', { dir: 'ltr', text: nameOf(f) })),
           h('td', { class: 'num', dir: 'ltr', text: fmtSize(Number(f.size_bytes) || 1) }),
           h('td', { text: fmtDate(f.uploaded_at) }),
           h('td', { text: f.client_name || (f.place === 'team_files' ? T.fsTeam : '-') }),
