@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=70';
+import { STR } from './strings.js?v=71';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1165,13 +1165,23 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     // Two doors in: the team and partners use the same form; the choice only shapes the email hint.
     form.hidden = !note.textContent;
     const pick = (who, b) => {
-      for (const x of doors) x.className = 'btn ' + (x === b ? 'red' : 'line');
+      for (const x of doors) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }
       email.placeholder = who === 'team' ? 'name@imengineering.net' : '';
       form.hidden = false; email.focus();
     };
+    // a partner icon: two buildings, in the company red
+    const partnerIcon = () => {
+      const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('aria-hidden', 'true');
+      const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M6 42V14l14-6v34H6zm4-24v4h3v-4h-3zm0 8v4h3v-4h-3zm0 8v4h3v-4h-3zm5-16v4h3v-4h-3zm0 8v4h3v-4h-3zm0 8v4h3v-4h-3zM24 42V20h18v22H24zm4-18v4h3v-4h-3zm6 0v4h3v-4h-3zm-6 8v4h3v-4h-3zm6 0v4h3v-4h-3zM4 44h40v2H4z');
+      svg.append(path); return svg;
+    };
+    const door = (who, title, line, art) => h('button', { class: 'pdoor', type: 'button', 'aria-pressed': 'false', onclick: e => pick(who, e.currentTarget) },
+      h('span', { class: 'pdoorart' }, art), h('b', { text: title }), h('span', { class: 'pdoorline', text: line }));
     const doors = [
-      h('button', { class: 'btn line', type: 'button', text: T.asTeam, onclick: e => pick('team', e.currentTarget) }),
-      h('button', { class: 'btn line', type: 'button', text: T.asPartner, onclick: e => pick('partner', e.currentTarget) })];
+      door('team', T.asTeam, T.asTeamLine, h('img', { src: '/assets/logo-dark.png', alt: '', width: '600', height: '127' })),
+      door('partner', T.asPartner, T.asPartnerLine, partnerIcon())];
     clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
       h('div', null,
         h('h2', { text: T.signInTitle }),
