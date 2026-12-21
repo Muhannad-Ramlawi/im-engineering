@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=72';
+import { STR } from './strings.js?v=73';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -240,6 +240,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
     activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
     notes: 'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+    support: 'M12 22a10 10 0 1 0-8.7-5l-1.3 5 5.1-1.3A10 10 0 0 0 12 22zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4M12 17.5h.01',
     settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
     work: 'M3 12l3 3 6-6M3 19h18M14 9h7M14 14h7',
     updates: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
@@ -3411,6 +3412,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     load();
   }
 
+  // Support (clients): WhatsApp and email for help with the portal or a project
+  const WA_PATH = 'M16 3C9 3 3.3 8.6 3.3 15.6c0 2.3.6 4.4 1.7 6.3L3 29l7.3-1.9c1.8 1 3.8 1.5 5.8 1.5 7 0 12.7-5.7 12.7-12.6C28.8 8.6 23.1 3 16 3zm0 23.3c-1.9 0-3.7-.5-5.3-1.4l-.4-.2-4.3 1.1 1.2-4.2-.3-.4a10.4 10.4 0 0 1-1.6-5.6C5.3 9.8 10.1 5.1 16 5.1s10.7 4.7 10.7 10.5S21.9 26.3 16 26.3zm5.9-7.9c-.3-.2-1.9-.9-2.2-1s-.5-.2-.7.2-.8 1-1 1.2-.4.2-.7.1a8.7 8.7 0 0 1-4.3-3.7c-.3-.6.3-.5.9-1.7.1-.2 0-.4 0-.5l-1-2.4c-.3-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.2.2 2.1 3.2 5.1 4.5 1.9.8 2.6.9 3.6.7.6-.1 1.9-.8 2.1-1.5.3-.7.3-1.4.2-1.5-.1-.1-.3-.2-.6-.3z';
+  function tabSupport(panel) {
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 32 32'); svg.setAttribute('aria-hidden', 'true');
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', WA_PATH); path.setAttribute('fill', 'currentColor'); svg.append(path);
+    const wa = h('a', { class: 'btn wa', href: `https://wa.me/201001292564?text=${encodeURIComponent(T.supWaText)}`, target: '_blank', rel: 'noopener' }, svg, T.supWa);
+    const mail = h('a', { class: 'btn line', href: 'mailto:info@imengineering.net' }, T.supMail);
+    clear(panel).append(h('section', { class: 'psec' }, h('h2', { text: T.tabSupport }),
+      h('div', { class: 'pcard psupport' }, h('p', { class: 'lead', text: T.supLead }), h('div', { class: 'btns' }, wa, mail),
+        h('p', { class: 'note', text: T.supNote }))));
+  }
+
   async function viewClient(me) {
     isClientView = true;
     doc.documentElement.classList.add('psigned');
@@ -3437,7 +3452,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     try { const r = await sb.from('team_messages').select('id', { count: 'exact', head: true }); hasDm = !r.error && r.count > 0; } catch (e) { /* none */ }
     const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
       ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
-      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['settings', T.tabSettings]];
+      ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['support', T.tabSupport], ['settings', T.tabSettings]];
     let rfiWait = 0, voWait = 0, snWait = 0;
     const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})`
       : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : k === 'variations' && voWait ? `${t} (${voWait})`
@@ -3467,6 +3482,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
       if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
+      if (current === 'support') return tabSupport(panel);
       if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
         sessionStorageSet('cp', '');

@@ -735,9 +735,6 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .pphoneform label{flex:1 1 220px;display:grid;gap:6px}
 .pphoneform .pmsg{flex-basis:100%;margin:0}
 
-/* WhatsApp button inside the portal: for clients and visitors, kept clear of the phone bars and the chat box */
-html.pteamview .wa-float,html.pkbd .wa-float,html:has(.pchatpage) .wa-float{display:none}
-@media (max-width:979px){html.psigned .wa-float{bottom:calc(80px + env(safe-area-inset-bottom,0px));width:50px;height:50px}}
 .phide{position:absolute;inset-inline-start:-9999px;width:1px;height:1px;overflow:hidden}
 .praask{margin:14px 0 0}
 .praask .linkbtn{font-weight:700}
@@ -759,3 +756,5 @@ html.pteamview .wa-float,html.pkbd .wa-float,html:has(.pchatpage) .wa-float{disp
 .pphonefield{display:grid;grid-template-columns:minmax(0,46%) minmax(0,1fr);gap:8px;width:100%;max-width:100%;direction:ltr}
 .pphonefield>.pccode,.pphonefield>input{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font-size:16px}
 .pphonefield>input{text-align:start}
+.psupport .btns{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 8px}
+.psupport{max-width:620px}

@@ -322,10 +322,8 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 @media(max-width:900px){.dcards{grid-template-columns:1fr}}
 @media(max-width:520px){.dstatus{position:static;display:inline-block;margin-top:14px}}
 
-/* WhatsApp button (Dec 2026): bottom corner of every website and portal page */
-.wa-float{position:fixed;inset-inline-end:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:60;width:56px;height:56px;border-radius:50%;
-  background:#25D366;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.22);transition:transform .2s var(--ease)}
-.wa-float svg{width:30px;height:30px}
-.wa-float:hover,.wa-float:focus-visible{transform:scale(1.07);color:#fff}
-.wa-float:focus-visible{outline:3px solid var(--char);outline-offset:3px}
-@media print{.wa-float{display:none}}
+/* WhatsApp button (Dec 2026): beside "Discuss your project", on the Contact page and in the portal's Support tab */
+.btn.wa{background:#1f8a4c;border-color:#1f8a4c;color:#fff;display:inline-flex;align-items:center;gap:8px}
+.btn.wa:hover,.btn.wa:focus-visible{background:#18703d;border-color:#18703d;color:#fff}
+.btn.wa svg{width:20px;height:20px;flex:0 0 auto}
+.details .wadet svg{color:#1f8a4c}
