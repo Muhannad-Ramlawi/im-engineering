@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=78';
+import { STR } from './strings.js?v=79';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -252,6 +252,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     contract: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5',
     files: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
     jobs: 'M12 5v14M5 12h14',
+    pay: 'M2 7h20v12H2zM2 11h20M6 15h4',
     chat: 'M21 12a8 8 0 0 1-11.8 7L3 21l2-6.2A8 8 0 1 1 21 12z'
   };
   function tabIcon(k) {
@@ -2234,7 +2235,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', { dir: 'ltr', text: fmtSize(d.size_bytes) }),
         h('td', { class: 'acts' }, dl, toggle, oldToggle, newVer, canDelete ? editBtn(() => inlineEdit(row, 5, [
           field(T.colTitle, h('input', { name: 'title', required: true, maxlength: '200', value: d.title || '' })),
-          field(T.colType, select('category', CATS.map(c => [c, T.cat[c]]), d.category)),
+          field(T.colType, select('category', [...(d.category === 'client' ? ['client'] : []), ...CATS].map(c => [c, T.cat[c]]), d.category)),
           field(T.postMsg, (() => { const t = h('textarea', { name: 'body', rows: '3', maxlength: '8000' }); t.value = d.body || ''; return t; })()),
           d.area === 'client' ? projField(d.project_id || '') : null], async (f, note) => {
           if (!val(f, 'title') || (!d.storage_path && !val(f, 'body'))) return msg(note, T.required);
@@ -3783,7 +3784,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         : current === 'contract' ? [
           section(T.tabContract, table(docHeads, docRows(contracts, false, reloadClient, data.comments), T.contractEmpty))]
         : current === 'files' ? [
-          section(T.docsTitle, table(docHeads, docRows(others, false, reloadClient, data.comments), T.docsEmpty))]
+          section(T.docsTitle, h('div', { class: 'pgrid' },
+            clientUploadForm(me.client_id, reloadClient), table(docHeads, docRows(others, false, reloadClient, data.comments), T.docsEmpty)))]
         : [section(T.reqTitle, h('div', { class: 'pgrid' },
             table(reqHeads(false), requestRows(data, false), T.reqEmpty), requestForm(me.client_id, reloadClient)))]
       ).filter(Boolean));
@@ -3962,6 +3964,43 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       reload();
     } }, h('h3', { text: T.postTitle }), field(T.fileTitle, title), field(T.fileType, cat),
       field(T.postMsg, body, T.postMsgHint), field(T.fileOpt, file, '50 MB'), area === 'client' ? projField() : null, btn, note);
+    return form;
+  }
+
+  // a client adds its own file, under one project or under General (all projects)
+  function clientUploadForm(clientId, reload) {
+    const note = h('p', { class: 'pmsg' });
+    const title = h('input', { name: 'title', required: true, maxlength: '200' });
+    const body = h('textarea', { name: 'body', rows: '3', maxlength: '8000' });
+    const file = h('input', { type: 'file', name: 'file' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.cfSend });
+    const limited = projLimited();
+    const proj = PROJ.list.length ? select('project_id', [['', T.cfPickProj], ...(limited ? [] : [['all', T.cfGeneral]]),
+      ...PROJ.list.map(p => [p.id, projName(p)])], PROJ.cur || '') : null;
+    if (proj) proj.required = true;
+    file.addEventListener('change', () => { if (!title.value && file.files[0]) title.value = file.files[0].name.replace(/\.[^.]+$/, ''); });
+    const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      const f = await lighter(file.files[0]);
+      if (!f) return msg(note, T.cfNeedFile);
+      if (!title.value.trim()) return msg(note, T.cfNeedTitle);
+      if (proj && !proj.value) return msg(note, T.cfNeedProj);
+      if (f.size > MAX_FILE) return msg(note, T.fileTooBig);
+      btn.disabled = true; msg(note, T.uploading, true);
+      const path = `clients/${clientId}/shared/${Date.now()}-${safeName(f.name)}`;
+      const up = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false });
+      if (up.error) { btn.disabled = false; return msg(note, T.failed); }
+      const pid = proj && proj.value !== 'all' ? proj.value : null;
+      const { error } = await sb.from('documents').insert({
+        area: 'client', client_id: clientId, title: title.value.trim(), category: 'client', body: body.value.trim() || null, project_id: pid,
+        storage_path: path, file_name: f.name, size_bytes: f.size, mime_type: f.type || null
+      });
+      btn.disabled = false;
+      if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+      form.reset(); msg(note, T.cfSent, true);
+      setTimeout(reload, 900);
+    } }, h('h3', { text: T.cfTitle }), h('p', { class: 'note', text: T.cfLead }),
+      proj ? field(T.projField, proj) : null, field(T.fileTitle, title), field(T.cfFile, file, '50 MB'), field(T.cfNote, body), btn, note);
     return form;
   }
 
