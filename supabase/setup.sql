@@ -2582,6 +2582,7 @@ begin
                  where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
       or exists (select 1 from public.invoices i where i.file_path = path and public.project_ok(i.client_id, i.project_id))
       or exists (select 1 from public.invoices i where i.paid_proof_path = path and public.project_ok(i.client_id, i.project_id))
+      or exists (select 1 from public.payment_notices n where n.proof_path = path and public.project_ok(n.client_id, n.project_id))
       or exists (select 1 from public.site_updates u where path = any (u.photos) and public.project_ok(u.client_id, u.project_id))
       or exists (select 1 from public.submittals s where path = any (s.files) and public.project_ok(s.client_id, s.project_id))
       or exists (select 1 from public.rfis f where path = any (f.files) and public.project_ok(f.client_id, f.project_id))
@@ -2965,6 +2966,66 @@ begin
 end $$;
 revoke all on function public.portal_paid_notice(uuid, text) from public, anon;
 grant execute on function public.portal_paid_notice(uuid, text) to authenticated;
+
+-- Pay tab (Dec 2026): a client pays the full balance or an amount they choose through InstaPay,
+-- then sends the screenshot. The team with fee access sees it and marks it checked; the admin
+-- still adds the payment itself, so nothing counts as paid until then.
+create table if not exists public.payment_notices (
+  id          uuid primary key default gen_random_uuid(),
+  client_id   uuid not null references public.clients(id) on delete cascade,
+  project_id  uuid references public.projects(id) on delete set null,
+  invoice_id  uuid references public.invoices(id) on delete set null,
+  amount      numeric(14,2) not null check (amount > 0 and amount < 1000000000),
+  currency    text not null default 'EGP' check (currency ~ '^[A-Z]{3}$'),
+  proof_path  text not null,
+  sent_by     text not null,
+  handled     boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+create index if not exists payment_notices_client_idx on public.payment_notices (client_id, created_at desc);
+alter table public.payment_notices enable row level security;
+revoke all on public.payment_notices from anon, authenticated;
+grant select, update (handled) on public.payment_notices to authenticated;
+drop policy if exists pn_read on public.payment_notices;
+create policy pn_read on public.payment_notices for select to authenticated
+  using (client_id = public.my_client_id() or public.staff_can(client_id::text, 'money'));
+drop policy if exists pn_handle on public.payment_notices;
+create policy pn_handle on public.payment_notices for update to authenticated
+  using (public.staff_can(client_id::text, 'money')) with check (public.staff_can(client_id::text, 'money'));
+
+create or replace function public.portal_pay_notice(p_amount numeric, p_currency text, p_invoice uuid, p_project uuid, p_proof text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare cid uuid := public.my_client_id(); me text; co text; inv text;
+begin
+  if cid is null then raise exception 'clients only'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'bad amount'; end if;
+  if coalesce(p_proof, '') not like 'clients/' || cid::text || '/payments/%' then raise exception 'screenshot needed'; end if;
+  if p_invoice is not null and not exists (select 1 from public.invoices where id = p_invoice and client_id = cid) then raise exception 'invoice not found'; end if;
+  if p_project is not null and not exists (select 1 from public.projects where id = p_project and client_id = cid) then raise exception 'project not found'; end if;
+  select a.email, coalesce(nullif(a.full_name, ''), a.email) into me, co from public.my_access() a limit 1;
+  insert into public.payment_notices (client_id, project_id, invoice_id, amount, currency, proof_path, sent_by)
+  values (cid, p_project, p_invoice, round(p_amount, 2), upper(coalesce(nullif(p_currency, ''), 'EGP')), p_proof, me);
+  if p_invoice is not null then
+    update public.invoices set paid_notice_at = now(), paid_proof_path = p_proof where id = p_invoice;
+    select invoice_no into inv from public.invoices where id = p_invoice;
+  end if;
+  begin
+    perform set_config('portal.cid', cid::text, true);
+    perform set_config('portal.sec', '', true);
+    perform set_config('portal.ref', '', true);
+    perform public.portal_email(
+      coalesce((select array_agg(x.email) from public.portal_access x where x.role in ('admin', 'moderator') and x.active), '{}'),
+      'A client sent an InstaPay payment',
+      co || ' from ' || coalesce((select name from public.clients where id = cid), 'a company') || ' says they paid '
+        || round(p_amount, 2)::text || ' ' || upper(coalesce(nullif(p_currency, ''), 'EGP')) || ' by InstaPay'
+        || coalesce(' for invoice ' || inv, '') || '. Please check your InstaPay account and add the payment in the portal.',
+      round(p_amount, 2)::text || ' ' || upper(coalesce(nullif(p_currency, ''), 'EGP')));
+  exception when others then raise warning 'pay notice alert skipped: %', sqlerrm;
+  end;
+end $$;
+revoke all on function public.portal_pay_notice(numeric, text, uuid, uuid, text) from public, anon;
+grant execute on function public.portal_pay_notice(numeric, text, uuid, uuid, text) to authenticated;
 
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.

@@ -776,3 +776,13 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .paccgroup:first-of-type{margin-top:6px}
 .paccgrouphead{display:flex;align-items:center;gap:8px;font-size:16px;margin:0 0 6px;padding-bottom:6px;border-bottom:2px solid var(--red)}
 .paccgrouphead .pcount{font-size:12px;font-weight:700;background:var(--mist);color:var(--soft);border-radius:999px;padding:2px 8px}
+/* Pay tab */
+.ppaytab{max-width:620px;display:grid;gap:14px}
+.ppaysum{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;padding:14px 16px;background:#faf7fd;border-radius:10px;border:1px solid #e7dcf2}
+.ppaysum b{font-size:24px}
+.ppaykind{border:0;padding:0;margin:0;display:grid;gap:8px}
+.ppaykind legend{font-weight:700;margin-bottom:6px}
+.ppaystep{display:grid;gap:12px;padding:14px 16px;border:1px dashed #b9a2d1;border-radius:10px}
+.ppaystep .lead{margin:0;font-weight:700}
+.ppaysent{margin-top:22px}
+.ppaysent h3{font-size:16px}

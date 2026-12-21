@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=76';
+import { STR } from './strings.js?v=77';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1410,6 +1410,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       by(sb.from('snags').select('*')).order('created_at', { ascending: false })]);
     const wl = await sb.from('rfis').select('work_item_id').limit(1);
     WORK_DB = !wl.error;
+    const pn = await by(sb.from('payment_notices').select('*')).order('created_at', { ascending: false });
     const [pr, ms, rf, mg] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
       by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }),
       by(sb.from('rfis').select('*')).order('created_at', { ascending: false }),
@@ -1419,7 +1420,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [],
       projects: (pr && !pr.error && pr.data) || [], rfis: (rf && !rf.error && rf.data) || [],
       variations: (vo && !vo.error && vo.data) || [], snags: (sn && !sn.error && sn.data) || [],
-      messages: ((mg && !mg.error && mg.data) || []).reverse() };
+      messages: ((mg && !mg.error && mg.data) || []).reverse(), payNotices: (pn && !pn.error && pn.data) || [] };
   }
 
   // --- projects: a company can have several; the page shows one or all of them ---------
@@ -2016,6 +2017,116 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('label', null, T.ipShot, shot), btn, note);
     const cols = row.children.length;
     row.after(h('tr', { class: 'ppayrow' }, h('td', { colspan: String(cols) }, form)));
+  }
+
+  // what a client still owes, per currency
+  function balances(data) {
+    const out = new Map();
+    data.invoices.filter(i => !i.cancelled).forEach(i => {
+      const paid = data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0);
+      const bal = Math.max(0, Number(i.amount) - paid);
+      if (bal > 0) out.set(i.currency || 'EGP', (out.get(i.currency || 'EGP') || 0) + bal);
+    });
+    return out;
+  }
+  // Pay tab (clients): the full balance or an amount they choose, through InstaPay, then the screenshot
+  async function tabPay(panel, data, me, reload) {
+    clear(panel).append(loadingEl());
+    const c = await instapay();
+    const owed = balances(data);
+    const curs = [...owed.keys()];
+    const cur = curs[0] || 'EGP';
+    const full = owed.get(cur) || 0;
+    const note = h('p', { class: 'pmsg' });
+    const unpaid = data.invoices.filter(i => !i.cancelled && Number(i.amount) > data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0));
+    const choice = name => h('input', { type: 'radio', name: 'pay_kind', value: name });
+    const rFull = choice('full'), rCustom = choice('custom');
+    const amt = h('input', { type: 'number', name: 'amount', min: '1', step: '0.01', inputmode: 'decimal', dir: 'ltr', placeholder: '0' });
+    const invSel = select('invoice', [['', T.payAnyInvoice], ...unpaid.map(i => [i.id, `${i.invoice_no}${i.description ? ' - ' + i.description : ''}`])], '');
+    const amountNow = () => (rFull.checked ? full : Number(amt.value || 0));
+    const sync = () => { amt.disabled = !rCustom.checked; if (rCustom.checked) amt.focus(); };
+    rFull.addEventListener('change', sync); rCustom.addEventListener('change', sync);
+    if (full > 0) rFull.checked = true; else rCustom.checked = true;
+    const shot = h('input', { type: 'file', accept: 'image/*,application/pdf', name: 'proof' });
+    const paidBtn = h('button', { class: 'btn red', type: 'submit', text: T.ipPaid });
+    const copyAddr = c.instapay_address ? h('button', { class: 'linkbtn', type: 'button', text: T.copy, onclick: async e => {
+      try { await win.navigator.clipboard.writeText(c.instapay_address); e.currentTarget.textContent = T.copied; } catch (err) { /* ignore */ }
+    } }) : null;
+    const step2 = h('div', { class: 'ppaystep', hidden: true });
+    const payBtn = h('button', { class: 'btn pinstapay', type: 'button', text: T.ipPay, onclick: () => {
+      msg(note, '');
+      const a = amountNow();
+      if (!(a > 0)) return msg(note, T.payNeedAmount);
+      payShown.textContent = T.payToSend.replace('{a}', money(a, cur));
+      step2.hidden = false;
+      if (c.instapay_link) win.open(c.instapay_link, '_blank', 'noopener');
+      step2.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } });
+    const payShown = h('p', { class: 'lead' });
+    const form = h('form', { class: 'pform pnodraft ppaytab', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); msg(note, '');
+      const a = amountNow();
+      if (!(a > 0)) return msg(note, T.payNeedAmount);
+      const f = shot.files && shot.files[0];
+      if (!f) return msg(note, T.ipNeedShot);
+      if (f.size > 50 * 1024 * 1024) return msg(note, T.tooBig);
+      paidBtn.disabled = true; msg(note, T.ipSending, true);
+      const file = await lighter(f);
+      const path = `clients/${me.client_id}/payments/${Date.now()}-${safeName(file.name || 'payment.jpg')}`;
+      const up = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+      if (up.error) { paidBtn.disabled = false; return msg(note, T.failed); }
+      const { error } = await sb.rpc('portal_pay_notice', { p_amount: a, p_currency: cur, p_invoice: invSel.value || null, p_project: PROJ.cur || null, p_proof: path });
+      paidBtn.disabled = false;
+      if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+      clear(form).append(h('p', { class: 'pmsg ok', text: T.ipThanks }));
+      if (reload) win.setTimeout(reload, 1500);
+    } },
+      h('div', { class: 'ppaysum' }, h('span', { class: 'note', text: T.payOwed }), h('b', { dir: 'ltr', text: money(full, cur) }),
+        curs.length > 1 ? h('span', { class: 'note', text: curs.slice(1).map(k => money(owed.get(k), k)).join(' · ') }) : null),
+      h('fieldset', { class: 'ppaykind' }, h('legend', { text: T.payHowMuch }),
+        h('label', { class: 'pcheck' }, rFull, T.payFull.replace('{a}', money(full, cur))),
+        h('label', { class: 'pcheck' }, rCustom, T.payCustom), h('label', null, T.payAmount + ` (${curLabel(cur)})`, amt)),
+      unpaid.length ? field(T.payForInvoice, invSel) : null,
+      payBtn,
+      step2, note);
+    step2.append(payShown,
+      h('div', { class: 'ppayways' },
+        c.instapay_qr ? h('img', { class: 'pqr', src: c.instapay_qr, alt: T.ipQrAlt, width: '180', height: '180' }) : null,
+        h('div', null,
+          c.instapay_link ? h('a', { class: 'btn line small', href: c.instapay_link, target: '_blank', rel: 'noopener', text: T.ipOpen }) : null,
+          c.instapay_address ? h('p', null, h('span', { class: 'note', text: T.ipAddress + ' ' }), h('b', { dir: 'ltr', text: c.instapay_address }), ' ', copyAddr) : null,
+          h('p', { class: 'note', text: T.paySteps }))),
+      h('label', null, T.ipShot, shot), paidBtn);
+    sync();
+    const sent = data.payNotices.slice(0, 10);
+    clear(panel).append(section(T.tabPay,
+      !c.instapay_link && !c.instapay_address && !c.instapay_qr ? h('p', { class: 'note', text: T.payNotReady }) : form,
+      sent.length ? h('div', { class: 'ppaysent' }, h('h3', { text: T.paySentTitle }),
+        table([T.colAdded, T.payAmount, T.colStatus], sent.map(n => h('tr', null, h('td', { text: fmtDate(n.created_at) }),
+          h('td', { class: 'num', dir: 'ltr', text: money(n.amount, n.currency) }),
+          h('td', null, pill(n.handled ? 'paid' : 'wait', n.handled ? T.payChecked : T.payWaiting)))), '-')) : null));
+  }
+  // team: payments clients say they sent, with their screenshots
+  function payNoticesSection(data, reload) {
+    const rows = data.payNotices.map(n => {
+      const inv = data.invoices.find(i => i.id === n.invoice_id);
+      return h('tr', null, h('td', { text: fmtDate(n.created_at) }),
+        h('td', { class: 'num', dir: 'ltr', text: money(n.amount, n.currency) }),
+        h('td', null, h('span', { dir: 'ltr', text: inv ? inv.invoice_no : '-' }), projTag(n.project_id)),
+        h('td', { dir: 'ltr', text: n.sent_by }),
+        h('td', null, pill(n.handled ? 'paid' : 'wait', n.handled ? T.payChecked : T.payWaiting)),
+        h('td', { class: 'acts' },
+          h('button', { class: 'linkbtn', type: 'button', text: T.ipProof,
+            onclick: e => download({ storage_path: n.proof_path, file_name: `payment-${fmtDate(n.created_at)}` }, e.currentTarget) }),
+          n.handled ? null : h('button', { class: 'btn small line', type: 'button', text: T.payMarkChecked, onclick: async e => {
+            e.currentTarget.disabled = true;
+            const { error } = await sb.from('payment_notices').update({ handled: true }).eq('id', n.id);
+            if (error) { e.currentTarget.disabled = false; return win.alert(T.failed); }
+            reload();
+          } })));
+    });
+    return section(T.payNoticesTitle, h('p', { class: 'note', text: T.payNoticesLead }),
+      table([T.colAdded, T.payAmount, T.payForInvoice, T.colFrom || T.colEmail, T.colStatus, ''], rows, '-'));
   }
 
   function paymentRows(data, editable, reload) {
@@ -3585,7 +3696,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let toReview = 0;
     let hasDm = false;
     try { const r = await sb.from('team_messages').select('id', { count: 'exact', head: true }); hasDm = !r.error && r.count > 0; } catch (e) { /* none */ }
-    const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['updates', T.tabUpdates],
+    const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['pay', T.tabPay], ['updates', T.tabUpdates],
       ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
       ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['support', T.tabSupport], ['settings', T.tabSettings]];
     let rfiWait = 0, voWait = 0, snWait = 0;
@@ -3618,6 +3729,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
       if (current === 'support') return tabSupport(panel);
+      if (current === 'pay') return tabPay(panel, data, me, reloadClient);
       if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
         sessionStorageSet('cp', '');
@@ -3906,7 +4018,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
               can.finance ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))) : null,
             can.money ? section(T.payTitle, h('div', { class: 'pgrid' },
               table(payHeads(can.finance), paymentRows(data, can.finance, load), T.payEmpty),
-              can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)) : null]
+              can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)) : null,
+            can.money && data.payNotices.length ? payNoticesSection(data, load) : null]
           : cur === 'updates' ? [updatesSection(data, can.work, load, cid, T.updatesEmpty)]
           : cur === 'submittals' ? [submittalsSection(data, 'team', load, cid, can.work)]
           : cur === 'rfis' ? [rfiSection(data, 'team', load, cid, can.work)]
