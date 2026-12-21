@@ -125,3 +125,27 @@
     });
   }
 })();
+
+// Projects page: the project type tags filter the project tables
+(function () {
+  var group = document.querySelector('.pfilter');
+  if (!group) return;
+  var rows = Array.prototype.slice.call(document.querySelectorAll('.ptab tr[data-type]'));
+  var empty = null;
+  group.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-type]');
+    if (!b) return;
+    var t = b.getAttribute('data-type');
+    group.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+    rows.forEach(function (r) { r.hidden = t !== 'all' && r.getAttribute('data-type') !== t; });
+    document.querySelectorAll('.country').forEach(function (c) {
+      var shown = c.querySelectorAll('.ptab tr[data-type]:not([hidden])').length;
+      c.hidden = shown === 0;
+    });
+    // on phones the tables sit below the tags, so bring the first match into view
+    if (t !== 'all' && window.innerWidth < 821) {
+      var first = rows.find(function (r) { return !r.hidden; });
+      if (first) first.closest('.country').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+})();

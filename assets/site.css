@@ -363,3 +363,7 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 .artcard p{color:var(--soft);margin:0 0 16px}
 .artmore{color:var(--red);font-weight:600}
 .pagehead .kicker a{color:inherit}
+.pfilter button{border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:14px;font-weight:500;background:#fff;color:var(--char);cursor:pointer;font-family:inherit;transition:background .2s,border-color .2s,color .2s}
+.pfilter button:hover{border-color:var(--red)}
+.pfilter button[aria-pressed="true"]{background:var(--red);border-color:var(--red);color:#fff}
+.country[hidden]{display:none}
