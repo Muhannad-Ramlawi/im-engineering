@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=71';
+import { STR } from './strings.js?v=72';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -557,8 +557,44 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const needsPhone = me => !!me && ('phone_verified' in me) && !me.phone_verified && !me.phone_skip;
   const phoneErr = error => (/bad phone/i.test((error && error.message) || '') ? T.phBad : T.failed);
   const meAgain = async () => { const { data, error } = await sb.rpc('portal_me'); return error ? null : (Array.isArray(data) ? data[0] : data); };
-  const phoneInput = value => h('input', { type: 'tel', name: 'phone', inputmode: 'tel', autocomplete: 'tel', dir: 'ltr',
-    maxlength: '24', placeholder: T.phPh, value: value || (AR ? '+20 ' : '+20 ') });
+  // a phone box with the country code picked from a list; .value gives the full number like +201001234567
+  const COUNTRIES = [['EG', '+20', 'Egypt', 'مصر'], ['SA', '+966', 'Saudi Arabia', 'السعودية'], ['AE', '+971', 'United Arab Emirates', 'الإمارات'],
+    ['KW', '+965', 'Kuwait', 'الكويت'], ['QA', '+974', 'Qatar', 'قطر'], ['BH', '+973', 'Bahrain', 'البحرين'], ['OM', '+968', 'Oman', 'عُمان'],
+    ['JO', '+962', 'Jordan', 'الأردن'], ['LB', '+961', 'Lebanon', 'لبنان'], ['PS', '+970', 'Palestine', 'فلسطين'], ['IQ', '+964', 'Iraq', 'العراق'],
+    ['SY', '+963', 'Syria', 'سوريا'], ['YE', '+967', 'Yemen', 'اليمن'], ['SD', '+249', 'Sudan', 'السودان'], ['LY', '+218', 'Libya', 'ليبيا'],
+    ['TN', '+216', 'Tunisia', 'تونس'], ['DZ', '+213', 'Algeria', 'الجزائر'], ['MA', '+212', 'Morocco', 'المغرب'], ['TR', '+90', 'Turkey', 'تركيا'],
+    ['GB', '+44', 'United Kingdom', 'المملكة المتحدة'], ['US', '+1', 'United States / Canada', 'الولايات المتحدة / كندا'],
+    ['DE', '+49', 'Germany', 'ألمانيا'], ['FR', '+33', 'France', 'فرنسا'], ['IT', '+39', 'Italy', 'إيطاليا'], ['ES', '+34', 'Spain', 'إسبانيا'],
+    ['IN', '+91', 'India', 'الهند'], ['PK', '+92', 'Pakistan', 'باكستان'], ['CN', '+86', 'China', 'الصين']];
+  const flagOf = iso => String.fromCodePoint(...[...iso].map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
+  const phoneInput = value => {
+    const sel = h('select', { class: 'pccode', 'aria-label': T.phCountry },
+      ...COUNTRIES.map(([iso, code, en, ar]) => h('option', { value: code, text: `${flagOf(iso)} ${AR ? ar : en} (${code})` })),
+      h('option', { value: '', text: T.phOther }));
+    const num = h('input', { type: 'tel', name: 'phone', inputmode: 'tel', autocomplete: 'tel-national', dir: 'ltr', maxlength: '20', placeholder: '100 123 4567' });
+    const byLength = COUNTRIES.map(c => c[1]).sort((x, y) => y.length - x.length);
+    const put = v => {
+      v = String(v || '').replace(/[^0-9+]/g, '').replace(/^00/, '+');
+      const code = v.startsWith('+') ? byLength.find(c => v.startsWith(c)) : null;
+      if (v.startsWith('+') && !code) { sel.value = ''; num.value = v; }
+      else { sel.value = code || '+20'; num.value = code ? v.slice(code.length) : v; }
+      num.placeholder = sel.value ? '100 123 4567' : '+44 20 1234 5678';
+    };
+    put(value);
+    sel.addEventListener('change', () => { num.placeholder = sel.value ? '100 123 4567' : '+44 20 1234 5678'; num.focus(); });
+    const wrap = h('span', { class: 'pphonefield' }, sel, num);
+    Object.defineProperty(wrap, 'value', {
+      get() {
+        const typed = num.value.trim();
+        // a full number typed with its own + or 00 wins over the list
+        if (!sel.value || /^(\+|00)/.test(typed)) return typed.replace(/[^0-9+]/g, '').replace(/^00/, '+');
+        const n = typed.replace(/[^0-9]/g, '').replace(/^0+/, '');
+        return n ? sel.value + n : '';
+      },
+      set(v) { put(v); } });
+    wrap.focus = () => num.focus();
+    return wrap;
+  };
 
   function viewPhone(me) {
     const card = h('div', { class: 'pcard pphone' });

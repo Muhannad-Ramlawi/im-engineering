@@ -755,3 +755,7 @@ html.pteamview .wa-float,html.pkbd .wa-float,html:has(.pchatpage) .wa-float{disp
 .pdoorart img{height:30px;width:auto}
 .pdoorart svg{width:44px;height:44px;fill:var(--red)}
 @media (max-width:520px){.pdoors{grid-template-columns:1fr 1fr;gap:10px}.pdoor{padding:14px 12px}.pdoor b{font-size:15px}.pdoorart img{height:22px}.pdoorart svg{width:36px;height:36px}}
+/* phone box: country list + number on one line */
+.pphonefield{display:grid;grid-template-columns:minmax(0,46%) minmax(0,1fr);gap:8px;width:100%;max-width:100%;direction:ltr}
+.pphonefield>.pccode,.pphonefield>input{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font-size:16px}
+.pphonefield>input{text-align:start}
