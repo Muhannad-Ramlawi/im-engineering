@@ -3028,8 +3028,8 @@ revoke all on function public.portal_pay_notice(numeric, text, uuid, uuid, text)
 grant execute on function public.portal_pay_notice(numeric, text, uuid, uuid, text) to authenticated;
 
 -- Client files (Dec 2026): a client can add its own files in the Files tab, filed under one
--- project or under General (all projects). They go in clients/<company id>/shared/ and the team
--- who see that company hear about it.
+-- project or under General (all projects). They go in clients/<company id>/shared/; the usual
+-- file alert tells the team who see that company.
 drop policy if exists docs_insert_client_own on public.documents;
 create policy docs_insert_client_own on public.documents for insert to authenticated
   with check (area = 'client' and client_id = public.my_client_id() and request_id is null and category = 'client'
@@ -3040,29 +3040,9 @@ create policy portal_files_client_shared on storage.objects for insert to authen
               and (storage.foldername(name))[2] = public.my_client_id()::text
               and (storage.foldername(name))[3] = 'shared');
 
-create or replace function public.client_file_added()
-returns trigger language plpgsql security definer set search_path = ''
-as $$
-declare co text;
-begin
-  if new.area = 'client' and new.category = 'client' and new.request_id is null and public.portal_role() = 'client' then
-    begin
-      select c.name into co from public.clients c where c.id = new.client_id;
-      perform set_config('portal.cid', new.client_id::text, true);
-      perform set_config('portal.sec', 'files', true);
-      perform set_config('portal.ref', '', true);
-      perform public.portal_email(public.team_emails(new.client_id, new.project_id),
-        coalesce(co, 'A client') || ' added a file',
-        coalesce(co, 'A client') || ' added a file in the portal.',
-        new.title);
-    exception when others then raise warning 'client file alert skipped: %', sqlerrm;
-    end;
-  end if;
-  return new;
-end $$;
+-- the existing file alert already tells the team, so no second alert here
 drop trigger if exists documents_client_file on public.documents;
-create trigger documents_client_file after insert on public.documents
-  for each row execute function public.client_file_added();
+drop function if exists public.client_file_added();
 
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
