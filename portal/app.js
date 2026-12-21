@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=80';
+import { STR } from './strings.js?v=81';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -702,6 +702,29 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // Settings (admin): the company WhatsApp number people send their code to
   // Settings (admin): InstaPay details that clients see on unpaid invoices
+  // automatic messages to clients: payment reminders and the Sunday summary (admin only)
+  function autoBlock(me) {
+    if (me.role !== 'admin') return null;
+    const note = h('p', { class: 'pmsg' });
+    const rem = h('input', { type: 'checkbox', name: 'pay_reminders', disabled: true });
+    const wk = h('input', { type: 'checkbox', name: 'weekly_summary', disabled: true });
+    const save = async () => {
+      rem.disabled = wk.disabled = true; msg(note, '');
+      const { error } = await sb.rpc('portal_set_auto', { p_reminders: rem.checked, p_weekly: wk.checked });
+      rem.disabled = wk.disabled = false;
+      msg(note, error ? T.setFail : T.saved, !error);
+    };
+    rem.addEventListener('change', save); wk.addEventListener('change', save);
+    sb.from('portal_config').select('pay_reminders, weekly_summary').maybeSingle().then(c => {
+      if (c && !c.error && c.data) {
+        rem.checked = c.data.pay_reminders !== false; wk.checked = c.data.weekly_summary !== false;
+        rem.disabled = wk.disabled = false;
+      }
+    }, () => {});
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.autoTitle }), h('p', { class: 'note', text: T.autoLead }),
+      h('label', { class: 'pcheck' }, rem, T.autoRem), h('label', { class: 'pcheck' }, wk, T.autoWeek), note);
+  }
+
   function instapayBlock(me) {
     if (me.role !== 'admin') return null;
     const note = h('p', { class: 'pmsg' });
@@ -1175,6 +1198,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
       whatsappBlock(me),
       instapayBlock(me),
+      autoBlock(me),
       isManager(me) ? emailSwitchBlock() : null,
       isManager(me) ? storageBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();

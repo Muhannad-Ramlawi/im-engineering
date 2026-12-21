@@ -3044,6 +3044,139 @@ create policy portal_files_client_shared on storage.objects for insert to authen
 drop trigger if exists documents_client_file on public.documents;
 drop function if exists public.client_file_added();
 
+-- Automatic messages to clients (Dec 2026), both on unless the admin turns them off in Settings:
+--  * payment reminders: 3 days before an invoice is due, the day after, then once a week while late
+--  * a weekly summary every Sunday morning: what is waiting on them and what happened that week
+alter table public.portal_config add column if not exists pay_reminders boolean not null default true;
+alter table public.portal_config add column if not exists weekly_summary boolean not null default true;
+create table if not exists public.invoice_reminders (
+  invoice_id uuid not null references public.invoices(id) on delete cascade,
+  kind       text not null,
+  sent_at    timestamptz not null default now(),
+  primary key (invoice_id, kind)
+);
+alter table public.invoice_reminders enable row level security;
+revoke all on public.invoice_reminders from anon, authenticated;
+
+create or replace function public.portal_set_auto(p_reminders boolean, p_weekly boolean)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then raise exception 'Only the admin can change this'; end if;
+  update public.portal_config set pay_reminders = coalesce(p_reminders, true), weekly_summary = coalesce(p_weekly, true),
+    updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_auto(boolean, boolean) from public, anon;
+grant execute on function public.portal_set_auto(boolean, boolean) to authenticated;
+
+create or replace function public.portal_pay_reminders()
+returns int language plpgsql security definer set search_path = ''
+as $$
+declare
+  r record; n int := 0; d date := (now() at time zone 'Africa/Cairo')::date; k text; late int; amt text;
+begin
+  if not coalesce((select c.pay_reminders from public.portal_config c where c.id), true) then return 0; end if;
+  for r in
+    select i.id, i.client_id, i.project_id, i.invoice_no, i.due_date, i.currency,
+           i.amount - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id), 0) as bal
+      from public.invoices i
+     where not i.cancelled and i.due_date is not null and i.paid_notice_at is null
+       and i.due_date between d - 400 and d + 3
+  loop
+    if r.bal <= 0.004 then continue; end if;
+    late := d - r.due_date;
+    k := case when late = -3 then 'soon' when late >= 1 and late % 7 = 1 then 'late:' || d::text end;
+    if k is null then continue; end if;
+    insert into public.invoice_reminders (invoice_id, kind) values (r.id, k) on conflict do nothing;
+    if not found then continue; end if;
+    amt := to_char(r.bal, 'FM999,999,999,990.00') || ' ' || r.currency;
+    begin
+      perform set_config('portal.cid', r.client_id::text, true);
+      perform set_config('portal.sec', 'pay', true);
+      perform set_config('portal.ref', '', true);
+      if k = 'soon' then
+        perform public.portal_email(public.client_emails(r.client_id, r.project_id),
+          'Invoice ' || r.invoice_no || ' is due on ' || to_char(r.due_date, 'DD Mon'),
+          'A reminder from IM Engineering: invoice ' || r.invoice_no || ' is due on ' || to_char(r.due_date, 'DD Mon YYYY') || '.',
+          amt || ' is left to pay. You can pay it from the Pay tab in the portal.');
+      else
+        perform public.portal_email(public.client_emails(r.client_id, r.project_id),
+          'Invoice ' || r.invoice_no || ' is past its due date',
+          'A reminder from IM Engineering: invoice ' || r.invoice_no || ' was due on ' || to_char(r.due_date, 'DD Mon YYYY') || '.',
+          'It was due on ' || to_char(r.due_date, 'DD Mon') || ', and ' || amt || ' is left to pay. You can pay it from the Pay tab in the portal.');
+      end if;
+      n := n + 1;
+    exception when others then raise warning 'payment reminder skipped: %', sqlerrm;
+    end;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.portal_pay_reminders() from public, anon, authenticated;
+
+create or replace function public.portal_weekly_summary()
+returns int language plpgsql security definer set search_path = ''
+as $$
+declare
+  a record; n int := 0; since timestamptz := now() - interval '7 days'; lim uuid[];
+  w_data int; w_sub int; w_rfi int; w_vo int; w_snag int; w_inv int; upd int; done int; lines text[]; first text;
+begin
+  if not coalesce((select c.weekly_summary from public.portal_config c where c.id), true) then return 0; end if;
+  for a in select x.email, x.client_id from public.portal_access x where x.active and x.role = 'client' and x.client_id is not null loop
+    select array_agg(ap.project_id) into lim from public.access_projects ap where ap.email = a.email and ap.client_id = a.client_id;
+    select count(*) into w_data from public.data_requests t where t.client_id = a.client_id and t.status = 'open'
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    select count(*) into w_sub from public.submittals t where t.client_id = a.client_id and t.status = 'submitted'
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    select count(*) into w_rfi from public.rfis t where t.client_id = a.client_id and t.status = 'open' and not t.from_client
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    select count(*) into w_vo from public.variations t where t.client_id = a.client_id and t.status = 'pending'
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    select count(*) into w_snag from public.snags t where t.client_id = a.client_id and t.status = 'fixed'
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    select count(*) into w_inv from public.invoices i where i.client_id = a.client_id and not i.cancelled
+      and i.amount - coalesce((select sum(p.amount) from public.payments p where p.invoice_id = i.id), 0) > 0.004
+      and (lim is null or i.project_id is null or i.project_id = any(lim));
+    select count(*) into upd from public.site_updates t where t.client_id = a.client_id and t.created_at >= since
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    select count(*) into done from public.submittals t where t.client_id = a.client_id and t.created_at >= since
+      and (lim is null or t.project_id is null or t.project_id = any(lim));
+    lines := array_remove(array[
+      case when w_sub > 0 then w_sub || ' submittal' || case when w_sub > 1 then 's' else '' end || ' to review' end,
+      case when w_data > 0 then w_data || ' data request' || case when w_data > 1 then 's' else '' end || ' to answer' end,
+      case when w_rfi > 0 then w_rfi || ' RFI' || case when w_rfi > 1 then 's' else '' end || ' to answer' end,
+      case when w_vo > 0 then w_vo || ' variation' || case when w_vo > 1 then 's' else '' end || ' to approve' end,
+      case when w_snag > 0 then w_snag || ' fixed snag' || case when w_snag > 1 then 's' else '' end || ' to check' end,
+      case when w_inv > 0 then w_inv || ' unpaid invoice' || case when w_inv > 1 then 's' else '' end end], null);
+    if cardinality(lines) = 0 and upd = 0 and done = 0 then continue; end if;
+    first := case when cardinality(lines) > 0 then 'Waiting on you: ' || array_to_string(lines, ', ') || '.'
+                  else 'Nothing is waiting on you this week.' end;
+    begin
+      perform set_config('portal.cid', a.client_id::text, true);
+      perform set_config('portal.sec', 'dash', true);
+      perform set_config('portal.ref', '', true);
+      perform public.portal_email(array[a.email], 'Your week with IM Engineering',
+        'Here is your weekly summary from IM Engineering.',
+        first || ' This week: ' || upd || ' site update' || case when upd = 1 then '' else 's' end
+          || ' and ' || done || ' new submittal' || case when done = 1 then '' else 's' end || '.');
+      n := n + 1;
+    exception when others then raise warning 'weekly summary skipped: %', sqlerrm;
+    end;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.portal_weekly_summary() from public, anon, authenticated;
+
+-- run them on a schedule: every day at 9:00 and Sundays at 9:05, Cairo time (07:00 and 07:05 UTC)
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.unschedule(jobid) from cron.job where jobname in ('portal-pay-reminders', 'portal-weekly-summary');
+    perform cron.schedule('portal-pay-reminders', '0 7 * * *', 'select public.portal_pay_reminders()');
+    perform cron.schedule('portal-weekly-summary', '5 7 * * 0', 'select public.portal_weekly_summary()');
+  end if;
+end $$;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

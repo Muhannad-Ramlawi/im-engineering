@@ -323,7 +323,9 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 @media(max-width:520px){.dstatus{position:static;display:inline-block;margin-top:14px}}
 
 /* WhatsApp button (Dec 2026): beside "Discuss your project", on the Contact page and in the portal's Support tab */
-.btn.wa{background:#1f8a4c;border-color:#1f8a4c;color:#fff;display:inline-flex;align-items:center;gap:8px}
-.btn.wa:hover,.btn.wa:focus-visible{background:#18703d;border-color:#18703d;color:#fff}
-.btn.wa svg{width:20px;height:20px;flex:0 0 auto}
+.btn.wa{background:transparent;border-color:var(--char);color:var(--char);display:inline-flex;align-items:center;gap:8px}
+.btn.wa:hover,.btn.wa:focus-visible{background:#0000000d}
+.dark .btn.wa,.cta-band .btn.wa{border-color:#ffffff66;color:#fff}
+.dark .btn.wa:hover,.dark .btn.wa:focus-visible,.cta-band .btn.wa:hover,.cta-band .btn.wa:focus-visible{border-color:#fff;background:transparent}
+.btn.wa svg{width:20px;height:20px;flex:0 0 auto;color:#25d366}
 .details .wadet svg{color:#1f8a4c}
