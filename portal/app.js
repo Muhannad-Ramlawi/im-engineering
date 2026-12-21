@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=77';
+import { STR } from './strings.js?v=78';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -376,6 +376,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const hash = new URLSearchParams((win.location.hash || '').replace(/^#/, ''));
   let linkType = hash.get('type');
   let linkError = hash.get('error_description') || hash.get('error');
+  // which sign-in card was picked (team or partner); a wrong pick signs straight back out
+  let doorPick = null, doorError = null;
   let mode = linkType === 'invite' || linkType === 'recovery' ? 'setpass' : null;
 
   const sb = createClient(cfg.url, cfg.key, {
@@ -497,7 +499,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (id !== routeId) return;
     if (error) return viewError();
     const me = Array.isArray(data) ? data[0] : data;
-    if (!me || !me.role) return viewNoAccess(session);
+    if (!me || !me.role) { doorPick = null; return viewNoAccess(session); }
+    if (doorPick) {
+      const d = doorPick; doorPick = null;
+      const isClient = me.role === 'client';
+      if (d === 'team' ? isClient : !isClient) {
+        doorError = d === 'team' ? T.doorNotTeam : T.doorNotPartner;
+        try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* ignore */ }
+        return route(null);
+      }
+    }
     if (needsPhone(me)) return viewPhone(me);
     if (me.must_change_pw) return viewMustChange(me);
     MY_PROJECTS = new Set(me.project_ids || []);
@@ -1212,10 +1223,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.signIn });
     if (linkError) { msg(note, T.linkBad); linkError = null; }
+    if (doorError) msg(note, doorError);
     // Biometric Sign-in sits as a fingerprint button beside Sign in.
     let pkBtn = null;
     if (canPasskey()) {
       pkBtn = h('button', { class: 'btn line ppk', type: 'button', title: T.pkSignIn, 'aria-label': T.pkSignIn, onclick: async e => {
+        if (!doorPick) return msg(note, T.doorPickFirst);
+        doorError = null;
         const b = e.currentTarget; b.disabled = true; msg(note, T.pkWaiting, true);
         let error;
         try { ({ error } = await sb.auth.signInWithPasskey()); } catch (err) { error = err; }
@@ -1229,7 +1243,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }
     const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
       e.preventDefault();
+      if (!doorPick) return msg(note, T.doorPickFirst);
       if (!email.value.trim() || !pass.value) return msg(note, T.fillBoth);
+      doorError = null;
       btn.disabled = true; msg(note, T.signingIn, true);
       const { error } = await sb.auth.signInWithPassword({ email: email.value.trim().toLowerCase(), password: pass.value });
       btn.disabled = false;
@@ -1247,6 +1263,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     // Two doors in: the team and partners use the same form; the choice only shapes the email hint.
     form.hidden = !note.textContent;
     const pick = (who, b) => {
+      doorPick = who; doorError = null;
       for (const x of doors) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }
       email.placeholder = who === 'team' ? 'name@imengineering.net' : '';
       form.hidden = false; email.focus();
