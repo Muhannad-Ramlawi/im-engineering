@@ -14,7 +14,9 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, apikey, authorization", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 
 export const cleanEmail = (e: unknown) => (typeof e === "string" ? e.trim().toLowerCase() : "");
-export const okPassword = (p: unknown) => typeof p === "string" && p.length >= 8 && p.length <= 72;
+// strong: 8 to 72 characters, small and capital letters, and a number or a symbol
+export const okPassword = (p: unknown) => typeof p === "string" && p.length >= 8 && p.length <= 72 &&
+  /[a-z]/.test(p) && /[A-Z]/.test(p) && /[^A-Za-z]/.test(p);
 
 // deno-lint-ignore no-explicit-any
 const D = (globalThis as any).Deno;
@@ -191,6 +193,8 @@ if (D && D.serve) {
         if (id) return out({ error: "exists" }, 409);
         const r = await admin.admin.createUser({ email, password: j.password, email_confirm: true });
         if (r.error) { console.error("portal-users: create failed:", r.error.status, r.error.message); return out({ error: r.error.status === 422 ? "weak_or_taken" : "failed" }, 400); }
+        // a client chooses their own password at first sign-in
+        await sql`update public.portal_access set must_change_pw = true where email = ${email} and role = 'client'`;
         const mailErr = j.send ? await sendDetails(email, j.password, true) : null;
         return out({ ok: true, emailed: !!j.send && !mailErr, email_error: mailErr });
       }
@@ -200,6 +204,7 @@ if (D && D.serve) {
         const r = await admin.admin.updateUserById(id, { password: j.password });
         if (r.error) console.error("portal-users: password failed:", r.error.status, r.error.message);
         if (r.error) return out({ error: r.error.status === 422 ? "weak_or_taken" : "failed" }, 400);
+        await sql`update public.portal_access set must_change_pw = true where email = ${email} and role = 'client'`;
         const mailErr = j.send ? await sendDetails(email, j.password, false) : null;
         return out({ ok: true, emailed: !!j.send && !mailErr, email_error: mailErr });
       }

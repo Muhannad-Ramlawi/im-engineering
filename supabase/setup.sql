@@ -2678,6 +2678,8 @@ end $$;
 -- company WhatsApp; the admin then marks it confirmed in Accounts. The admin can also mark
 -- an account "no phone check", and the admin's own account never needs the check.
 alter table public.portal_access add column if not exists phone text;
+-- Dec 2026: a new client login made by the admin has to choose its own strong password at first sign-in
+alter table public.portal_access add column if not exists must_change_pw boolean not null default false;
 alter table public.portal_access add column if not exists phone_verified boolean not null default false;
 alter table public.portal_access add column if not exists phone_code text;
 alter table public.portal_access add column if not exists phone_sent_at timestamptz;
@@ -2786,7 +2788,7 @@ returns table (email text, full_name text, role text, client_id uuid, client_nam
                all_clients boolean, can_work boolean, can_files boolean, can_finance boolean,
                can_requests boolean, can_internal boolean, can_money boolean, can_contacts boolean,
                project_ids uuid[], phone text, phone_verified boolean, phone_skip boolean,
-               phone_code text, phone_sent_at timestamptz, company_whatsapp text)
+               phone_code text, phone_sent_at timestamptz, company_whatsapp text, must_change_pw boolean)
 language sql stable security definer set search_path = ''
 as $$
   select a.email, a.full_name, a.role, a.client_id, c.name, c.name_ar,
@@ -2800,7 +2802,8 @@ as $$
          a.phone, a.phone_verified or a.role = 'admin',
          a.phone_skip or not coalesce((select k.phone_check from public.portal_config k where k.id), false),
          a.phone_code, a.phone_sent_at,
-         (select k.whatsapp from public.portal_config k where k.id)
+         (select k.whatsapp from public.portal_config k where k.id),
+         a.must_change_pw
   from public.my_access() a
   left join public.clients c on c.id = a.client_id
 $$;
@@ -2892,6 +2895,14 @@ begin
 end $$;
 revoke all on function public.portal_approve_request(uuid, uuid, text) from public, anon;
 grant execute on function public.portal_approve_request(uuid, uuid, text) to authenticated;
+
+-- the signed-in person has chosen their own password (after a login the admin made)
+create or replace function public.portal_pw_changed()
+returns void language sql security definer set search_path = ''
+as $$ update public.portal_access set must_change_pw = false
+      where email = (select lower(u.email) from auth.users u where u.id = auth.uid()) $$;
+revoke all on function public.portal_pw_changed() from public, anon;
+grant execute on function public.portal_pw_changed() to authenticated;
 
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.

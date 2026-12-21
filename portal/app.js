@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=73';
+import { STR } from './strings.js?v=74';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -499,6 +499,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const me = Array.isArray(data) ? data[0] : data;
     if (!me || !me.role) return viewNoAccess(session);
     if (needsPhone(me)) return viewPhone(me);
+    if (me.must_change_pw) return viewMustChange(me);
     MY_PROJECTS = new Set(me.project_ids || []);
     if (me.role === 'client') return viewClient(me);
     return viewStaff(me);
@@ -556,6 +557,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // unless they are the admin or the admin marked them "No phone check".
   // ('phone_verified' only comes back once the database has the phone columns.)
   const needsPhone = me => !!me && ('phone_verified' in me) && !me.phone_verified && !me.phone_skip;
+  // a strong password: 8 or more characters, small and capital letters, and a number or a symbol
+  const strongPw = p => typeof p === 'string' && p.length >= 8 && p.length <= 72 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /[^A-Za-z]/.test(p);
   const phoneErr = error => (/bad phone/i.test((error && error.message) || '') ? T.phBad : T.failed);
   const meAgain = async () => { const { data, error } = await sb.rpc('portal_me'); return error ? null : (Array.isArray(data) ? data[0] : data); };
   // a phone box with the country code picked from a list; .value gives the full number like +201001234567
@@ -756,11 +759,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return j.error || (res.status === 404 ? 'not_set_up' : 'failed');
     } catch (e) { return 'not_set_up'; }
   };
-  const usersErr = code => ({ not_set_up: T.luNotReady, bad_password: T.passShort, weak_or_taken: T.luWeak, exists: T.luExists, signed_out: T.luSignedOut, not_admin: T.luNotAdmin, key_problem: T.luKey, no_login: T.luNoLogin }[code] || T.failed);
+  const usersErr = code => ({ not_set_up: T.luNotReady, bad_password: T.passWeak, weak_or_taken: T.luWeak, exists: T.luExists, signed_out: T.luSignedOut, not_admin: T.luNotAdmin, key_problem: T.luKey, no_login: T.luNoLogin }[code] || T.failed);
   const makePassword = () => {
     const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-    const r = new Uint32Array(12); win.crypto.getRandomValues(r);
-    return Array.from(r, x => abc[x % abc.length]).join('');
+    for (;;) {
+      const r = new Uint32Array(12); win.crypto.getRandomValues(r);
+      const p = Array.from(r, x => abc[x % abc.length]).join('');
+      if (strongPw(p)) return p;
+    }
   };
   const nav = win.navigator || {};
   const pushSupported = () => !!(nav.serviceWorker && win.PushManager && win.Notification);
@@ -946,7 +952,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
         e.preventDefault();
         if (!p0.value) return msg(note, T.passNeedCurrent);
-        if (p1.value.length < 8) return msg(note, T.passShort);
+        if (!strongPw(p1.value)) return msg(note, T.passWeak);
         if (p1.value !== p2.value) return msg(note, T.passMismatch);
         if (p1.value === p0.value) return msg(note, T.passSame);
         btn.disabled = true;
@@ -1241,14 +1247,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const trap = h('input', { name: 'website', tabindex: '-1', autocomplete: 'off' });
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.raSend });
     const back = h('button', { class: 'linkbtn', type: 'button', text: T.raBack, onclick: () => viewSignIn() });
-    const errs = { bad_email: T.raErrEmail, missing: T.raErrMissing, bad_phone: T.raErrPhone, bad_password: T.passShort,
+    const errs = { bad_email: T.raErrEmail, missing: T.raErrMissing, bad_phone: T.raErrPhone, bad_password: T.passWeak,
       has_access: T.raErrExists, already_asked: T.raErrAsked, weak_or_taken: T.raErrAsked, busy: T.raErrBusy };
     const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
       e.preventDefault(); msg(note, '');
       if (!name.value.trim() || !company.value.trim() || !email.value.trim()) return msg(note, T.raErrMissing);
       const ph = phone.value.replace(/[^0-9+]/g, '').replace(/^00/, '+');
       if (!/^\+[1-9][0-9]{7,14}$/.test(ph)) return msg(note, T.raErrPhone);
-      if (p1.value.length < 8) return msg(note, T.passShort);
+      if (!strongPw(p1.value)) return msg(note, T.passWeak);
       if (p1.value !== p2.value) return msg(note, T.passMismatch);
       btn.disabled = true; msg(note, T.raSending, true);
       let code = 'failed';
@@ -1264,12 +1270,40 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(form).append(h('p', { class: 'pmsg ok', text: T.raDone }), back);
     } },
       field(T.raName, name), field(T.raCompany, company), field(T.raPhone, phone, T.raPhoneNote), field(T.raEmail, email),
-      field(T.raPass, p1), field(T.raPass2, p2),
+      field(T.raPass, p1, T.passRule), field(T.raPass2, p2),
       h('div', { class: 'phide', 'aria-hidden': 'true' }, h('label', null, 'Website', trap)),
       btn, note, back);
     clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
       h('div', null, h('h2', { text: T.raTitle }), h('p', { class: 'lead', text: T.raLead })), form)));
     name.focus();
+  }
+
+  // --- a new client login: choose your own strong password before going on ---
+  function viewMustChange(me) {
+    refreshView = null;
+    doc.documentElement.classList.remove('psigned', 'pteamview');
+    const note = h('p', { class: 'pmsg' });
+    const p1 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', maxlength: '72', dir: 'ltr' });
+    const p2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', maxlength: '72', dir: 'ltr' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.savePass });
+    const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); msg(note, '');
+      if (!strongPw(p1.value)) return msg(note, T.passWeak);
+      if (p1.value !== p2.value) return msg(note, T.passMismatch);
+      btn.disabled = true; msg(note, T.pcSaving, true);
+      const { error } = await sb.auth.updateUser({ password: p1.value });
+      if (error && !/same|different/i.test(error.message || '')) { btn.disabled = false; return msg(note, passErr(error)); }
+      if (error) { btn.disabled = false; return msg(note, T.pcSame); }
+      const r = await sb.rpc('portal_pw_changed');
+      btn.disabled = false;
+      if (r.error) return msg(note, T.failed);
+      msg(note, T.pcDone, true);
+      win.setTimeout(() => route(curSession), 700);
+    } }, field(T.newPass, p1, T.passRule), field(T.newPass2, p2), btn, note,
+      h('button', { class: 'linkbtn', type: 'button', text: T.signOut, onclick: () => signOut() }));
+    clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
+      h('div', null, h('h2', { text: T.pcTitle }), h('p', { class: 'lead', text: T.pcLead.replace('{n}', me.full_name ? (AR ? ' ' : ', ') + me.full_name : '') })), form)));
+    p1.focus();
   }
 
   // --- set a password after an invite or reset link ------------------------
@@ -1284,7 +1318,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     } });
     const form = h('form', { class: 'pform', novalidate: true, onsubmit: async e => {
       e.preventDefault();
-      if (p1.value.length < 8) return msg(note, T.passShort);
+      if (!strongPw(p1.value)) return msg(note, T.passWeak);
       if (p1.value !== p2.value) return msg(note, T.passMismatch);
       btn.disabled = true;
       const { error } = await sb.auth.updateUser({ password: p1.value });
@@ -4286,7 +4320,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           const save = h('button', { class: 'btn red small', type: 'submit', text: isNew ? T.luCreate : T.savePass });
           clear(acts).append(h('form', { class: 'pinline pnodraft', novalidate: true, onsubmit: async e => {
             e.preventDefault();
-            if (pw.value.length < 8) return msg(note, T.passShort);
+            if (!strongPw(pw.value)) return msg(note, T.passWeak);
             save.disabled = true; msg(note, T.luWorking, true);
             const err = await usersCall({ action: isNew ? 'create' : 'password', email: p.email, password: pw.value });
             save.disabled = false;
