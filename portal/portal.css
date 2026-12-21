@@ -758,3 +758,16 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .pphonefield>input{text-align:start}
 .psupport .btns{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 8px}
 .psupport{max-width:620px}
+/* InstaPay */
+.ppaycell{margin-top:6px}
+.btn.pinstapay{background:#5b2c83;border-color:#5b2c83;color:#fff}
+.btn.pinstapay:hover,.btn.pinstapay:focus-visible{background:#47216a;border-color:#47216a;color:#fff}
+.ppayrow td{background:#faf7fd}
+.ppayform{max-width:640px;padding:6px 0;border:0;box-shadow:none;background:none;display:grid;gap:10px}
+.ppayform .lead{margin:0;font-weight:700}
+.ppayways{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.ppayways .pqr{width:180px;height:180px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px}
+.psetblock .pqr{width:160px;height:160px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;display:block}
+.ppaidnote{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:13px}
+.pill.wait{background:#efe6f7;color:#47216a}
+.pqr{image-rendering:pixelated}

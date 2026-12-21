@@ -210,6 +210,9 @@ create table if not exists public.invoices (
 );
 -- Optional copy of the invoice sent to the client (PDF or picture), in clients/<company>/invoices/.
 alter table public.invoices add column if not exists file_path text;
+-- Dec 2026: the client says they paid by InstaPay, with a screenshot (see the InstaPay section)
+alter table public.invoices add column if not exists paid_notice_at timestamptz;
+alter table public.invoices add column if not exists paid_proof_path text;
 
 create table if not exists public.payments (
   id         uuid primary key default gen_random_uuid(),
@@ -535,7 +538,7 @@ drop policy if exists portal_files_delete on storage.objects;
 create policy portal_files_read on storage.objects for select to authenticated
   using (bucket_id = 'portal' and case (storage.foldername(name))[1]
     when 'internal' then public.staff_internal()
-    when 'clients'  then case when (storage.foldername(name))[3] = 'invoices'
+    when 'clients'  then case when (storage.foldername(name))[3] in ('invoices', 'payments')
                            then public.staff_can((storage.foldername(name))[2], 'money')
                            else public.staff_can((storage.foldername(name))[2], 'view') end
                          or (storage.foldername(name))[2] = public.my_client_id()::text
@@ -2578,6 +2581,7 @@ begin
       or exists (select 1 from public.documents d left join public.data_requests r on r.id = d.request_id
                  where d.storage_path = path and public.project_ok(d.client_id, coalesce(d.project_id, r.project_id)))
       or exists (select 1 from public.invoices i where i.file_path = path and public.project_ok(i.client_id, i.project_id))
+      or exists (select 1 from public.invoices i where i.paid_proof_path = path and public.project_ok(i.client_id, i.project_id))
       or exists (select 1 from public.site_updates u where path = any (u.photos) and public.project_ok(u.client_id, u.project_id))
       or exists (select 1 from public.submittals s where path = any (s.files) and public.project_ok(s.client_id, s.project_id))
       or exists (select 1 from public.rfis f where path = any (f.files) and public.project_ok(f.client_id, f.project_id))
@@ -2611,6 +2615,7 @@ as $$
              d.title, d.created_at as at, d.project_id as pid, d.uploaded_by as who, 1 as k
         from public.documents d where d.storage_path = f.path
       union all select 'invoice', i.invoice_no, i.created_at, i.project_id, null, 2 from public.invoices i where i.file_path = f.path
+      union all select 'invoice', i.invoice_no, i.paid_notice_at, i.project_id, null, 2 from public.invoices i where i.paid_proof_path = f.path
       union all select 'site_update', u.title, u.created_at, u.project_id, u.posted_by, 3 from public.site_updates u where f.path = any (u.photos)
       union all select 'submittal', coalesce(s.ref || ' ', '') || s.title, s.created_at, s.project_id, s.submitted_by, 4 from public.submittals s where f.path = any (s.files)
       union all select 'rfi', r.ref || ' ' || r.subject, r.created_at, r.project_id, r.asked_by, 5 from public.rfis r where f.path = any (r.files)
@@ -2903,6 +2908,63 @@ as $$ update public.portal_access set must_change_pw = false
       where email = (select lower(u.email) from auth.users u where u.id = auth.uid()) $$;
 revoke all on function public.portal_pw_changed() from public, anon;
 grant execute on function public.portal_pw_changed() to authenticated;
+
+-- InstaPay (Dec 2026): the admin saves the company's InstaPay link, address and QR code in Settings;
+-- clients see "Pay with InstaPay" on unpaid invoices and press "I've paid", which tells the admin.
+-- An invoice only counts as paid once the admin adds the payment.
+alter table public.portal_config add column if not exists instapay_link text;
+alter table public.portal_config add column if not exists instapay_address text;
+alter table public.portal_config add column if not exists instapay_qr text;
+-- the client uploads the payment screenshot into clients/<company id>/payments/
+drop policy if exists portal_files_client_pay on storage.objects;
+create policy portal_files_client_pay on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients'
+              and (storage.foldername(name))[2] = public.my_client_id()::text
+              and (storage.foldername(name))[3] = 'payments');
+
+create or replace function public.portal_set_instapay(p_link text, p_address text, p_qr text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare l text := nullif(trim(coalesce(p_link, '')), ''); a text := nullif(trim(coalesce(p_address, '')), ''); q text := nullif(coalesce(p_qr, ''), '');
+begin
+  if not public.is_admin() then raise exception 'Only the admin can change this'; end if;
+  if l is not null and (l !~ '^https://[^\s<>"]+$' or length(l) > 500) then raise exception 'bad link'; end if;
+  if a is not null and length(a) > 120 then raise exception 'bad address'; end if;
+  if q is not null and (q !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$' or length(q) > 600000) then raise exception 'bad picture'; end if;
+  update public.portal_config set instapay_link = l, instapay_address = a, instapay_qr = q, updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_instapay(text, text, text) from public, anon;
+grant execute on function public.portal_set_instapay(text, text, text) to authenticated;
+
+drop function if exists public.portal_paid_notice(uuid);
+create or replace function public.portal_paid_notice(p_invoice uuid, p_proof text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare i public.invoices; co text; who text;
+begin
+  select v.* into i from public.invoices v
+  join public.my_access() a on a.role = 'client' and a.client_id = v.client_id
+  where v.id = p_invoice and not v.cancelled;
+  if not found then raise exception 'invoice not found'; end if;
+  if coalesce(p_proof, '') not like 'clients/' || i.client_id::text || '/payments/%' then raise exception 'screenshot needed'; end if;
+  update public.invoices set paid_notice_at = now(), paid_proof_path = p_proof where id = i.id;
+  select c.name into co from public.clients c where c.id = i.client_id;
+  select coalesce(nullif(a.full_name, ''), a.email) into who from public.my_access() a limit 1;
+  begin
+    perform set_config('portal.cid', i.client_id::text, true);
+    perform set_config('portal.sec', '', true);
+    perform set_config('portal.ref', '', true);
+    perform public.portal_email(
+      coalesce((select array_agg(x.email) from public.portal_access x where x.role in ('admin', 'moderator') and x.active), '{}'),
+      'A client says an invoice is paid',
+      coalesce(who, 'A client') || ' from ' || coalesce(co, 'a company') || ' says they paid invoice ' || i.invoice_no
+        || ' by InstaPay. Please check your InstaPay account and add the payment in the portal.',
+      i.invoice_no || ', ' || i.amount::text || ' ' || i.currency);
+  exception when others then raise warning 'paid notice alert skipped: %', sqlerrm;
+  end;
+end $$;
+revoke all on function public.portal_paid_notice(uuid, text) from public, anon;
+grant execute on function public.portal_paid_notice(uuid, text) to authenticated;
 
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.

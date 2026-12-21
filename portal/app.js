@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=74';
+import { STR } from './strings.js?v=75';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -689,6 +689,44 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   // Settings (admin): the company WhatsApp number people send their code to
+  // Settings (admin): InstaPay details that clients see on unpaid invoices
+  function instapayBlock(me) {
+    if (me.role !== 'admin') return null;
+    const note = h('p', { class: 'pmsg' });
+    const link = h('input', { type: 'url', name: 'instapay_link', dir: 'ltr', placeholder: 'https://ipn.eg/S/...', maxlength: '500' });
+    const addr = h('input', { name: 'instapay_address', dir: 'ltr', placeholder: 'name@instapay', maxlength: '120' });
+    const pick = h('input', { type: 'file', accept: 'image/*', name: 'instapay_qr' });
+    const prev = h('img', { class: 'pqr', alt: '', width: '160', height: '160', hidden: true });
+    let qr = '';
+    const showQr = () => { prev.hidden = !qr; if (qr) prev.src = qr; rmQr.hidden = !qr; };
+    const rmQr = h('button', { class: 'linkbtn danger', type: 'button', text: T.ipQrRemove, hidden: true, onclick: () => { qr = ''; pick.value = ''; showQr(); } });
+    pick.addEventListener('change', async () => {
+      const f = pick.files && pick.files[0];
+      if (!f) return;
+      try {
+        const img = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = URL.createObjectURL(f); });
+        const side = Math.min(480, Math.max(img.naturalWidth, img.naturalHeight));
+        const k = side / Math.max(img.naturalWidth, img.naturalHeight);
+        const cv = doc.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+        const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+        qr = cv.toDataURL('image/png'); showQr();
+      } catch (e) { msg(note, T.failed); }
+    });
+    instapay().then(c => { link.value = c.instapay_link || ''; addr.value = c.instapay_address || ''; qr = c.instapay_qr || ''; showQr(); }, () => {});
+    const btn = h('button', { class: 'btn line small', type: 'submit', text: T.waSave });
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.ipTitle }), h('p', { class: 'note', text: T.ipLead }),
+      h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault(); msg(note, '');
+        if (link.value.trim() && !/^https:\/\/\S+$/.test(link.value.trim())) return msg(note, T.ipBadLink);
+        btn.disabled = true;
+        const { error } = await sb.rpc('portal_set_instapay', { p_link: link.value.trim(), p_address: addr.value.trim(), p_qr: qr });
+        btn.disabled = false;
+        if (error) return msg(note, /bad link/.test(error.message || '') ? T.ipBadLink : T.failed);
+        instapayCfg = null;
+        msg(note, T.waSaved, true);
+      } }, field(T.ipLink, link), field(T.ipAddr, addr), field(T.ipQr, pick), prev, rmQr, btn, note));
+  }
+
   function whatsappBlock(me) {
     if (me.role !== 'admin' || !('company_whatsapp' in me)) return null;
     const note = h('p', { class: 'pmsg' });
@@ -1129,6 +1167,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
         h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
       whatsappBlock(me),
+      instapayBlock(me),
       isManager(me) ? emailSwitchBlock() : null,
       isManager(me) ? storageBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
@@ -1886,7 +1925,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', { class: 'num', dir: 'ltr', text: money(i.amount, i.currency) }),
         h('td', { class: 'num', dir: 'ltr', text: money(paid, i.currency) }),
         h('td', { class: 'num', dir: 'ltr', text: money(bal, i.currency) }),
-        h('td', null, pill(st, T.inv[st])),
+        h('td', null, pill(st, T.inv[st]), payCell(i, bal, editable, reload, () => row)),
         editable ? h('td', { class: 'acts' }, (() => {
           const pick = h('input', { type: 'file', accept: Object.keys(INV_TYPES).join(','), hidden: true });
           pick.addEventListener('change', async () => {
@@ -1915,6 +1954,68 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         } })) : null);
       return row;
     });
+  }
+
+  // InstaPay: the company's link, address and QR, read once
+  let instapayCfg = null;
+  const instapay = async () => {
+    if (instapayCfg) return instapayCfg;
+    const { data, error } = await sb.from('portal_config').select('instapay_link, instapay_address, instapay_qr').maybeSingle();
+    instapayCfg = (!error && data) || {};
+    return instapayCfg;
+  };
+  // under an invoice's status: "Pay with InstaPay" for its client; for the team, the client's note that they paid
+  function payCell(i, bal, editable, reload, rowOf) {
+    if (i.cancelled || !(bal > 0)) return null;
+    if (!isClientView) {
+      if (!i.paid_notice_at) return null;
+      return h('div', { class: 'ppaidnote' }, h('span', { class: 'pill wait', text: T.ipClientSays }),
+        i.paid_proof_path ? h('button', { class: 'linkbtn', type: 'button', text: T.ipProof,
+          onclick: e => download({ storage_path: i.paid_proof_path, file_name: `payment-${i.invoice_no}` }, e.currentTarget) }) : null);
+    }
+    if (i.paid_notice_at) return h('span', { class: 'note ppaidnote', text: T.ipSent });
+    const box = h('div', { class: 'ppaycell' });
+    instapay().then(c => {
+      if (!c.instapay_link && !c.instapay_address && !c.instapay_qr) return;
+      box.append(h('button', { class: 'btn small pinstapay', type: 'button', text: T.ipPay, onclick: () => openPay(i, bal, c, reload, rowOf()) }));
+    }, () => {});
+    return box;
+  }
+  function openPay(i, bal, c, reload, row) {
+    const next = row.nextElementSibling;
+    if (next && next.classList.contains('ppayrow')) { next.remove(); return; }
+    const note = h('p', { class: 'pmsg' });
+    const shot = h('input', { type: 'file', accept: 'image/*,application/pdf', name: 'proof' });
+    const btn = h('button', { class: 'btn red small', type: 'submit', text: T.ipPaid });
+    const copy = c.instapay_address ? h('button', { class: 'linkbtn', type: 'button', text: T.copy, onclick: async e => {
+      try { await win.navigator.clipboard.writeText(c.instapay_address); e.currentTarget.textContent = T.copied; } catch (err) { /* ignore */ }
+    } }) : null;
+    const form = h('form', { class: 'pform pnodraft ppayform', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); msg(note, '');
+      const f = shot.files && shot.files[0];
+      if (!f) return msg(note, T.ipNeedShot);
+      if (f.size > 50 * 1024 * 1024) return msg(note, T.tooBig || T.failed);
+      btn.disabled = true; msg(note, T.ipSending, true);
+      const file = await lighter(f);
+      const path = `clients/${i.client_id}/payments/${Date.now()}-${safeName(file.name || 'payment.jpg')}`;
+      const up = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+      if (up.error) { btn.disabled = false; return msg(note, T.failed); }
+      const { error } = await sb.rpc('portal_paid_notice', { p_invoice: i.id, p_proof: path });
+      btn.disabled = false;
+      if (error) { await sb.storage.from(BUCKET).remove([path]); return msg(note, T.failed); }
+      msg(note, T.ipThanks, true);
+      if (reload) win.setTimeout(reload, 900);
+    } },
+      h('p', { class: 'lead', text: T.ipAmount.replace('{a}', money(bal, i.currency)).replace('{n}', i.invoice_no) }),
+      h('div', { class: 'ppayways' },
+        c.instapay_qr ? h('img', { class: 'pqr', src: c.instapay_qr, alt: T.ipQrAlt, width: '180', height: '180' }) : null,
+        h('div', null,
+          c.instapay_link ? h('a', { class: 'btn pinstapay', href: c.instapay_link, target: '_blank', rel: 'noopener', text: T.ipOpen }) : null,
+          c.instapay_address ? h('p', null, h('span', { class: 'note', text: T.ipAddress + ' ' }), h('b', { dir: 'ltr', text: c.instapay_address }), ' ', copy) : null,
+          h('p', { class: 'note', text: T.ipSteps }))),
+      h('label', null, T.ipShot, shot), btn, note);
+    const cols = row.children.length;
+    row.after(h('tr', { class: 'ppayrow' }, h('td', { colspan: String(cols) }, form)));
   }
 
   function paymentRows(data, editable, reload) {
@@ -3538,7 +3639,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         : current === 'work' ? [
           h('div', { class: 'ptitlebar pnoprint' }, h('span'), statementBtn(() => statementView(panel, data, company, logoPath, draw))),
           section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
-          section(T.invTitle, table(invHeads(false), invoiceRows(data, false), T.invEmpty)),
+          section(T.invTitle, table(invHeads(false), invoiceRows(data, false, reloadClient), T.invEmpty)),
           section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty))]
         : current === 'updates' ? [updatesSection(data, false, reloadClient, null, T.updatesEmptyClient)]
         : current === 'submittals' ? [submittalsSection(data, 'client', reloadClient, null, false)]
