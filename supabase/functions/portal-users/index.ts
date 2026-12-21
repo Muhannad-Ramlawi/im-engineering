@@ -4,9 +4,10 @@
 // (the function checks the caller itself). It uses the project's own secret key, which
 // Supabase gives every Edge Function; that key is never in this file or in the website.
 //
-// POST {"action": "create" | "password" | "remove", "email": "...", "password": "..."}
-// Only an active admin (portal_access role admin) may call it, and only for emails that
-// already have access in the portal's Accounts tab.
+// POST {"action": "create" | "password" | "remove" | "decline", "email": "...", "password": "..."}
+// Only an active admin (portal_access role admin) may call those, and create, password and
+// remove only for emails that already have access in the portal's Accounts tab.
+// POST {"action": "request", ...} needs no sign-in: a new client asks for access (see below).
 import postgres from "npm:postgres@3.4.5";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -101,6 +102,52 @@ if (D && D.serve) {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (req.method !== "POST") return out({ error: "not_found" }, 404);
     try {
+      const j = await req.json().catch(() => ({}));
+
+      // A new client asks for access from the sign-in page (no sign-in needed). Their login is
+      // made now, but it opens nothing until the admin approves the request in Accounts.
+      if (j.action === "request") {
+        if (j.website) return out({ ok: true }); // a bot filled the hidden field
+        const email = cleanEmail(j.email);
+        const name = typeof j.full_name === "string" ? j.full_name.trim() : "";
+        const company = typeof j.company === "string" ? j.company.trim() : "";
+        let phone = typeof j.phone === "string" ? j.phone.replace(/[^0-9+]/g, "") : "";
+        if (phone.startsWith("00")) phone = "+" + phone.slice(2);
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 200) return out({ error: "bad_email" }, 400);
+        if (!name || name.length > 120 || !company || company.length > 160) return out({ error: "missing" }, 400);
+        if (!/^\+[1-9][0-9]{7,14}$/.test(phone)) return out({ error: "bad_phone" }, 400);
+        if (!okPassword(j.password)) return out({ error: "bad_password" }, 400);
+        const busy = await sql`select count(*)::int as n from public.access_requests where created_at > now() - interval '1 hour'`;
+        if (busy[0].n >= 20) return out({ error: "busy" }, 429);
+        const has = await sql`select 1 from public.portal_access where email = ${email}`;
+        if (has.length) return out({ error: "has_access" }, 409);
+        const asked = await sql`select 1 from public.access_requests where email = ${email}`;
+        if (asked.length) return out({ error: "already_asked" }, 409);
+        const found = await sql`select 1 from auth.users where lower(email) = ${email} limit 1`;
+        if (found.length) return out({ error: "already_asked" }, 409);
+        const admin = await getAdmin();
+        if (!admin) return out({ error: "key_problem" }, 500);
+        const r = await admin.admin.createUser({ email, password: j.password, email_confirm: true });
+        if (r.error || !r.data || !r.data.user) {
+          console.error("portal-users: request login failed:", r.error && r.error.status, r.error && r.error.message);
+          return out({ error: r.error && r.error.status === 422 ? "weak_or_taken" : "failed" }, 400);
+        }
+        try {
+          await sql.begin(async (t) => {
+            await t`insert into public.access_requests (email, full_name, company, phone) values (${email}, ${name}, ${company}, ${phone})`;
+            await t`select set_config('portal.cid', '', true), set_config('portal.sec', 'accounts', true), set_config('portal.ref', '', true)`;
+            await t`select public.portal_email(
+              coalesce((select array_agg(email) from public.portal_access where role = 'admin' and active), '{}'),
+              'New portal access request', ${name + " from " + company + " asked for a portal sign-in."}, ${email})`;
+          });
+        } catch (e) {
+          console.error("portal-users: request not saved:", e && (e as Error).message);
+          await admin.admin.deleteUser(r.data.user.id);
+          return out({ error: "failed" }, 500);
+        }
+        return out({ ok: true });
+      }
+
       // who is calling: their own sign-in token, checked by Supabase
       const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
       const apikey = req.headers.get("apikey") || D.env.get("SUPABASE_ANON_KEY") || "";
@@ -110,10 +157,28 @@ if (D && D.serve) {
       const adm = await sql`select 1 from public.portal_access where email = ${me} and role = 'admin' and active`;
       if (!me || !adm.length) return out({ error: "not_admin" }, 403);
 
-      const j = await req.json().catch(() => ({}));
       const email = cleanEmail(j.email);
       const action = j.action;
       if (!email) return out({ error: "bad_email" }, 400);
+
+      // the admin turns a request down: its login goes too, unless that email has access
+      if (action === "decline") {
+        const req_ = await sql`select id from public.access_requests where email = ${email}`;
+        if (!req_.length) return out({ error: "no_request" }, 404);
+        const access = await sql`select 1 from public.portal_access where email = ${email}`;
+        if (!access.length) {
+          const admin = await getAdmin();
+          if (!admin) return out({ error: "key_problem" }, 500);
+          const u = await sql`select id from auth.users where lower(email) = ${email} limit 1`;
+          if (u.length) {
+            const d = await admin.admin.deleteUser(String(u[0].id));
+            if (d.error) return out({ error: "failed" }, 400);
+          }
+        }
+        await sql`delete from public.access_requests where email = ${email}`;
+        return out({ ok: true });
+      }
+
       const has = await sql`select 1 from public.portal_access where email = ${email}`;
       if (!has.length) return out({ error: "no_access" }, 400);
       const admin = await getAdmin();

@@ -2832,6 +2832,67 @@ $$;
 revoke all on function public.portal_access_list() from public, anon;
 grant execute on function public.portal_access_list() to authenticated;
 
+-- Access requests (Dec 2026): a client asks for a sign-in from the portal's sign-in page
+-- (the portal-users Edge Function makes their login and this row); the admin approves it,
+-- adding them to a company, or declines it, in Accounts. Until approved they see a waiting screen.
+create table if not exists public.access_requests (
+  id         uuid primary key default gen_random_uuid(),
+  email      text not null unique check (email = lower(trim(email)) and email like '%_@_%._%'),
+  full_name  text not null check (length(trim(full_name)) between 1 and 120),
+  company    text not null check (length(trim(company)) between 1 and 160),
+  phone      text not null check (phone ~ '^\+[1-9][0-9]{7,14}$'),
+  created_at timestamptz not null default now()
+);
+alter table public.access_requests enable row level security;
+revoke all on public.access_requests from anon, authenticated;
+grant select on public.access_requests to authenticated;
+drop policy if exists req_admin_read on public.access_requests;
+create policy req_admin_read on public.access_requests for select to authenticated using (public.is_admin());
+
+-- the signed-in person's own waiting request, for the screen they see before approval
+create or replace function public.portal_my_request()
+returns table (full_name text, company text, created_at timestamptz)
+language sql stable security definer set search_path = ''
+as $$
+  select r.full_name, r.company, r.created_at
+  from public.access_requests r join auth.users u on lower(u.email) = r.email
+  where u.id = auth.uid()
+$$;
+revoke all on function public.portal_my_request() from public, anon;
+grant execute on function public.portal_my_request() to authenticated;
+
+-- approve: add the person to an existing company, or to a new one by name
+create or replace function public.portal_approve_request(p_id uuid, p_client uuid, p_new_company text)
+returns uuid language plpgsql security definer set search_path = ''
+as $$
+declare r public.access_requests; cid uuid;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can do this'; end if;
+  select * into r from public.access_requests where id = p_id;
+  if not found then raise exception 'request not found'; end if;
+  if p_client is not null then
+    select id into cid from public.clients where id = p_client;
+    if cid is null then raise exception 'company not found'; end if;
+  else
+    if length(trim(coalesce(p_new_company, ''))) = 0 then raise exception 'company name needed'; end if;
+    insert into public.clients (name) values (trim(p_new_company)) returning id into cid;
+  end if;
+  if exists (select 1 from public.portal_access where email = r.email) then raise exception 'already has access'; end if;
+  insert into public.portal_access (email, full_name, role, client_id, phone)
+  values (r.email, r.full_name, 'client', cid, r.phone);
+  delete from public.access_requests where id = p_id;
+  begin
+    perform set_config('portal.cid', '', true);
+    perform set_config('portal.sec', '', true);
+    perform public.portal_email(array[r.email], 'Your IM Engineering Portal access is ready',
+      'IM Engineering approved your request. You can sign in to the portal now.', null);
+  exception when others then raise warning 'approve alert skipped: %', sqlerrm;
+  end;
+  return cid;
+end $$;
+revoke all on function public.portal_approve_request(uuid, uuid, text) from public, anon;
+grant execute on function public.portal_approve_request(uuid, uuid, text) to authenticated;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

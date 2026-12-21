@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=69';
+import { STR } from './strings.js?v=70';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1124,7 +1124,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const FINGERPRINT = 'M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z';
   function viewSignIn() {
     refreshView = null;
-    doc.documentElement.classList.remove('psigned');
+    doc.documentElement.classList.remove('psigned', 'pteamview');
     const note = h('p', { class: 'pmsg' });
     const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, dir: 'ltr' });
     const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true, dir: 'ltr' });
@@ -1161,6 +1161,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         msg(note, error ? T.resetFail : T.resetSent, !error);
       } }),
       note);
+    const askLink = h('p', { class: 'praask' }, h('button', { class: 'linkbtn', type: 'button', text: T.raLink, onclick: () => viewRequest() }));
     // Two doors in: the team and partners use the same form; the choice only shapes the email hint.
     form.hidden = !note.textContent;
     const pick = (who, b) => {
@@ -1174,8 +1175,54 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
       h('div', null,
         h('h2', { text: T.signInTitle }),
-        h('div', { class: 'btns pdoors' }, ...doors)),
+        h('div', { class: 'btns pdoors' }, ...doors), askLink),
       form)));
+  }
+
+  // --- a new client asks for access (the admin approves it in Accounts) -------
+  function viewRequest() {
+    refreshView = null;
+    doc.documentElement.classList.remove('psigned', 'pteamview');
+    const note = h('p', { class: 'pmsg' });
+    const name = h('input', { name: 'full_name', autocomplete: 'name', maxlength: '120', required: true });
+    const company = h('input', { name: 'company', autocomplete: 'organization', maxlength: '160', required: true });
+    const phone = phoneInput('');
+    const email = h('input', { type: 'email', name: 'email', autocomplete: 'email', required: true, dir: 'ltr', maxlength: '200' });
+    const p1 = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
+    const p2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8', dir: 'ltr' });
+    // hidden from people; a bot that fills it is ignored
+    const trap = h('input', { name: 'website', tabindex: '-1', autocomplete: 'off' });
+    const btn = h('button', { class: 'btn red', type: 'submit', text: T.raSend });
+    const back = h('button', { class: 'linkbtn', type: 'button', text: T.raBack, onclick: () => viewSignIn() });
+    const errs = { bad_email: T.raErrEmail, missing: T.raErrMissing, bad_phone: T.raErrPhone, bad_password: T.passShort,
+      has_access: T.raErrExists, already_asked: T.raErrAsked, weak_or_taken: T.raErrAsked, busy: T.raErrBusy };
+    const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); msg(note, '');
+      if (!name.value.trim() || !company.value.trim() || !email.value.trim()) return msg(note, T.raErrMissing);
+      const ph = phone.value.replace(/[^0-9+]/g, '').replace(/^00/, '+');
+      if (!/^\+[1-9][0-9]{7,14}$/.test(ph)) return msg(note, T.raErrPhone);
+      if (p1.value.length < 8) return msg(note, T.passShort);
+      if (p1.value !== p2.value) return msg(note, T.passMismatch);
+      btn.disabled = true; msg(note, T.raSending, true);
+      let code = 'failed';
+      try {
+        const res = await win.fetch(USERS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.key },
+          body: JSON.stringify({ action: 'request', full_name: name.value.trim(), company: company.value.trim(), phone: ph,
+            email: email.value.trim().toLowerCase(), password: p1.value, website: trap.value }) });
+        const j = await res.json().catch(() => ({}));
+        code = res.ok && j.ok ? null : (j.error || 'failed');
+      } catch (err) { code = 'failed'; }
+      btn.disabled = false;
+      if (code) return msg(note, errs[code] || T.failed);
+      clear(form).append(h('p', { class: 'pmsg ok', text: T.raDone }), back);
+    } },
+      field(T.raName, name), field(T.raCompany, company), field(T.raPhone, phone, T.raPhoneNote), field(T.raEmail, email),
+      field(T.raPass, p1), field(T.raPass2, p2),
+      h('div', { class: 'phide', 'aria-hidden': 'true' }, h('label', null, 'Website', trap)),
+      btn, note, back);
+    clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
+      h('div', null, h('h2', { text: T.raTitle }), h('p', { class: 'lead', text: T.raLead })), form)));
+    name.focus();
   }
 
   // --- set a password after an invite or reset link ------------------------
@@ -1213,9 +1260,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   function viewNoAccess(session) {
     const email = (session.user && session.user.email) || '';
-    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' },
-      bar({ email, role: '' }),
-      h('div', { class: 'pcard' }, h('h2', { text: T.noAccessTitle }), h('p', { class: 'lead', text: T.noAccessP })))));
+    const card = h('div', { class: 'pcard' }, h('h2', { text: T.noAccessTitle }), h('p', { class: 'lead', text: T.noAccessP }));
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar({ email, role: '' }), card)));
+    // someone who asked for access sees that their request is waiting
+    sb.rpc('portal_my_request').then(({ data, error }) => {
+      const r = !error && (Array.isArray(data) ? data[0] : data);
+      if (r) clear(card).append(h('h2', { text: T.raWaitTitle }), h('p', { class: 'lead', text: T.raWaitP.replace('{c}', r.company) }));
+    }, () => {});
   }
 
   // --- data ------------------------------------------------------------------
@@ -3317,6 +3368,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function viewClient(me) {
     isClientView = true;
     doc.documentElement.classList.add('psigned');
+    doc.documentElement.classList.remove('pteamview');
     const reloadClient = () => viewClient(me);
     refreshView = reloadClient;
     const company = (AR && me.client_name_ar) || me.client_name || '';
@@ -3423,7 +3475,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- team view -------------------------------------------------------------
   async function viewStaff(me) {
     isClientView = false;
-    doc.documentElement.classList.add('psigned');
+    doc.documentElement.classList.add('psigned', 'pteamview');
     const isAdmin = me.role === 'admin';
     const isMgr = isManager(me);
     const tabs = [['dash', T.tabDash], ['clients', T.tabClients]];
@@ -3801,7 +3853,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const load = async () => {
       const flash = loginFlash; loginFlash = '';
       clear(panel).append(loadingEl());
-      let clients, people, allProjects = [], nameReqs = [];
+      let clients, people, allProjects = [], nameReqs = [], accReqs = [];
       try {
         clients = await getClients();
         const r = await sb.rpc('portal_access_list');
@@ -3811,6 +3863,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         allProjects = (!pr.error && pr.data) || [];
         const nq = await sb.from('name_requests').select('*').eq('status', 'pending').order('created_at', { ascending: true });
         nameReqs = (!nq.error && nq.data) || [];
+        const aq = await sb.from('access_requests').select('*').order('created_at', { ascending: true });
+        accReqs = (!aq.error && aq.data) || [];
       } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
       const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
 
@@ -4197,9 +4251,39 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       let cur = ['companies', 'logins'].includes(sessionStorageGet('pas')) ? sessionStorageGet('pas') : 'people';
       const drawSub = () => {
         clear(subBar).append(...[['people', T.subPeople], ['logins', T.subLogins], ['companies', T.companiesTitle]].map(([k, t]) => h('button', {
-          type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: k === 'people' && nameReqs.length ? `${t} (${nameReqs.length})` : t,
+          type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: k === 'people' && (nameReqs.length + accReqs.length) ? `${t} (${nameReqs.length + accReqs.length})` : t,
           onclick: () => smooth(() => { cur = k; sessionStorageSet('pas', k); drawSub(); }) })));
         clear(sub).append(...(cur === 'people' ? [
+          accReqs.length ? section(T.raAdminTitle, h('p', { class: 'note', text: T.raAdminLead }),
+            table([T.raColPerson, T.raColPhone, T.raAddTo, T.colAdded, ''], accReqs.map(r => {
+              const same = clients.find(c => [c.name, c.name_ar].some(n => n && n.trim().toLowerCase() === r.company.trim().toLowerCase()));
+              const pickCo = select('add_to', [['__new', T.raNewCo.replace('{c}', r.company)], ...clients.map(c => [c.id, (AR && c.name_ar) || c.name])],
+                same ? same.id : '__new');
+              const rowNote = h('p', { class: 'pmsg' });
+              return h('tr', { class: 'prareq' },
+                h('td', null, h('b', { text: r.full_name }), h('br'), h('span', { dir: 'ltr', text: r.email }), h('br'), h('span', { class: 'note', text: r.company })),
+                h('td', null, h('a', { dir: 'ltr', href: `https://wa.me/${r.phone.replace(/[^0-9]/g, '')}`, target: '_blank', rel: 'noopener', text: r.phone })),
+                h('td', null, pickCo), h('td', { text: fmtDate(r.created_at) }),
+                h('td', { class: 'acts' },
+                  h('button', { class: 'btn red small', type: 'button', text: T.raApprove, onclick: async e => {
+                    const b = e.currentTarget; b.disabled = true;
+                    const isNew = pickCo.value === '__new';
+                    const { error } = await sb.rpc('portal_approve_request', { p_id: r.id, p_client: isNew ? null : pickCo.value, p_new_company: isNew ? r.company : null });
+                    b.disabled = false;
+                    if (error) return msg(rowNote, T.failed);
+                    loginFlash = T.raApproved.replace('{n}', r.full_name);
+                    load();
+                  } }),
+                  h('button', { class: 'btn line small', type: 'button', text: T.raDecline, onclick: async e => {
+                    if (!win.confirm(T.raDeclineAsk)) return;
+                    const b = e.currentTarget; b.disabled = true;
+                    const err = await usersCall({ action: 'decline', email: r.email });
+                    b.disabled = false;
+                    if (err) return msg(rowNote, usersErr(err));
+                    load();
+                  } }), rowNote));
+            }), '-')) : null,
+          flash && cur === 'people' ? h('p', { class: 'pmsg ok', text: flash }) : null,
           nameReqs.length ? section(T.nrAdminTitle, table([T.colEmail, T.nrFrom, T.nrTo, T.colAdded, ''], nameReqs.map(r => h('tr', null,
             h('td', null, h('b', { dir: 'ltr', text: r.email })), h('td', { text: r.old_name || '-' }), h('td', null, h('b', { text: r.new_name })),
             h('td', { text: fmtDate(r.created_at) }),
