@@ -367,3 +367,6 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 .pfilter button:hover{border-color:var(--red)}
 .pfilter button[aria-pressed="true"]{background:var(--red);border-color:var(--red);color:#fff}
 .country[hidden]{display:none}
+.dcard dl{display:flex;justify-content:space-between;align-items:flex-end;gap:16px}
+.dcard .ddate{text-align:end;flex:0 0 auto}
+.dcard .ddate dd{color:var(--red);white-space:nowrap}
