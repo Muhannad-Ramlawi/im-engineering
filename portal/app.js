@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=67';
+import { STR } from './strings.js?v=69';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -654,7 +654,22 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const note = h('p', { class: 'pmsg' });
     const inp = phoneInput(me.company_whatsapp ? `+${me.company_whatsapp}` : '');
     const btn = h('button', { class: 'btn line small', type: 'submit', text: T.waSave });
-    return h('div', { class: 'psetblock' }, h('h3', { text: T.waTitle }), h('p', { class: 'note', text: T.waLead }),
+    // phone check on or off for everyone (off until the WhatsApp check works)
+    const pcNote = h('p', { class: 'pmsg' });
+    const pcBox = h('input', { type: 'checkbox', name: 'phone_check', disabled: true });
+    pcBox.addEventListener('change', async () => {
+      pcBox.disabled = true; msg(pcNote, '');
+      const { error } = await sb.rpc('portal_set_phone_check', { p_on: pcBox.checked });
+      pcBox.disabled = false;
+      if (error) { pcBox.checked = !pcBox.checked; return msg(pcNote, T.setFail); }
+      msg(pcNote, pcBox.checked ? T.pcOn : T.pcOff, true);
+    });
+    sb.from('portal_config').select('phone_check').maybeSingle().then(c => {
+      if (c && !c.error && c.data) { pcBox.checked = c.data.phone_check === true; pcBox.disabled = false; }
+    }, () => {});
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.waTitle }),
+      h('label', { class: 'pcheck' }, pcBox, T.pcBox), pcNote,
+      h('p', { class: 'note', text: T.waLead }),
       h('form', { class: 'pform pnodraft pphoneform', novalidate: true, onsubmit: async e => {
         e.preventDefault(); msg(note, ''); btn.disabled = true;
         const { error } = await sb.rpc('portal_set_whatsapp', { p_number: inp.value });

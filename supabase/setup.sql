@@ -2768,6 +2768,18 @@ end $$;
 revoke all on function public.portal_set_whatsapp(text) from public, anon;
 grant execute on function public.portal_set_whatsapp(text) to authenticated;
 
+-- Phone check on or off for everyone (admin switch in Settings). Off until the WhatsApp check works.
+alter table public.portal_config add column if not exists phone_check boolean not null default false;
+create or replace function public.portal_set_phone_check(p_on boolean)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then raise exception 'Only the admin can change this'; end if;
+  update public.portal_config set phone_check = coalesce(p_on, false), updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_phone_check(boolean) from public, anon;
+grant execute on function public.portal_set_phone_check(boolean) to authenticated;
+
 drop function if exists public.portal_me();
 create or replace function public.portal_me()
 returns table (email text, full_name text, role text, client_id uuid, client_name text, client_name_ar text,
@@ -2785,7 +2797,9 @@ as $$
          a.role in ('admin', 'moderator') or (a.role = 'staff' and a.can_contacts),
          case when a.role in ('admin', 'moderator') then '{}'::uuid[]
               else coalesce((select array_agg(x.project_id) from public.access_projects x where x.email = a.email), '{}') end,
-         a.phone, a.phone_verified or a.role = 'admin', a.phone_skip, a.phone_code, a.phone_sent_at,
+         a.phone, a.phone_verified or a.role = 'admin',
+         a.phone_skip or not coalesce((select k.phone_check from public.portal_config k where k.id), false),
+         a.phone_code, a.phone_sent_at,
          (select k.whatsapp from public.portal_config k where k.id)
   from public.my_access() a
   left join public.clients c on c.id = a.client_id
