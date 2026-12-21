@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=79';
+import { STR } from './strings.js?v=80';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -774,16 +774,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     mode = null;
     try { win.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
     try { Object.keys(win.localStorage).filter(k => k.startsWith('im-portal-where:')).forEach(k => win.localStorage.removeItem(k)); } catch (e) { /* ignore */ }
-    // this device stops getting the signed-out person's notifications; the phone keeps its
-    // permission, so the same person gets them back by just signing in again
-    try {
-      const sub = await pushSub();
-      if (sub) {
-        await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint });
-        const who = (curSession && curSession.user && curSession.user.email) || '';
-        try { win.localStorage.setItem('im-portal-push-owner', who.toLowerCase()); } catch (e) { /* ignore */ }
-      }
-    } catch (e) { /* ignore */ }
+    // notifications stay on for this device after signing out; only Settings turns them off
     // sign out on this device only, so other phones and computers stay signed in
     await sb.auth.signOut({ scope: 'local' });
   }
@@ -827,17 +818,24 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const reg = await nav.serviceWorker.getRegistration();
     return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
   };
-  // after signing back in: if this device had notifications on for this same person, turn them back on
-  const pushResume = async me => {
+  // Notifications are on all the time unless the person turned them off in Settings on this device.
+  // Each sign-in checks this device is still set to get them, for whoever is signed in now.
+  const PUSH_OFF = 'im-portal-push-off';
+  const pushOffHere = () => { try { return win.localStorage.getItem(PUSH_OFF) === '1'; } catch (e) { return false; } };
+  const pushResume = async () => {
     try {
-      const owner = win.localStorage.getItem('im-portal-push-owner');
-      if (!owner || owner !== String(me.email || '').toLowerCase()) return;
-      if (!pushSupported() || win.Notification.permission !== 'granted') return;
-      const sub = await pushSub();
-      if (!sub) return;
+      try { win.localStorage.removeItem('im-portal-push-owner'); } catch (e) { /* older versions */ }
+      if (pushOffHere() || !pushSupported() || win.Notification.permission !== 'granted') return;
+      const reg = await nav.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const res = await win.fetch(PUSH_URL);
+        const { publicKey } = await res.json();
+        if (!publicKey) return;
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+      }
       const j = sub.toJSON();
-      const { error } = await sb.rpc('portal_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: AR ? 'ar' : 'en' });
-      if (!error) win.localStorage.removeItem('im-portal-push-owner');
+      await sb.rpc('portal_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: AR ? 'ar' : 'en' });
     } catch (e) { /* the person can still turn them on in Settings */ }
   };
   const keyBytes = b64 => {
@@ -901,24 +899,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // a small card asking to turn on notifications on this device, until they are on or put off
   const pushNudge = async slot => {
     try {
-      if (win.localStorage.getItem('im-portal-push-nudge-off') === '1') return;
       if (pushSupported()) {
         if (win.Notification.permission === 'denied') return;
         const sub = await pushSub();
-        let parked = false; try { parked = !!win.localStorage.getItem('im-portal-push-owner'); } catch (e) { parked = false; }
-        if (sub && win.Notification.permission === 'granted' && !parked) return;
+        if (pushOffHere()) return;
+        if (sub && win.Notification.permission === 'granted') return;
       } else if (!(isIos() && !isStandalone())) return;
       const card = h('div', { class: 'pnudge pnoprint' },
-        h('b', { text: T.nudgeTitle }), h('p', { class: 'note', text: T.nudgeText }), pushControls(),
-        h('button', { class: 'linkbtn', type: 'button', text: T.nudgeLater, onclick: () => {
-          try { win.localStorage.setItem('im-portal-push-nudge-off', '1'); } catch (e) { /* ignore */ }
-          card.remove();
-        } }));
+        h('b', { text: T.nudgeTitle }), h('p', { class: 'note', text: T.nudgeText }), pushControls(false, () => setTimeout(() => card.remove(), 2500)));
       clear(slot).append(card);
     } catch (e) { /* the Settings tab still has the switch */ }
   };
 
-  function pushControls() {
+  // only Settings offers Turn off; elsewhere the button only turns notifications on
+  function pushControls(canTurnOff = true, onTurnedOn = null) {
     const note = h('p', { class: 'pmsg' });
     const wrap = h('div', { class: 'ppush pnoprint' });
     if (!pushSupported()) {
@@ -929,11 +923,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const draw = async () => {
       let sub = null;
       try { sub = await pushSub(); } catch (e) { sub = null; }
-      let parked = false;
-      try { parked = !!win.localStorage.getItem('im-portal-push-owner'); } catch (e) { parked = false; }
-      const on = !!sub && win.Notification.permission === 'granted' && !parked;
+      const on = !!sub && win.Notification.permission === 'granted' && !pushOffHere();
       btn.textContent = on ? T.pushOff : T.pushOn;
       btn.onclick = on ? turnOff : turnOn;
+      btn.hidden = on && !canTurnOff;
+      if (on && onTurnedOn) onTurnedOn();
     };
     async function turnOn() {
       btn.disabled = true; msg(note, T.pushWaiting, true);
@@ -949,7 +943,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const j = sub.toJSON();
         const { error } = await sb.rpc('portal_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: AR ? 'ar' : 'en' });
         if (error) { await sub.unsubscribe(); throw error; }
-        try { win.localStorage.removeItem('im-portal-push-owner'); } catch (e) { /* ignore */ }
+        try { win.localStorage.removeItem(PUSH_OFF); } catch (e) { /* ignore */ }
         msg(note, T.pushDone, true);
       } catch (e) { msg(note, T.pushFail); }
       btn.disabled = false; draw();
@@ -959,6 +953,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       try {
         const sub = await pushSub();
         if (sub) { await sb.rpc('portal_push_unsubscribe', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+        try { win.localStorage.setItem(PUSH_OFF, '1'); } catch (e) { /* ignore */ }
         msg(note, T.pushStopped, true);
       } catch (e) { msg(note, T.pushFail); }
       btn.disabled = false; draw();
@@ -3796,7 +3791,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     pushNudge(nudgeSlot);
     draw();
     openPending(n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
-    maybeTour(me); pushResume(me);
+    maybeTour(me); pushResume();
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
 
@@ -3872,7 +3867,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     drawTabs(); show();
     refreshView = () => show();
     openPending(openNote);
-    maybeTour(me); pushResume(me);
+    maybeTour(me); pushResume();
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
     if (isMgr && current !== 'enquiries') {
       sb.from('quote_requests').select('id', { count: 'exact', head: true }).eq('status', 'new')
