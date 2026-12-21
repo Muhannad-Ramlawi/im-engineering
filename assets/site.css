@@ -329,3 +329,23 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 .dark .btn.wa:hover,.dark .btn.wa:focus-visible,.cta-band .btn.wa:hover,.cta-band .btn.wa:focus-visible{border-color:#fff;background:transparent}
 .btn.wa svg{width:20px;height:20px;flex:0 0 auto;color:#25d366}
 .details .wadet svg{color:#1f8a4c}
+/* project pages */
+.pjgrid{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:48px;align-items:start}
+.pjfacts{margin:0;border-top:3px solid var(--red);background:#f6f6f6;padding:8px 22px}
+.pjfacts div{padding:14px 0;border-bottom:1px solid var(--line)}
+.pjfacts div:last-child{border-bottom:0}
+.pjfacts dt{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--mute);font-weight:600}
+.pjfacts dd{margin:4px 0 0;font-weight:600}
+.pjsvc{padding:22px 0;border-bottom:1px solid var(--line)}
+.pjsvc h3{margin:0 0 6px}
+.pjsvc p{color:var(--soft);margin:0 0 10px}
+.pjsvc ul{margin:0;padding-inline-start:20px;columns:2;column-gap:28px}
+.pjsvc li{margin:4px 0;break-inside:avoid}
+.pjmore{margin-top:26px}
+.pjothers{background:#f6f6f6}
+.pjlist{list-style:none;padding:0;margin:16px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.pjlist a{display:block;padding:14px 16px;background:#fff;border:1px solid var(--line);text-decoration:none;color:var(--char);font-weight:600}
+.pjlist a:hover{border-color:var(--red)}
+.ptab td:first-child a{color:inherit;text-decoration:underline;text-decoration-color:#d6202766;text-underline-offset:3px}
+.ptab td:first-child a:hover{color:var(--red)}
+@media(max-width:820px){.pjgrid{grid-template-columns:1fr;gap:28px}.pjsvc ul{columns:1}}
