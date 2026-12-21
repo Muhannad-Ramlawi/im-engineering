@@ -349,3 +349,17 @@ header nav a.hasnote::before{content:"";position:absolute;top:5px;right:3px;widt
 .ptab td:first-child a{color:inherit;text-decoration:underline;text-decoration-color:#d6202766;text-underline-offset:3px}
 .ptab td:first-child a:hover{color:var(--red)}
 @media(max-width:820px){.pjgrid{grid-template-columns:1fr;gap:28px}.pjsvc ul{columns:1}}
+/* insights */
+.article{max-width:72ch}
+.article h2{font-size:24px;margin:34px 0 10px}
+.article p{font-size:17px;line-height:1.75;color:var(--ink);margin:0 0 14px}
+.article .lead{font-size:19px;color:var(--soft)}
+.artmeta{color:var(--light);margin-top:16px;font-size:15px}
+.artcta{margin-top:30px;padding:18px 20px;border-inline-start:4px solid var(--red);background:#f6f6f6;font-weight:600}
+.artgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:22px}
+.artcard{display:block;padding:28px;border:1px solid var(--line);border-top:3px solid var(--red);text-decoration:none;color:var(--char);background:#fff;transition:border-color .2s,transform .2s var(--ease)}
+.artcard:hover{transform:translateY(-3px);border-color:var(--red)}
+.artcard h2{font-size:22px;margin:10px 0}
+.artcard p{color:var(--soft);margin:0 0 16px}
+.artmore{color:var(--red);font-weight:600}
+.pagehead .kicker a{color:inherit}
