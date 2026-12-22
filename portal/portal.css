@@ -827,3 +827,33 @@ html.inapp .pbar{margin-top:max(8px,env(safe-area-inset-top))}
 @media(max-width:979px){
   html.psigned .pbar .pbarbtns>a.btn.line.plang{display:inline-flex;align-items:center;justify-content:center;min-width:38px;height:38px;padding:0 10px;border:0;border-radius:19px;background:#e9ebee;font-size:13px;font-weight:700;color:var(--ink,#222);text-decoration:none}
 }
+/* modern on/off switches for notifications (Dec 2026) */
+.pswitchrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;margin:10px 0 4px;background:#f7f8fa;border-radius:12px;cursor:pointer}
+.pswitchtext{display:grid;gap:2px;min-width:0}
+.pswitchtext b{font-size:15px;font-weight:600}
+.pswitchtext small{color:#777;font-size:12.5px;overflow-wrap:anywhere}
+.pswitch{position:relative;flex:none;width:52px;height:30px;padding:0;border:0;border-radius:15px;background:#c9ccd1;cursor:pointer;transition:background .2s;-webkit-tap-highlight-color:transparent}
+.pswitch .pknob{position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:inset-inline-start .2s}
+.pswitch[aria-checked=true]{background:#1f9d55}
+.pswitch[aria-checked=true] .pknob{inset-inline-start:25px}
+.pswitch:disabled{opacity:.6}
+input.pswitchbox{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:52px;height:30px;margin:0;border-radius:15px;background:#c9ccd1;cursor:pointer;transition:background .2s}
+input.pswitchbox::after{content:'';position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:inset-inline-start .2s}
+input.pswitchbox:checked{background:#1f9d55}
+input.pswitchbox:checked::after{inset-inline-start:25px}
+input.pswitchbox:disabled{opacity:.6}
+/* modern buttons across the signed-in portal and app (Dec 2026): soft pills, no grey boxes */
+html.psigned .btn{border-radius:999px;-webkit-tap-highlight-color:transparent}
+html.psigned .btn.line{background:#fff;border:1px solid #e4e6eb;color:var(--ink,#1c1e21);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+html.psigned .btn.line:hover,html.psigned .btn.line:active{background:#f2f3f5}
+html.psigned .btn.small{min-height:38px;padding:0 16px;font-size:14px}
+html.psigned .btn.red{box-shadow:0 1px 2px rgba(214,32,39,.25)}
+html.psigned .btn:active{transform:scale(.97)}
+html.psigned .btn:disabled{opacity:.55}
+html.psigned button.linkbtn{background:none}
+/* the rest of the on/off choices in Settings look like switches too */
+.psetblock>label.pcheck,.psetblock>form>label.pcheck{display:flex!important;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;margin:10px 0 4px;background:#f7f8fa;border-radius:12px;font-weight:500!important;cursor:pointer}
+.psetblock>label.pcheck>input[type=checkbox],.psetblock>form>label.pcheck>input[type=checkbox]{order:2;appearance:none;-webkit-appearance:none;position:relative;flex:none;width:52px;height:30px;margin:0;border-radius:15px;background:#c9ccd1;cursor:pointer;transition:background .2s}
+.psetblock>label.pcheck>input[type=checkbox]::after,.psetblock>form>label.pcheck>input[type=checkbox]::after{content:'';position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:inset-inline-start .2s}
+.psetblock>label.pcheck>input[type=checkbox]:checked,.psetblock>form>label.pcheck>input[type=checkbox]:checked{background:#1f9d55}
+.psetblock>label.pcheck>input[type=checkbox]:checked::after,.psetblock>form>label.pcheck>input[type=checkbox]:checked::after{inset-inline-start:25px}

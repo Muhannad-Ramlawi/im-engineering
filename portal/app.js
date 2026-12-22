@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=88';
+import { STR } from './strings.js?v=89';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -942,12 +942,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       wrap.append(h('p', { class: 'note', text: isIos() && !isStandalone() ? T.pushIos : T.pushNone }));
       return wrap;
     }
-    const btn = h('button', { class: 'btn line small', type: 'button', text: T.pushOn });
+    // in Settings it's a modern on/off switch; elsewhere (the reminder card) a single Turn on button
+    const sw = canTurnOff;
+    const btn = sw ? h('button', { class: 'pswitch', type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-label': T.setDevice }, h('span', { class: 'pknob' }))
+      : h('button', { class: 'btn red small', type: 'button', text: T.pushOn });
+    const state = h('small', { class: 'pswitchstate' });
     const draw = async () => {
       let sub = null;
       try { sub = await pushSub(); } catch (e) { sub = null; }
       const on = !!sub && win.Notification.permission === 'granted' && !pushOffHere();
-      btn.textContent = on ? T.pushOff : T.pushOn;
+      if (sw) { btn.setAttribute('aria-checked', on ? 'true' : 'false'); state.textContent = on ? T.swOn : T.swOff; }
+      else btn.textContent = on ? T.pushOff : T.pushOn;
       btn.onclick = on ? turnOff : turnOn;
       btn.hidden = on && !canTurnOff;
       if (on && onTurnedOn) onTurnedOn();
@@ -982,7 +987,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       btn.disabled = false; draw();
     }
     if (win.Notification.permission === 'denied') msg(note, T.pushDenied);
-    wrap.append(btn, note);
+    if (sw) wrap.append(h('div', { class: 'pswitchrow' }, h('span', { class: 'pswitchtext' }, h('b', { text: T.swPhone }), state), btn), note);
+    else wrap.append(btn, note);
     draw();
     return wrap;
   }
@@ -1306,7 +1312,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       me.role === 'admin' ? alertBlock() : null,
       h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
         h('p', { class: 'note', text: T.setNotesLead }),
-        h('label', { class: 'pcheck' }, box, h('span', null, T.setEmail, ' ', h('b', { dir: 'ltr', text: me.email }))),
+        h('label', { class: 'pswitchrow' }, h('span', { class: 'pswitchtext' }, h('b', { text: T.swEmail }), h('small', { dir: 'ltr', text: me.email })), (box.classList.add('pswitchbox'), box.setAttribute('role', 'switch'), box)),
         h('p', { class: 'note', text: T.setEmailHint }), emailNote),
       h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
         h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
