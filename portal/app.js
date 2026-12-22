@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=86';
+import { STR } from './strings.js?v=87';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1080,6 +1080,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     })();
     return wrap;
   }
+  // the privacy policy, reachable inside the installed app too, where the site footer is hidden
+  const privacyUrl = () => (AR ? '/ar/privacy.html' : '/privacy.html');
+  function privacyBlock() {
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.pvTitle }), h('p', { class: 'note', text: T.pvLead }),
+      h('a', { class: 'btn line small', href: privacyUrl(), target: '_blank', rel: 'noopener', text: T.pvOpen }));
+  }
   // Delete my account: anyone but the admin can delete their own sign-in from Settings
   function deleteBlock() {
     const note = h('p', { class: 'pmsg' });
@@ -1300,7 +1306,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       autoBlock(me),
       isManager(me) ? emailSwitchBlock() : null,
       isManager(me) ? storageBlock() : null,
-      me.role !== 'admin' ? deleteBlock() : null));
+      me.role !== 'admin' ? deleteBlock() : null,
+      privacyBlock()));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
     box.disabled = !!(r && r.error);
@@ -1405,7 +1412,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(root).append(h('section', { class: 'band contact' }, h('div', { class: 'wrap' },
       h('div', null,
         h('h2', { text: T.signInTitle }),
-        h('div', { class: 'btns pdoors' }, ...doors), askLink),
+        h('div', { class: 'btns pdoors' }, ...doors), askLink,
+        h('p', { class: 'ppvlink' }, h('a', { href: privacyUrl(), target: '_blank', rel: 'noopener', text: T.pvLink }))),
       form)));
   }
 

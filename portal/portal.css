@@ -798,3 +798,4 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .palert .palpeople label.pcheck span{flex:1;min-width:0}
 .palert .palpeople label.pcheck small{display:block;overflow-wrap:anywhere}
 .pnotes .pnotetext p{white-space:pre-line}
+.ppvlink{margin-top:14px;font-size:13px}.ppvlink a{color:inherit}
