@@ -3177,6 +3177,53 @@ begin
   end if;
 end $$;
 
+-- Alerts from the admin (Dec 2026): the admin sends a title and message to chosen people,
+-- a company or everyone. It lands in their Notifications tab and goes to their phones where
+-- they turned notifications on (and by email once email is set up, as other alerts do).
+create table if not exists public.portal_alerts (
+  id         bigserial primary key,
+  sent_by    text not null,
+  title      text not null check (length(trim(title)) between 1 and 120),
+  body       text check (body is null or length(body) <= 2000),
+  target     text,
+  recipients text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+alter table public.portal_alerts enable row level security;
+revoke all on public.portal_alerts from anon, authenticated;
+
+create or replace function public.portal_send_alert(p_emails text[], p_title text, p_body text, p_target text)
+returns integer language plpgsql security definer set search_path = ''
+as $$
+declare
+  recips text[];
+  me text := lower(coalesce(auth.jwt() ->> 'email', ''));
+begin
+  if not public.is_admin() then raise exception 'Only the admin can send alerts'; end if;
+  if length(trim(coalesce(p_title, ''))) = 0 then raise exception 'Write a title'; end if;
+  select coalesce(array_agg(distinct a.email), '{}') into recips
+  from public.portal_access a
+  where a.active and a.email = any (select lower(trim(x)) from unnest(coalesce(p_emails, '{}')) x);
+  if cardinality(recips) = 0 then raise exception 'Choose at least one person'; end if;
+  perform set_config('portal.cid', '', true);
+  perform set_config('portal.sec', '', true);
+  perform set_config('portal.ref', '', true);
+  perform public.portal_email(recips, left(trim(p_title), 120), left(trim(p_title), 120), nullif(left(trim(coalesce(p_body, '')), 2000), ''));
+  insert into public.portal_alerts (sent_by, title, body, target, recipients)
+  values (me, left(trim(p_title), 120), nullif(left(trim(coalesce(p_body, '')), 2000), ''), left(p_target, 200), recips);
+  return cardinality(recips);
+end $$;
+revoke all on function public.portal_send_alert(text[], text, text, text) from public, anon;
+grant execute on function public.portal_send_alert(text[], text, text, text) to authenticated;
+
+create or replace function public.portal_alerts_list()
+returns table (id bigint, title text, body text, target text, recipients text[], created_at timestamptz)
+language sql stable security definer set search_path = ''
+as $$ select id, title, body, target, recipients, created_at from public.portal_alerts
+      where public.is_admin() order by created_at desc limit 50 $$;
+revoke all on function public.portal_alerts_list() from public, anon;
+grant execute on function public.portal_alerts_list() to authenticated;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

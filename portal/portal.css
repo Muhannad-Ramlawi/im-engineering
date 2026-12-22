@@ -786,3 +786,14 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .ppaystep .lead{margin:0;font-weight:700}
 .ppaysent{margin-top:22px}
 .ppaysent h3{font-size:16px}
+.palert .palpeople{display:grid;gap:12px;max-height:340px;overflow:auto;border:1px solid #e3e3e3;border-radius:6px;padding:10px 12px;margin:4px 0 12px}
+.palert .palpeople fieldset{border:0;margin:0;padding:0;display:grid;gap:6px}
+.palert .palpeople legend{font-weight:700;font-size:13px;margin-bottom:4px}
+.palert .palpeople small{color:#777;font-size:12px}
+.palert textarea{width:100%}
+.palert h4{margin:18px 0 6px;font-size:14px}
+.palert .palpeople label.pcheck{display:flex;flex-direction:row;align-items:center;gap:10px;margin:0;font-weight:400;text-align:start}
+.palert .palpeople label.pcheck input{width:auto;margin:0;flex:none}
+.palert .palpeople label.pcheck span{display:inline}
+.palert .palpeople label.pcheck span{flex:1;min-width:0}
+.palert .palpeople label.pcheck small{display:block;overflow-wrap:anywhere}

@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=82';
+import { STR } from './strings.js?v=83';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1009,6 +1009,69 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }
     onCount(0);
   }
+  // Admin: send an alert (title and message) to chosen people, a company or everyone. It lands in
+  // their Notifications tab and on their phones where notifications are on.
+  function alertBlock() {
+    const wrap = h('div', { class: 'psetblock palert pnoprint' }, h('h3', { text: T.alTitle }), h('p', { class: 'note', text: T.alLead }), loadingEl());
+    (async () => {
+      const [pr, lr] = await Promise.all([sb.rpc('portal_access_list'), sb.rpc('portal_alerts_list')]);
+      if (pr.error) return clear(wrap).append(h('h3', { text: T.alTitle }), h('p', { class: 'pmsg err', text: T.loadFail }));
+      const people = (pr.data || []).filter(p => p.active);
+      const coName = p => p.role === 'client' ? (p.client_name || '-') : T.alTeam;
+      const groups = new Map();
+      people.slice().sort((a, b) => (a.role === 'client') - (b.role === 'client') || coName(a).localeCompare(coName(b)) || String(a.full_name || a.email).localeCompare(String(b.full_name || b.email)))
+        .forEach(p => { const k = p.role === 'client' ? `c:${p.client_id}` : 'team'; if (!groups.has(k)) groups.set(k, { name: coName(p), list: [] }); groups.get(k).list.push(p); });
+      const mode = select('al_mode', [['people', T.alModePeople], ['company', T.alModeCompany], ['all', T.alModeAll]], 'people');
+      const coPick = select('al_co', [...groups.entries()].map(([k, g]) => [k, `${g.name} (${g.list.length})`]), [...groups.keys()][0] || '');
+      const picked = new Set();
+      const boxes = [];
+      const peopleBox = h('div', { class: 'palpeople' }, [...groups.values()].map(g => h('fieldset', null, h('legend', { text: g.name }),
+        g.list.map(p => {
+          const b = h('input', { type: 'checkbox', value: p.email });
+          b.addEventListener('change', () => { if (b.checked) picked.add(p.email); else picked.delete(p.email); count(); });
+          boxes.push(b);
+          return h('label', { class: 'pcheck' }, b, h('span', null, p.full_name || p.email, ' ', h('small', { dir: 'ltr', text: p.email })));
+        }))));
+      const coRow = field(T.alCompany, coPick);
+      const title = h('input', { name: 'al_title', maxlength: '120', required: true });
+      const body = h('textarea', { name: 'al_body', rows: '3', maxlength: '2000' });
+      const btn = h('button', { class: 'btn red small', type: 'submit' });
+      const note = h('p', { class: 'pmsg' });
+      const targets = () => mode.value === 'all' ? people.map(p => p.email)
+        : mode.value === 'company' ? ((groups.get(coPick.value) || { list: [] }).list.map(p => p.email)) : [...picked];
+      const label = () => mode.value === 'all' ? T.alModeAll : mode.value === 'company' ? (groups.get(coPick.value) || {}).name || '' : T.alModePeople;
+      function count() {
+        const n = targets().length;
+        btn.textContent = n ? T.alSendN(n) : T.alSend;
+        btn.disabled = !n;
+      }
+      const showMode = () => { peopleBox.hidden = mode.value !== 'people'; coRow.hidden = mode.value !== 'company'; count(); };
+      mode.addEventListener('change', showMode); coPick.addEventListener('change', count);
+      const logBox = h('div');
+      const drawLog = rows => clear(logBox).append(h('h4', { text: T.alSent }), rows.length
+        ? h('ul', { class: 'pnotes' }, rows.map(a => h('li', null, h('div', { class: 'pnotetext' }, h('b', { text: a.title }), a.body ? h('p', { text: a.body }) : null,
+            h('span', { class: 'pnotemeta' }, `${a.target || ''} · ${T.alPeople(a.recipients.length)} · ${fmtWhen(a.created_at)}`)))))
+        : h('p', { class: 'pempty', text: T.alNone }));
+      drawLog(lr.error ? [] : lr.data || []);
+      const form = h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        const list = targets();
+        if (!list.length) return msg(note, T.alNeedPeople);
+        if (!title.value.trim()) return msg(note, T.alNeedTitle);
+        btn.disabled = true;
+        const { data, error } = await sb.rpc('portal_send_alert', { p_emails: list, p_title: title.value.trim(), p_body: body.value.trim() || null, p_target: label() });
+        btn.disabled = false;
+        if (error) return msg(note, T.alFail);
+        title.value = ''; body.value = ''; picked.clear(); boxes.forEach(b => { b.checked = false; }); count();
+        msg(note, T.alDone(data || list.length), true);
+        const again = await sb.rpc('portal_alerts_list');
+        if (!again.error) drawLog(again.data || []);
+      } }, field(T.alTo, mode), coRow, peopleBox, field(T.alTitleField, title), field(T.alBody, body), btn, note);
+      clear(wrap).append(h('h3', { text: T.alTitle }), h('p', { class: 'note', text: T.alLead }), form, logBox);
+      showMode();
+    })();
+    return wrap;
+  }
   // The Settings tab: email alerts on or off, notifications on this device, Biometric Sign-in on this device.
   function passBlock() {
     const note = h('p', { class: 'pmsg' });
@@ -1184,6 +1247,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       } }), pkNote);
     }
     clear(panel).append(section(T.tabSettings,
+      me.role === 'admin' ? alertBlock() : null,
       h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
         h('p', { class: 'note', text: T.setNotesLead }),
         h('label', { class: 'pcheck' }, box, h('span', null, T.setEmail, ' ', h('b', { dir: 'ltr', text: me.email }))),
