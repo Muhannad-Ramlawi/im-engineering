@@ -3263,6 +3263,23 @@ end $$;
 revoke all on function public.portal_delete_me() from public, anon;
 grant execute on function public.portal_delete_me() to authenticated;
 
+-- Welcome tour once per person (Dec 2026): remembered on the account, not only on the device,
+-- so it shows on someone's first sign-in and not again on another phone or after signing out.
+alter table public.portal_prefs add column if not exists tour_seen boolean not null default false;
+create or replace function public.portal_tour_seen()
+returns void language sql security definer set search_path = ''
+as $$
+  insert into public.portal_prefs (email, tour_seen)
+  select lower(u.email), true from auth.users u where u.id = auth.uid()
+  on conflict (email) do update set tour_seen = true, updated_at = now()
+$$;
+revoke all on function public.portal_tour_seen() from public, anon;
+grant execute on function public.portal_tour_seen() to authenticated;
+-- everyone who has already signed in has had the tour
+insert into public.portal_prefs (email, tour_seen)
+select lower(u.email), true from auth.users u where u.last_sign_in_at is not null and u.email is not null
+on conflict (email) do update set tour_seen = true;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

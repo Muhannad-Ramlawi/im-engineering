@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=85';
+import { STR } from './strings.js?v=86';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1157,10 +1157,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     doc.body.append(wrap);
     draw();
   }
-  function maybeTour(me) {
+  // the tour shows on someone's first sign-in only: remembered on this device and on their account
+  async function maybeTour(me) {
     let seen = false;
     try { seen = !!win.localStorage.getItem(tourKey(me)); } catch (e) { seen = true; }
-    if (!seen) win.setTimeout(() => showTour(me), 600);
+    if (seen) return;
+    try {
+      const r = await sb.from('portal_prefs').select('tour_seen').maybeSingle();
+      if (r.error || (r.data && r.data.tour_seen)) { try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ } return; }
+    } catch (e) { return; }
+    try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ }
+    sb.rpc('portal_tour_seen').then(() => {}, () => {});
+    win.setTimeout(() => showTour(me), 600);
   }
 
   // the admin's view of how much of the free plan is in use
