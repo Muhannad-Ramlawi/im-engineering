@@ -3225,6 +3225,44 @@ as $$ select id, title, body, target, recipients, created_at from public.portal_
 revoke all on function public.portal_alerts_list() from public, anon;
 grant execute on function public.portal_alerts_list() to authenticated;
 
+-- Delete my account (Dec 2026, for the app stores): anyone but the admin can delete their own
+-- sign-in and account details from Settings. Files and messages they shared stay with the project.
+-- The admin hears about it in Notifications.
+create or replace function public.portal_delete_me()
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare
+  uid uuid := auth.uid();
+  me text;
+  who text;
+  admins text[];
+begin
+  if uid is null then raise exception 'Not signed in'; end if;
+  select lower(u.email) into me from auth.users u where u.id = uid;
+  if me is null then raise exception 'Not signed in'; end if;
+  if exists (select 1 from public.portal_access a where a.email = me and a.role = 'admin') then
+    raise exception 'The admin account cannot be deleted here';
+  end if;
+  select coalesce(nullif(trim(a.full_name), ''), me) || coalesce(' (' || c.name || ')', '') into who
+  from public.portal_access a left join public.clients c on c.id = a.client_id where a.email = me;
+  select coalesce(array_agg(a.email), '{}') into admins from public.portal_access a where a.role = 'admin' and a.active;
+  delete from public.push_subscriptions where email = me;
+  delete from public.portal_prefs where email = me;
+  delete from public.portal_notifications where email = me;
+  delete from public.access_requests where email = me;
+  delete from public.portal_access where email = me;
+  delete from auth.users where id = uid;
+  if cardinality(admins) > 0 then
+    perform set_config('portal.cid', '', true);
+    perform set_config('portal.sec', 'accounts', true);
+    perform set_config('portal.ref', '', true);
+    perform public.portal_email(admins, 'An account was deleted', coalesce(who, me) || ' deleted their portal account.',
+      coalesce(who, me) || ' (' || me || ') deleted their portal account from Settings.');
+  end if;
+end $$;
+revoke all on function public.portal_delete_me() from public, anon;
+grant execute on function public.portal_delete_me() to authenticated;
+
 -- 5. First admin -----------------------------------------------------------------
 -- The company owner's work email. Their login is created in Authentication, Users.
 

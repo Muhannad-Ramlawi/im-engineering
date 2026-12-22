@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=84';
+import { STR } from './strings.js?v=85';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -378,7 +378,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   let linkType = hash.get('type');
   let linkError = hash.get('error_description') || hash.get('error');
   // which sign-in card was picked (team or partner); a wrong pick signs straight back out
-  let doorPick = null, doorError = null;
+  let doorPick = null, doorError = null, deletedNote = false;
   let mode = linkType === 'invite' || linkType === 'recovery' ? 'setpass' : null;
 
   const sb = createClient(cfg.url, cfg.key, {
@@ -1080,6 +1080,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     })();
     return wrap;
   }
+  // Delete my account: anyone but the admin can delete their own sign-in from Settings
+  function deleteBlock() {
+    const note = h('p', { class: 'pmsg' });
+    const word = T.delWord;
+    const box = h('input', { name: 'del_confirm', autocomplete: 'off', dir: 'auto' });
+    const go = h('button', { class: 'btn red small', type: 'submit', text: T.delGo });
+    const form = h('form', { class: 'pform pnodraft', novalidate: true, hidden: true, onsubmit: async e => {
+      e.preventDefault();
+      if (box.value.trim().toLowerCase() !== word.toLowerCase()) return msg(note, T.delTypeWord);
+      go.disabled = true; msg(note, T.delWorking, true);
+      const { error } = await sb.rpc('portal_delete_me');
+      if (error) { go.disabled = false; return msg(note, T.delFail); }
+      try { win.localStorage.removeItem('im-portal-push-off'); } catch (err) { /* ignore */ }
+      deletedNote = true;
+      await signOut();
+    } }, h('p', { class: 'note', text: T.delWarn }), field(T.delType, box), go, note);
+    const open = h('button', { class: 'btn line small', type: 'button', text: T.delOpen, onclick: () => { form.hidden = false; open.hidden = true; box.focus(); } });
+    return h('div', { class: 'psetblock pdel' }, h('h3', { text: T.delTitle }), h('p', { class: 'note', text: T.delLead }), open, form);
+  }
   // The Settings tab: email alerts on or off, notifications on this device, Biometric Sign-in on this device.
   function passBlock() {
     const note = h('p', { class: 'pmsg' });
@@ -1272,7 +1291,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       instapayBlock(me),
       autoBlock(me),
       isManager(me) ? emailSwitchBlock() : null,
-      isManager(me) ? storageBlock() : null));
+      isManager(me) ? storageBlock() : null,
+      me.role !== 'admin' ? deleteBlock() : null));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
     box.disabled = !!(r && r.error);
@@ -1316,6 +1336,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const btn = h('button', { class: 'btn red', type: 'submit', text: T.signIn });
     if (linkError) { msg(note, T.linkBad); linkError = null; }
     if (doorError) msg(note, doorError);
+    if (deletedNote) { msg(note, T.delDone, true); deletedNote = false; }
     // Biometric Sign-in sits as a fingerprint button beside Sign in.
     let pkBtn = null;
     if (canPasskey()) {
