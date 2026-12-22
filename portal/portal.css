@@ -799,3 +799,31 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .palert .palpeople label.pcheck small{display:block;overflow-wrap:anywhere}
 .pnotes .pnotetext p{white-space:pre-line}
 .ppvlink{margin-top:14px;font-size:13px}.ppvlink a{color:inherit}
+/* Installed app (Dec 2026): no website header at all; the portal bar is the top of the app */
+html.inapp body>header{display:none}
+@media (display-mode: standalone){body>header{display:none}}
+html.inapp .pbar{margin-top:max(8px,env(safe-area-inset-top))}
+.plang{font-weight:700}
+/* notifications as app rows (Dec 2026) */
+.pnotes.papp{border-top:0;display:grid;gap:2px}
+.pnotes.papp li{display:block;padding:0;border-bottom:0;background:none}
+.pnotes.papp .pnoterow{display:flex;align-items:flex-start;gap:12px;width:100%;padding:12px 10px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;text-align:start;cursor:default}
+.pnotes.papp button.pnoterow{cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .15s}
+.pnotes.papp button.pnoterow:hover,.pnotes.papp button.pnoterow:active{background:#f0f2f5}
+.pnotes.papp li.unread .pnoterow{background:#fdeeee}
+.pnotes.papp li.unread button.pnoterow:active{background:#f9dcdd}
+.pnotes.papp .pnoteicon{flex:none;width:44px;height:44px;border-radius:50%;background:#f0f2f5;color:var(--red,#D62027);display:grid;place-items:center}
+.pnotes.papp li.unread .pnoteicon{background:#fff}
+.pnotes.papp .pnoteicon svg{width:22px;height:22px}
+.pnotes.papp .pnotetext{flex:1;min-width:0;display:grid;gap:2px}
+.pnotes.papp .pnotetext b{font-size:15px;line-height:1.3}
+.pnotes.papp .pnotetext p{margin:0;color:#444;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.pnotes.papp .pnotemeta{font-size:12px;color:#888;margin-top:2px}
+.pnotes.papp li.unread .pnotemeta{color:var(--red,#D62027);font-weight:600}
+.pnotes.papp .pnotedot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--red,#D62027);margin-top:6px}
+.pnotes.papp .pnotechev{flex:none;color:#aaa;align-self:center}
+[dir=rtl] .pnotes.papp .pnotechev svg{transform:scaleX(-1)}
+/* the language switch shows in the app's top bar on phones too, as a round button like search and the bell */
+@media(max-width:979px){
+  html.psigned .pbar .pbarbtns>a.btn.line.plang{display:inline-flex;align-items:center;justify-content:center;min-width:38px;height:38px;padding:0 10px;border:0;border-radius:19px;background:#e9ebee;font-size:13px;font-weight:700;color:var(--ink,#222);text-decoration:none}
+}

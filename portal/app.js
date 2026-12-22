@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=87';
+import { STR } from './strings.js?v=88';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -559,7 +559,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('span', null, h('b', { class: 'pbarname', text: me.full_name || firstName(me) }),
           h('b', { class: 'pbarorg', text: me.role === 'client' ? ((AR && me.client_name_ar) || me.client_name || '') : 'IM Engineering' }),
           h('small', null, h('span', { dir: 'ltr', text: me.email }), ` · ${T.roles[me.role] || ''}`))),
-      h('span', { class: 'pbarbtns' }, searchButton(), bellButton(), pk,
+      h('span', { class: 'pbarbtns' }, searchButton(), bellButton(), pk, inAppNow() ? langLink() : null,
         h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })),
       note);
   };
@@ -993,13 +993,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const r = await sb.from('portal_notifications').select('*').order('created_at', { ascending: false }).limit(100);
     if (r.error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
     const rows = r.data || [];
-    const list = rows.length ? h('ul', { class: 'pnotes' }, rows.map(n => h('li', { class: n.read_at ? '' : 'unread' },
-      h('div', { class: 'pnotetext' },
-        h('b', { text: n.title }),
-        n.body ? h('p', { text: n.body }) : null,
-        h('span', { class: 'pnotemeta' }, n.read_at ? null : h('span', { class: 'pnew', text: T.notesNew }),
-          companyName && n.client_id ? `${companyName(n.client_id)} · ` : '', fmtWhen(n.created_at))),
-      n.section ? h('button', { class: 'btn line small', type: 'button', text: T.notesOpen, onclick: () => open(n) }) : null)))
+    // app-style rows: an icon for what it is about, the text, and the whole row opens it
+    const noteIcon = n => {
+      const k = n.section === 'teamchat' || n.section === 'chat' ? 'chat' : ICON_PATHS[n.section] ? n.section : 'notes';
+      const i = tabIcon(k); i.className = 'pnoteicon'; return i;
+    };
+    const chev = () => { const c = doc.createElement('span'); c.className = 'pnotechev'; c.setAttribute('aria-hidden', 'true');
+      c.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></svg>'; return c; };
+    const list = rows.length ? h('ul', { class: 'pnotes papp' }, rows.map(n => {
+      const inner = [noteIcon(n),
+        h('span', { class: 'pnotetext' },
+          h('b', { text: n.title }),
+          n.body ? h('p', { text: n.body }) : null,
+          h('span', { class: 'pnotemeta' }, companyName && n.client_id && companyName(n.client_id) ? `${companyName(n.client_id)} · ` : '', fmtWhen(n.created_at))),
+        n.read_at ? null : h('span', { class: 'pnotedot', title: T.notesNew }),
+        n.section ? chev() : null];
+      return h('li', { class: n.read_at ? '' : 'unread' }, n.section
+        ? h('button', { class: 'pnoterow', type: 'button', 'aria-label': `${T.notesOpen}: ${n.title}`, onclick: () => open(n) }, ...inner)
+        : h('div', { class: 'pnoterow' }, ...inner));
+    }))
       : h('p', { class: 'pempty', text: T.notesEmpty });
     clear(panel).append(section(T.tabNotes, h('p', { class: 'note', text: T.notesLead }),
       openSettings ? h('p', { class: 'pnoprint' }, h('button', { class: 'linkbtn', type: 'button', text: T.notesSettings, onclick: openSettings })) : null,
@@ -1080,6 +1092,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     })();
     return wrap;
   }
+  // inside the installed app the website's header is hidden, so the language switch sits in the portal's own bar
+  const inAppNow = () => doc.documentElement.classList.contains('inapp');
+  const langLink = cls => h('a', { class: cls || 'btn line small plang', href: AR ? '/portal/' : '/ar/portal/', hreflang: AR ? 'en' : 'ar', lang: AR ? 'en' : 'ar', dir: AR ? 'ltr' : 'rtl', text: AR ? 'English' : 'عربي' });
   // the privacy policy, reachable inside the installed app too, where the site footer is hidden
   const privacyUrl = () => (AR ? '/ar/privacy.html' : '/privacy.html');
   function privacyBlock() {
@@ -1413,7 +1428,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('div', null,
         h('h2', { text: T.signInTitle }),
         h('div', { class: 'btns pdoors' }, ...doors), askLink,
-        h('p', { class: 'ppvlink' }, h('a', { href: privacyUrl(), target: '_blank', rel: 'noopener', text: T.pvLink }))),
+        h('p', { class: 'ppvlink' }, h('a', { href: privacyUrl(), target: '_blank', rel: 'noopener', text: T.pvLink }), inAppNow() ? ' · ' : null, inAppNow() ? langLink('plangtxt') : null)),
       form)));
   }
 
