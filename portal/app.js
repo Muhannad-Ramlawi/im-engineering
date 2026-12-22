@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=83';
+import { STR } from './strings.js?v=84';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1034,7 +1034,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         }))));
       const coRow = field(T.alCompany, coPick);
       const title = h('input', { name: 'al_title', maxlength: '120', required: true });
-      const body = h('textarea', { name: 'al_body', rows: '3', maxlength: '2000' });
+      const body = h('textarea', { name: 'al_body', rows: '4', maxlength: '2000' });
+      // ready-made alerts, in English and Arabic together; each opens the right tab for clients
+      const kinds = T.alKinds;
+      const kind = select('al_kind', kinds.map(k => [k.id, k.label]), 'custom');
+      kind.addEventListener('change', () => {
+        const k = kinds.find(x => x.id === kind.value) || kinds[0];
+        title.value = k.title || ''; body.value = k.body || '';
+      });
       const btn = h('button', { class: 'btn red small', type: 'submit' });
       const note = h('p', { class: 'pmsg' });
       const targets = () => mode.value === 'all' ? people.map(p => p.email)
@@ -1059,14 +1066,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (!list.length) return msg(note, T.alNeedPeople);
         if (!title.value.trim()) return msg(note, T.alNeedTitle);
         btn.disabled = true;
-        const { data, error } = await sb.rpc('portal_send_alert', { p_emails: list, p_title: title.value.trim(), p_body: body.value.trim() || null, p_target: label() });
+        const k = kinds.find(x => x.id === kind.value) || kinds[0];
+        const { data, error } = await sb.rpc('portal_send_alert', { p_emails: list, p_title: title.value.trim(), p_body: body.value.trim() || null, p_target: label(), p_section: k.section || null });
         btn.disabled = false;
         if (error) return msg(note, T.alFail);
-        title.value = ''; body.value = ''; picked.clear(); boxes.forEach(b => { b.checked = false; }); count();
+        title.value = ''; body.value = ''; kind.value = 'custom'; picked.clear(); boxes.forEach(b => { b.checked = false; }); count();
         msg(note, T.alDone(data || list.length), true);
         const again = await sb.rpc('portal_alerts_list');
         if (!again.error) drawLog(again.data || []);
-      } }, field(T.alTo, mode), coRow, peopleBox, field(T.alTitleField, title), field(T.alBody, body), btn, note);
+      } }, field(T.alTo, mode), coRow, peopleBox, field(T.alKind, kind, T.alKindHint), field(T.alTitleField, title), field(T.alBody, body), btn, note);
       clear(wrap).append(h('h3', { text: T.alTitle }), h('p', { class: 'note', text: T.alLead }), form, logBox);
       showMode();
     })();

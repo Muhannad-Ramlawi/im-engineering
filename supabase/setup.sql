@@ -3192,7 +3192,8 @@ create table if not exists public.portal_alerts (
 alter table public.portal_alerts enable row level security;
 revoke all on public.portal_alerts from anon, authenticated;
 
-create or replace function public.portal_send_alert(p_emails text[], p_title text, p_body text, p_target text)
+drop function if exists public.portal_send_alert(text[], text, text, text);
+create or replace function public.portal_send_alert(p_emails text[], p_title text, p_body text, p_target text, p_section text default null)
 returns integer language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -3206,15 +3207,15 @@ begin
   where a.active and a.email = any (select lower(trim(x)) from unnest(coalesce(p_emails, '{}')) x);
   if cardinality(recips) = 0 then raise exception 'Choose at least one person'; end if;
   perform set_config('portal.cid', '', true);
-  perform set_config('portal.sec', '', true);
+  perform set_config('portal.sec', case when p_section in ('pay', 'work', 'files', 'rfis', 'data', 'submittals') then p_section else '' end, true);
   perform set_config('portal.ref', '', true);
   perform public.portal_email(recips, left(trim(p_title), 120), left(trim(p_title), 120), nullif(left(trim(coalesce(p_body, '')), 2000), ''));
   insert into public.portal_alerts (sent_by, title, body, target, recipients)
   values (me, left(trim(p_title), 120), nullif(left(trim(coalesce(p_body, '')), 2000), ''), left(p_target, 200), recips);
   return cardinality(recips);
 end $$;
-revoke all on function public.portal_send_alert(text[], text, text, text) from public, anon;
-grant execute on function public.portal_send_alert(text[], text, text, text) to authenticated;
+revoke all on function public.portal_send_alert(text[], text, text, text, text) from public, anon;
+grant execute on function public.portal_send_alert(text[], text, text, text, text) to authenticated;
 
 create or replace function public.portal_alerts_list()
 returns table (id bigint, title text, body text, target text, recipients text[], created_at timestamptz)
