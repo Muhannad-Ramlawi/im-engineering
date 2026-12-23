@@ -374,9 +374,9 @@ a.dlogo{width:fit-content;transition:opacity .2s}
 a.dlogo:hover{opacity:.8}
 .dstatus.done{color:#1d6b3f;background:#e7f4ec}
 
-/* project owner logos (home page) */
-.owners{list-style:none;margin:32px 0 0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
-.owners li{background:#fff;border:1px solid var(--line);border-radius:4px;height:112px;padding:16px 18px;display:flex;align-items:center;justify-content:center}
+/* client and project owner logos (home and projects pages) */
+.owners{list-style:none;margin:32px 0 0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:14px}
+.owners li{flex:0 0 calc((100% - 56px)/5);background:#fff;border:1px solid var(--line);border-radius:4px;height:112px;padding:16px 18px;display:flex;align-items:center;justify-content:center}
 .owners img{max-width:100%;max-height:66px;width:auto;height:auto;object-fit:contain}
-@media(max-width:980px){.owners{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:560px){.owners{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.owners li{height:96px;padding:12px 14px}.owners img{max-height:56px}}
+@media(max-width:980px){.owners li{flex-basis:calc((100% - 28px)/3)}}
+@media(max-width:560px){.owners{gap:10px}.owners li{flex-basis:calc((100% - 10px)/2);height:96px;padding:12px 14px}.owners img{max-height:56px}}
