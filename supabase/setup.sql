@@ -4346,3 +4346,75 @@ insert into public.clients (id, name, name_ar) values ('00000000-0000-4000-8000-
 alter table public.portal_access drop constraint if exists portal_access_not_one_off;
 alter table public.portal_access add constraint portal_access_not_one_off
   check (client_id is distinct from '00000000-0000-4000-8000-0000000000ff'::uuid);
+
+-- Payments to people (Dec 2026). An expense can name the portal login it was paid to. That person sees only
+-- their own payments, through the function below, never the expenses register. The portal records and tells
+-- them; it moves no money and keeps no bank or card numbers.
+alter table public.expenses add column if not exists paid_to text;
+alter table public.expenses add column if not exists notified_at timestamptz;
+create index if not exists expenses_paid_to_idx on public.expenses (paid_to) where paid_to is not null;
+
+create or replace function public.my_payments_received()
+returns table (id uuid, spent_on date, amount numeric, currency text, category text, method text, note text)
+language sql stable security definer set search_path = ''
+as $$ select e.id, e.spent_on, e.amount, e.currency, e.category, e.method, e.note
+      from public.expenses e join public.my_access() a on a.email = e.paid_to
+      order by e.spent_on desc, e.created_at desc $$;
+revoke all on function public.my_payments_received() from public, anon;
+grant execute on function public.my_payments_received() to authenticated;
+
+-- tells the person paid, once: app notification and email. The admin's tick on each payment decides.
+create or replace function public.portal_notify_paid(p_expense uuid)
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare
+  e public.expenses;
+  who text;
+  nm text;
+  said text;
+  api_key text;
+  html text;
+  req bigint;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can send'; end if;
+  select * into e from public.expenses x where x.id = p_expense and x.paid_to is not null and x.notified_at is null for update;
+  if not found then raise exception 'No one to tell about this payment'; end if;
+  select a.email, coalesce(nullif(trim(a.full_name), ''), a.email) into who, nm
+    from public.portal_access a where a.email = e.paid_to and a.active;
+  if who is null then raise exception 'That account is not active'; end if;
+  said := e.currency || ' ' || to_char(e.amount, 'FM999,999,999,990.00') || ' on ' || to_char(e.spent_on, 'DD Mon YYYY');
+
+  perform set_config('portal.cid', '', true);
+  perform set_config('portal.sec', 'mypay', true);
+  perform set_config('portal.ref', '', true);
+  perform set_config('portal.noemail', 'on', true);
+  perform public.portal_email(array[who], 'You got paid by IM Engineering', 'Open it in the portal.', said);
+  perform set_config('portal.noemail', 'off', true);
+  perform set_config('portal.sec', '', true);
+
+  select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
+  if api_key is not null then
+    html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
+      || '<img src="https://imengineering.net/assets/logo-square.png" width="170" alt="IM Engineering" style="display:block;background:#fff">'
+      || '<p style="font-size:28px;font-weight:bold;margin:24px 0 8px">You got paid</p>'
+      || '<p>Hello ' || public.html_text(nm) || ',</p>'
+      || '<p style="font-size:30px;font-weight:bold;margin:8px 0">' || public.html_text(e.currency) || ' ' || to_char(e.amount, 'FM999,999,999,990.00') || '</p>'
+      || '<p>Date: ' || to_char(e.spent_on, 'DD Mon YYYY') || '<br>Type: ' || public.html_text(e.category)
+      || case when coalesce(e.method, '') <> '' then '<br>Paid by: ' || public.html_text(e.method) else '' end || '</p>'
+      || case when coalesce(trim(e.note), '') <> '' then '<p style="border-left:4px solid #D62027;padding:8px 12px;background:#f5f5f5">'
+           || replace(public.html_text(left(e.note, 1000)), chr(10), '<br>') || '</p>' else '' end
+      || '<p><a href="https://imengineering.net/portal/" style="background:#D62027;color:#fff;padding:12px 20px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">Open the portal</a></p>'
+      || '<p dir="rtl" style="color:#555">تم تسجيل دفعة لك في بوابة IM Engineering.</p>'
+      || '<p style="color:#777;font-size:13px">This confirms a payment recorded by IM Engineering. The portal itself does not move money.</p></div>';
+    select net.http_post(
+      url := 'https://api.resend.com/emails',
+      headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
+      body := jsonb_build_object('from', 'IM Engineering <portal@imengineering.net>', 'reply_to', 'info@imengineering.net',
+        'to', jsonb_build_array(who), 'subject', 'You got paid by IM Engineering', 'html', html),
+      timeout_milliseconds := 15000) into req;
+  end if;
+  update public.expenses set notified_at = now() where id = e.id;
+  return jsonb_build_object('request', req);
+end $$;
+revoke all on function public.portal_notify_paid(uuid) from public, anon;
+grant execute on function public.portal_notify_paid(uuid) to authenticated;

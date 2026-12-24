@@ -12,6 +12,11 @@ const STR = {
     chart: 'Money in and out, last 12 months', showTable: 'Show as a table', monthCol: 'Month', byCat: 'Expenses by type', noExpenses: 'No expenses in this period.',
     source: 'Money in is the payments recorded on invoices. Money out is the expenses register. Older Bookipi records are not included.',
     add: 'Add expense', editExp: 'Edit expense', date: 'Date', amount: 'Amount', category: 'Type', newType: 'Add a new type...', typeName: 'New type name',
+    payee: 'Pay a person on the portal', notAccount: 'No, something else', tell: 'Tell them they were paid (app notification and email)',
+    toldOn: 'They were told on {d}.', notTold: 'Not told yet', told: 'Told {d}', sendsOwn: 'The portal records this and tells them. It moves no money, so send the money yourself.',
+    noteSeen: 'They can see these notes.', savedTold: 'Saved. They got a notification and the email was accepted.', savedPending: 'Saved. They got a notification; the email is not confirmed yet.',
+    savedNoMail: 'Saved. They got a notification, but the email was not sent.', savedNotTold: 'Saved, but they were not told. Edit it, tick the box and save to try again.',
+    r_moderator: 'manager', r_staff: 'team', r_client: 'client',
     paidTo: 'Paid to (shop, person or company)', method: 'How it was paid', note: 'Notes', company: 'For a client (optional)', none: 'None',
     receipt: 'Receipt (picture or PDF, optional)', haveReceipt: 'A receipt is attached. Choose a file only to replace it.',
     save: 'Save', cancel: 'Cancel', saving: 'Saving...', edit: 'Edit', del: 'Delete', open: 'Receipt', deleted: 'Deleted', back: 'Back',
@@ -39,6 +44,11 @@ const STR = {
     chart: 'الأموال الداخلة والخارجة، آخر 12 شهرًا', showTable: 'عرض كجدول', monthCol: 'الشهر', byCat: 'المصروفات حسب النوع', noExpenses: 'لا توجد مصروفات في هذه الفترة.',
     source: 'الأموال الداخلة هي الدفعات المسجلة على الفواتير، والخارجة من سجل المصروفات. سجلات Bookipi القديمة غير مشمولة.',
     add: 'إضافة مصروف', editExp: 'تعديل مصروف', date: 'التاريخ', amount: 'القيمة', category: 'النوع', newType: 'إضافة نوع جديد...', typeName: 'اسم النوع الجديد',
+    payee: 'دفع لشخص على البوابة', notAccount: 'لا، شيء آخر', tell: 'أبلغه بأنه تم الدفع له (إشعار وبريد)',
+    toldOn: 'تم إبلاغه في {d}.', notTold: 'لم يبلغ بعد', told: 'أبلغ {d}', sendsOwn: 'البوابة تسجل الدفعة وتبلغه فقط. لا تحول أي مال، فأرسل المبلغ بنفسك.',
+    noteSeen: 'يمكنه رؤية هذه الملاحظات.', savedTold: 'تم الحفظ. وصله إشعار وقبلت خدمة البريد الرسالة.', savedPending: 'تم الحفظ. وصله إشعار، ولم يتأكد وصول البريد بعد.',
+    savedNoMail: 'تم الحفظ. وصله إشعار لكن البريد لم يرسل.', savedNotTold: 'تم الحفظ لكن لم يتم إبلاغه. عدل الدفعة وضع العلامة واحفظ للمحاولة مرة أخرى.',
+    r_moderator: 'مدير', r_staff: 'الفريق', r_client: 'عميل',
     paidTo: 'مدفوع إلى (محل أو شخص أو شركة)', method: 'طريقة الدفع', note: 'ملاحظات', company: 'خاص بعميل (اختياري)', none: 'لا يوجد',
     receipt: 'الإيصال (صورة أو PDF، اختياري)', haveReceipt: 'يوجد إيصال مرفق. اختر ملفًا لاستبداله فقط.',
     save: 'حفظ', cancel: 'إلغاء', saving: 'جار الحفظ...', edit: 'تعديل', del: 'حذف', open: 'الإيصال', deleted: 'المحذوفات', back: 'رجوع',
@@ -71,6 +81,11 @@ const TYPES = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg
 const PERIODS = ['month', 'lastmonth', 'quarter', 'year', 'lastyear', 'all'];
 const round = n => Math.round((Number(n) || 0) * 100) / 100;
 const total = (rows, val = r => r.amount) => round(rows.reduce((a, r) => a + (Number(val(r)) || 0), 0));
+
+// an expense type or payment method, as shown to the person who was paid
+export const categoryName = (t, ar) => { const c = CATEGORIES.find(x => x[0] === t); return c ? c[ar ? 1 : 0] : t; };
+const METHOD_AR = { Cash: 'نقدا', 'Bank transfer': 'تحويل بنكي', InstaPay: 'InstaPay', Card: 'بطاقة', Check: 'شيك' };
+export const methodLabel = (m, ar) => (m ? (ar && METHOD_AR[m]) || m : '-');
 
 // first and last day of a period, as YYYY-MM-DD
 export function periodRange(key, today) {
@@ -137,12 +152,16 @@ export function makeBusiness(ctx, parts) {
   const state = { period: 'year', cur: 'EGP', asOf: '', type: '', q: '' };
 
   async function load() {
-    const [inv, pay, exp, ent, clients] = await Promise.all([sb.from('invoices').select('*'), sb.from('payments').select('*'),
+    const [inv, pay, exp, ent, clients, people, ready] = await Promise.all([sb.from('invoices').select('*'), sb.from('payments').select('*'),
       sb.from('expenses').select('*').order('spent_on', { ascending: false }), sb.from('balance_entries').select('*').order('entry_date', { ascending: false }),
-      getClients().catch(() => [])]);
+      getClients().catch(() => []),
+      sb.from('portal_access').select('email, full_name, role').eq('active', true).neq('role', 'admin').order('full_name'),
+      sb.rpc('my_payments_received')]);
     const bad = [inv, pay, exp, ent].find(r => r.error);
     if (bad) throw bad.error;
-    return { invoices: inv.data || [], payments: pay.data || [], expenses: exp.data || [], entries: ent.data || [], clients: clients || [] };
+    // the choice to pay a person shows only once the database knows about it
+    const accounts = ready && !ready.error && people && !people.error ? people.data || [] : [];
+    return { invoices: inv.data || [], payments: pay.data || [], expenses: exp.data || [], entries: ent.data || [], clients: clients || [], accounts };
   }
   const nameOfIn = data => id => { const c = data.clients.find(x => x.id === id) || {}; return (AR && c.name_ar) || c.name || '-'; };
   const curList = data => {
@@ -277,6 +296,36 @@ export function makeBusiness(ctx, parts) {
     const file = h('input', { type: 'file', name: 'receipt', accept: Object.keys(TYPES).join(',') });
     const out = h('p', { class: 'pmsg' });
     const go = h('button', { class: 'btn red small', type: 'submit', text: L.save });
+    // paying a person: the tick decides whether they hear about this payment
+    const was = (row && row.paid_to) || '';
+    const people = data.accounts.map(a => [a.email, `${a.full_name || a.email} (${L['r_' + a.role] || a.role})`]);
+    if (was && !people.some(p => p[0] === was)) people.push([was, was]);
+    const payee = select('paid_to', [['', L.notAccount], ...people], was);
+    const tell = h('input', { type: 'checkbox', name: 'tell' });
+    const tellRow = h('label', { class: 'pcheck' }, tell, h('span', { text: L.tell }));
+    const toldLine = h('p', { class: 'note', text: row && row.notified_at ? fill(L.toldOn, { d: fmtDate(row.notified_at.slice(0, 10)) }) : '' });
+    const ownMoney = h('p', { class: 'note', text: L.sendsOwn });
+    const seen = h('p', { class: 'note', text: L.noteSeen });
+    let chose = false;
+    let autoName = '';
+    const sync = () => {
+      const on = !!payee.value;
+      const already = !!(row && row.notified_at && payee.value === was);
+      tellRow.hidden = !on || already;
+      toldLine.hidden = !(on && already);
+      ownMoney.hidden = seen.hidden = !on;
+      // ticked for a new payment made today; an older one entered by hand starts unticked
+      if (!chose) tell.checked = on && !row && date.value === today();
+    };
+    tell.addEventListener('change', () => { chose = true; });
+    date.addEventListener('change', sync);
+    payee.addEventListener('change', () => {
+      const a = data.accounts.find(x => x.email === payee.value);
+      if (!vendor.value.trim() || vendor.value === autoName) vendor.value = autoName = a ? a.full_name || a.email : '';
+      if (a && a.role !== 'client' && !type.value) type.value = 'Salaries & Freelancers';
+      sync();
+    });
+    sync();
     return h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
       e.preventDefault();
       const value = Number(amount.value.replace(/,/g, '').trim());
@@ -287,23 +336,43 @@ export function makeBusiness(ctx, parts) {
       go.disabled = true; msg(out, L.saving, true);
       const rec = { spent_on: date.value, amount: round(value), currency: cur.value, category, vendor: vendor.value.trim() || null,
         method: method.value || null, note: noteBox.value.trim() || null, client_id: company.value || null };
+      if (payee.value || was) rec.paid_to = payee.value || null;
+      if (was && payee.value !== was) rec.notified_at = null;
+      const wanted = !!payee.value && !tellRow.hidden && tell.checked;
       if (f) {
         const path = `business/receipts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${TYPES[f.type]}`;
         const up = await sb.storage.from('portal').upload(path, f, { contentType: f.type, upsert: false });
         if (up.error) { go.disabled = false; return msg(out, L.failed); }
         rec.receipt_path = path;
       }
-      const r = row ? await sb.from('expenses').update(rec).eq('id', row.id) : await sb.from('expenses').insert(rec);
-      if (r.error) { go.disabled = false; return msg(out, L.failed); }
-      done();
+      const q = row ? sb.from('expenses').update(rec).eq('id', row.id) : sb.from('expenses').insert(rec);
+      const r = await q.select('id').single();
+      if (r.error || !r.data) { go.disabled = false; return msg(out, L.failed); }
+      done(wanted ? await notifyPaid(r.data.id) : null);
     } }, h('h3', { text: row ? L.editExp : L.add }), field(L.date, date), field(L.amount, amount), field(L.currency, cur), field(L.category, type), customBox,
-      field(L.paidTo, vendor), field(L.method, method), field(L.company, company), field(L.note, noteBox),
+      data.accounts.length || was ? field(L.payee, payee) : null, ownMoney,
+      field(L.paidTo, vendor), field(L.method, method), field(L.company, company), field(L.note, noteBox), seen, tellRow, toldLine,
       field(L.receipt, file, row && row.receipt_path ? L.haveReceipt : null),
       h('div', { class: 'pcertbar' }, go, btn(L.cancel, cancel)), out);
   }
 
+  // app notification and email to the person paid; answers with the line to show
+  async function notifyPaid(id) {
+    const { data: res, error } = await sb.rpc('portal_notify_paid', { p_expense: id });
+    if (error || !res) return { text: L.savedNotTold, ok: false };
+    if (res.request == null) return { text: L.savedNoMail, ok: false };
+    let code = null;
+    for (let n = 0; n < 6 && code == null; n++) {
+      await new Promise(ok => win.setTimeout(ok, 1500));
+      const s = await sb.rpc('portal_send_status', { p_kind: 'pay', p_id: id, p_request: res.request });
+      if (!s.error) code = s.data;
+    }
+    if (code == null) return { text: L.savedPending, ok: true };
+    return code >= 200 && code <= 299 ? { text: L.savedTold, ok: true } : { text: L.savedNoMail, ok: false };
+  }
+
   function expensesView(body, data) {
-    const reload = () => show(body, 'expenses');
+    const reload = said => { state.said = said && said.text ? said : null; show(body, 'expenses'); };
     const nameOf = nameOfIn(data);
     const slot = h('div');
     const note = h('p', { class: 'pmsg' });
@@ -323,7 +392,8 @@ export function makeBusiness(ctx, parts) {
       const rows = found.map(e => h('tr', null,
         h('td', { text: fmtDate(e.spent_on) }),
         h('td', null, h('b', { text: typeName(e.category) })),
-        h('td', null, e.vendor || '-', e.note ? h('div', { class: 'note', text: e.note }) : null, e.client_id ? h('div', { class: 'note', text: nameOf(e.client_id) }) : null),
+        h('td', null, e.vendor || '-', e.paid_to ? h('div', { class: 'note', text: e.notified_at ? fill(L.told, { d: fmtDate(e.notified_at.slice(0, 10)) }) : L.notTold }) : null,
+          e.note ? h('div', { class: 'note', text: e.note }) : null, e.client_id ? h('div', { class: 'note', text: nameOf(e.client_id) }) : null),
         h('td', { text: methodName(e.method) || '-' }),
         h('td', { class: 'num', dir: 'ltr', text: money(e.amount, e.currency) }),
         h('td', { class: 'acts' }, e.receipt_path ? btn(L.open, () => openFile(e.receipt_path, note), 'linkbtn') : null, ' ',
@@ -347,6 +417,7 @@ export function makeBusiness(ctx, parts) {
         btn(L.print, () => win.print()),
         btn(L.deleted, () => parts.signing.deletedList(body, 'expense', { nameOf, back: reload, reload, heads: [L.paidToCol, L.forClient] })))),
       slot, note, h('div', { class: 'pinvfilters pnoprint' }, field(L.period, period), field(L.category, type), field(L.search, search)), listBox);
+    if (state.said) { msg(note, state.said.text, state.said.ok); state.said = null; }
     draw();
   }
 

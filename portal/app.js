@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=109';
-import { makeInvoices } from './invoices.js?v=109';
-import { makeReceipts } from './receipts.js?v=109';
-import { makeDocuments } from './documents.js?v=109';
-import { makeBusiness } from './business.js?v=109';
-import { makeSigning } from './signing.js?v=109';
-import { ONE_OFF } from './emailpick.js?v=109';
+import { STR } from './strings.js?v=110';
+import { makeInvoices } from './invoices.js?v=110';
+import { makeReceipts } from './receipts.js?v=110';
+import { makeDocuments } from './documents.js?v=110';
+import { makeBusiness, categoryName, methodLabel } from './business.js?v=110';
+import { makeSigning } from './signing.js?v=110';
+import { ONE_OFF } from './emailpick.js?v=110';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -237,6 +237,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const ICON_PATHS = {
     dash: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
     clients: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M8 7h4M8 11h4M8 15h4M2 21h20',
+    mypay: 'M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12v3M17 13.5h.01',
     teamchat: 'M17 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM21 20v-1a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
     search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
     internal: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
@@ -4024,6 +4025,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const tabs = [['dash', T.tabDash], ['invoices', T.invTitle], ['work', T.tabWork], ['pay', T.tabPay], ['updates', T.tabUpdates],
       ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
       ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['support', T.tabSupport], ['settings', T.tabSettings]];
+    const addMyPay = () => { if (!tabs.some(t => t[0] === 'mypay')) tabs.splice(tabs.findIndex(t => t[0] === 'notes'), 0, ['mypay', T.tabMyPay]); };
+    if ((await myPayments()).length) addMyPay();
     let rfiWait = 0, voWait = 0, snWait = 0;
     const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})`
       : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : k === 'variations' && voWait ? `${t} (${voWait})`
@@ -4043,8 +4046,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, clientLabel(k, t), k === current, () => go(k))));
       drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'invoices', 'chat', 'notes']);
     };
-    const openClientNote = n => (String(n.ref || '').startsWith('doc:') ? openRef(n.ref)
-      : go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
+    const openClientNote = n => {
+      if (String(n.ref || '').startsWith('doc:')) return openRef(n.ref);
+      if (n.section === 'mypay') addMyPay();
+      return go(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
+    };
     const draw = () => {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
@@ -4056,6 +4062,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (current === 'notes') return tabNotes(panel, openClientNote, setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
       if (current === 'support') return tabSupport(panel);
+      if (current === 'mypay') return tabMyPay(panel);
       if (current === 'pay') return tabPay(panel, data, me, reloadClient).then(() => { panel.append(documents().clientList()); });
       if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
@@ -4112,6 +4119,22 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
 
+  // --- payments made to me ----------------------------------------------------
+  async function myPayments() {
+    try { const r = await sb.rpc('my_payments_received'); return r && !r.error ? r.data || [] : []; } catch (e) { return []; }
+  }
+  async function tabMyPay(panel) {
+    clear(panel).append(loadingEl());
+    const list = await myPayments();
+    const sums = new Map();
+    list.forEach(p => sums.set(p.currency, Math.round(((sums.get(p.currency) || 0) + Number(p.amount)) * 100) / 100));
+    const rows = list.map(p => h('tr', null, h('td', { text: fmtDate(p.spent_on) }), h('td', { text: categoryName(p.category, AR) }),
+      h('td', { class: 'num', dir: 'ltr', text: money(p.amount, p.currency) }), h('td', { text: methodLabel(p.method, AR) }), h('td', { text: p.note || '-' })));
+    clear(panel).append(section(T.mpTitle, h('p', { class: 'note', text: T.mpLead }),
+      list.length ? h('p', { class: 'ptotal' }, h('span', { text: `${T.mpTotal}: ` }), h('b', { dir: 'ltr', text: [...sums].map(([c, v]) => money(v, c)).join(' + ') })) : null,
+      table(T.mpHeads, rows, T.mpEmpty)));
+  }
+
   // --- team view -------------------------------------------------------------
   async function viewStaff(me) {
     isClientView = false;
@@ -4130,6 +4153,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
     if (isMgr) tabs.push(['storage', T.tabStorage], ['activity', T.tabActivity]);
     tabs.push(['notes', T.tabNotes], ['settings', T.tabSettings]);
+    const addMyPay = () => { if (!tabs.some(t => t[0] === 'mypay')) tabs.splice(tabs.findIndex(t => t[0] === 'notes'), 0, ['mypay', T.tabMyPay]); };
+    if (!isAdmin && (await myPayments()).length) addMyPay();
     let newEnq = 0;
     let unread = 0;
     const enqLabel = () => (newEnq ? `${T.tabEnquiries} (${newEnq})` : T.tabEnquiries);
@@ -4168,6 +4193,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         sessionStorageSet('tcreply', '1');
         return goTab('teamchat');
       }
+      if (n.section === 'mypay' && !isAdmin) { addMyPay(); return goTab('mypay'); }
       if (n.section === 'accounts' || n.section === 'settings') return goTab(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
       if (n.client_id === ONE_OFF) return goTab('invoices');
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
@@ -4190,7 +4216,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       try { coNames = new Map((await getClients()).map(c => [c.id, (AR && c.name_ar) || c.name])); } catch (e) { /* names are optional */ }
       return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
-    const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
+    const show = () => (current === 'notes' ? notes() : current === 'mypay' ? tabMyPay(panel) : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'business' ? business().tab(panel, part && [part, part = null][0]) : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'quotes' ? documents().tab(panel, 'quote') : current === 'contracts' ? documents().tab(panel, 'contract') : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
