@@ -196,24 +196,28 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
     block(inv.note, M, W - 2 * M, { size: 21 });
     y += 20;
   }
-  const hasPay = due > 0 && (info.payment || qr || (instapay && instapay.instapay_address));
+  // how to pay and the closing line sit at the bottom of the last page, on every invoice that isn't cancelled
+  const address = (instapay && instapay.instapay_address) || '';
+  const link = address ? '' : (instapay && instapay.instapay_link) || '';
+  const hasPay = !inv.cancelled && (info.payment || qr || address || link);
+  const payLines = hasPay && info.payment ? wrap(info.payment, 700, 21, 400) : [];
+  const account = hasPay && (address || link) ? wrap(`InstaPay: ${address || link}`, 700, 23, 700) : [];
+  const closing = wrap(info.footer || 'Thank you for your business.', W - 2 * M, 22, 700);
+  const textHeight = 34 + payLines.length * 31 + account.length * 33;
+  const payHeight = hasPay ? 24 + Math.max(textHeight, qr ? 240 : 0) + 30 : 0;
+  const bottom = payHeight + closing.length * 32;
+  room(bottom + 14);
+  y = Math.max(y + 14, H - M - bottom);
   if (hasPay) {
-    const payLines = info.payment ? wrap(info.payment, 700, 21, 400) : [];
-    room(Math.max(qr ? 300 : 0, payLines.length * 31 + 90));
     rule(y, LINE, 2); y += 24;
     const payTop = y;
     text('PAYMENT INSTRUCTION', M, y, { size: 18, weight: 700, color: SOFT }); y += 34;
-    payLines.forEach(s => { room(31); text(s, M, y, { size: 21 }); y += 31; });
-    if (instapay && instapay.instapay_address) { room(31); text(`InstaPay: ${instapay.instapay_address}`, M, y, { size: 21, weight: 700 }); y += 31; }
-    if (qr) {
-      g.drawImage(qr, W - M - 240, payTop, 240, 240 * qr.naturalHeight / qr.naturalWidth);
-      y = Math.max(y, payTop + 260);
-    }
-    y += 16;
+    payLines.forEach(s => { text(s, M, y, { size: 21 }); y += 31; });
+    account.forEach(s => { text(s, M, y, { size: 23, weight: 700 }); y += 33; });
+    if (qr) g.drawImage(qr, W - M - 240, payTop, 240, 240 * qr.naturalHeight / qr.naturalWidth);
+    y = payTop + payHeight - 24;
   }
-  room(70);
-  y += 14;
-  block(info.footer || 'Thank you for your business.', M, W - 2 * M, { size: 22, weight: 700 });
+  closing.forEach(s => { text(s, M, y, { size: 22, weight: 700 }); y += 32; });
   return pages;
 }
 

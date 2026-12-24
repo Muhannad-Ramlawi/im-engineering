@@ -11,7 +11,9 @@ the rules in `setup.sql` decide who sees what.
   companies the admin ticks for them (or all companies), and can only do what the
   admin allows: update work and progress, upload and remove client files,
   answer client requests, use team files. Only the admin adds and changes
-  invoices and payments (the Invoices tab), and nothing about an invoice is
+  invoices and payments (the Invoices tab). A team member can be allowed to view, never
+  change, the invoices of the companies and projects they work on. The admin's price list is
+  kept only in the database, and nothing about an invoice is
   emailed or notified until the admin presses the button for it. Emailing needs
   a Resend key saved in Supabase Vault as `resend_api_key`, with the
   imengineering.net domain verified at Resend.

@@ -1,7 +1,7 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound } from './certificate.js?v=92';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound } from './certificate.js?v=93';
 
 const STR = {
   en: {
@@ -28,7 +28,11 @@ const STR = {
     company: 'Your company lines (under the name)', payment: 'Payment instructions (bank or InstaPay details)', footer: 'Closing line',
     setLead: 'These print on every certificate, and customers see them. The InstaPay QR comes from Settings.',
     st: { paid: 'Paid', part: 'Partly paid', overdue: 'Overdue', due: 'Unpaid', cancelled: 'Cancelled' }, view: 'View certificate', close: 'Close',
-    bank: 'Bank transfer', cash: 'Cash', check: 'Check', loading: 'Preparing...'
+    bank: 'Bank transfer', cash: 'Cash', check: 'Check', loading: 'Preparing...',
+    prices: 'Price list', fromList: 'Add from the price list', choose: 'Choose an item...', section: 'Section (optional)', unit: 'Unit (per month, per drawing...)',
+    suggested: 'Suggested price, not confirmed', suggestedTag: 'Suggested', addPrice: 'Add to the price list', noPrices: 'The price list is empty.',
+    priceRequired: 'Give the item a name and a price.', priceLead: 'Only you see this list. Items you pick are copied onto the invoice, where you can change them.',
+    removeItemAsk: 'Remove this item?', viewOnly: 'View only'
   },
   ar: {
     tab: 'الفواتير', back: 'كل الفواتير', newInv: 'فاتورة جديدة', settings: 'إعدادات الفواتير', search: 'ابحث برقم الفاتورة أو العميل أو البند',
@@ -54,7 +58,11 @@ const STR = {
     company: 'سطور الشركة (تحت الاسم)', payment: 'تعليمات الدفع (بيانات البنك أو إنستاباي)', footer: 'سطر الختام',
     setLead: 'تظهر هذه في كل مستخلص ويراها العملاء. رمز إنستاباي يؤخذ من الإعدادات.',
     st: { paid: 'مدفوعة', part: 'مدفوعة جزئيا', overdue: 'متأخرة', due: 'غير مسددة', cancelled: 'ملغاة' }, view: 'عرض المستخلص', close: 'إغلاق',
-    bank: 'تحويل بنكي', cash: 'نقدا', check: 'شيك', loading: 'جار التجهيز...'
+    bank: 'تحويل بنكي', cash: 'نقدا', check: 'شيك', loading: 'جار التجهيز...',
+    prices: 'قائمة الأسعار', fromList: 'أضف من قائمة الأسعار', choose: 'اختر بندا...', section: 'القسم (اختياري)', unit: 'الوحدة (شهريا، لكل لوحة...)',
+    suggested: 'سعر مقترح لم يتم اعتماده', suggestedTag: 'مقترح', addPrice: 'أضف إلى قائمة الأسعار', noPrices: 'قائمة الأسعار فارغة.',
+    priceRequired: 'أدخل اسم البند وسعره.', priceLead: 'هذه القائمة لا يراها غيرك. تنسخ البنود المختارة إلى الفاتورة ويمكنك تعديلها هناك.',
+    removeItemAsk: 'إزالة هذا البند؟', viewOnly: 'للعرض فقط'
   }
 };
 
@@ -118,19 +126,20 @@ export function makeInvoices(ctx) {
     closeBtn.focus();
   }
 
-  async function tab(panel) {
+  async function tab(panel, { readOnly = false } = {}) {
     let data = null;
     const filter = { q: '', st: '', cid: '' };
 
     async function load() {
       clear(panel).append(loadingEl());
       try {
-        const [clients, i, p, pr] = await Promise.all([getClients(),
+        const [clients, i, p, pr, pl] = await Promise.all([getClients(),
           sb.from('invoices').select('*').order('issue_date', { ascending: false }),
           sb.from('payments').select('*'),
-          sb.from('projects').select('*')]);
+          sb.from('projects').select('*'),
+          readOnly ? Promise.resolve({ data: [] }) : sb.from('price_items').select('*').order('sort', { ascending: true })]);
         if (i.error || p.error) throw i.error || p.error;
-        data = { clients, invoices: i.data || [], payments: p.data || [], projects: (!pr.error && pr.data) || [] };
+        data = { clients, invoices: i.data || [], payments: p.data || [], projects: (!pr.error && pr.data) || [], prices: (!pl.error && pl.data) || [] };
         return true;
       } catch (e) {
         clear(panel).append(h('p', { class: 'pmsg err', text: L.failed }));
@@ -179,8 +188,8 @@ export function makeInvoices(ctx) {
       const coPick = select('cid', [['', L.all], ...data.clients.map(c => [c.id, nameOf(c.id)])], filter.cid);
       coPick.addEventListener('change', () => { filter.cid = coPick.value; draw(); });
       clear(panel).append(
-        h('div', { class: 'ptitlebar' }, h('h2', { text: L.tab }), h('div', { class: 'pcertbar' },
-          btn(`+ ${L.newInv}`, () => edit(null), 'btn red small'), btn(L.settings, () => settings()))),
+        h('div', { class: 'ptitlebar' }, h('h2', { text: L.tab }), readOnly ? pill('due', L.viewOnly) : h('div', { class: 'pcertbar' },
+          btn(`+ ${L.newInv}`, () => edit(null), 'btn red small'), btn(L.prices, () => priceList()), btn(L.settings, () => settings()))),
         stats,
         h('div', { class: 'pinvfilters' }, field(L.search, search), field(L.status, stPick), field(L.customer, coPick)),
         rowsBox);
@@ -220,7 +229,7 @@ export function makeInvoices(ctx) {
             if (error) return msg(note, L.failed);
             reloadTo(inv.id);
           } }), ' ', h('button', { class: 'linkbtn', type: 'button', text: L.no, onclick: start })) }));
-        start();
+        if (!readOnly) start();
         return h('tr', null, h('td', { text: fmtDate(p.paid_on) }), h('td', { class: 'num', dir: 'ltr', text: money(p.amount, inv.currency) }),
           h('td', { text: p.method || '-' }), h('td', null, h('span', { dir: 'ltr', text: p.reference || '-' })), cell);
       });
@@ -230,13 +239,14 @@ export function makeInvoices(ctx) {
         h('p', { class: 'note' }, pill(stateOf(inv), L.st[stateOf(inv)]), ' ', nameOf(inv.client_id), ' · ', history),
         h('div', { class: 'pcertbar pnoprint' },
           pdfButton(inv, view.pages),
+          readOnly ? null : [
           btn(L.edit, () => edit(inv)),
           btn(L.duplicate, () => edit(inv, true)),
           inv.cancelled || !(bal > 0) ? null : btn(L.record, () => payForm(inv, bal, show)),
           inv.cancelled ? null : btn(L.email, () => emailForm(inv, view.pages, show)),
           inv.cancelled ? null : btn(L.notify, () => notifyAsk(inv, show)),
           btn(inv.cancelled ? L.restore : L.cancelInv, () => setCancelled(!inv.cancelled)),
-          btn(L.del, askDelete, 'linkbtn danger')),
+          btn(L.del, askDelete, 'linkbtn danger')]),
         note, extra,
         section(L.payments, table([L.date, L.amount, L.method, L.reference, ''], payRows, L.noPayments)),
         view.box);
@@ -375,7 +385,31 @@ export function makeInvoices(ctx) {
         linesBox.append(el);
       };
       (source ? invoiceLines(inv) : [{ qty: 1 }]).forEach(addRow);
-      cur.addEventListener('change', recalc);
+      // pick from the price list, in the invoice's currency
+      const pickBox = h('div');
+      const drawPick = () => {
+        const list = data.prices.filter(x => x.currency === cur.value);
+        if (!list.length) return clear(pickBox);
+        const pick = h('select', { name: 'from_list' }, h('option', { value: '', text: L.choose }));
+        [...new Set(list.map(x => x.section || ''))].forEach(sec => {
+          const opts = list.filter(x => (x.section || '') === sec).map(x => h('option', { value: x.id,
+            text: `${x.name} · ${money(x.price, x.currency)}${x.unit ? ` ${x.unit}` : ''}${x.suggested ? ` (${L.suggestedTag})` : ''}` }));
+          pick.append(...(sec ? [h('optgroup', { label: sec }, opts)] : opts));
+        });
+        pick.addEventListener('change', () => {
+          const x = list.find(p => p.id === pick.value);
+          if (!x) return;
+          // an untouched empty line makes way for the picked one
+          const blank = rows.length === 1 && !rows[0].name.value.trim() && !rows[0].price.value.trim() ? rows.pop() : null;
+          if (blank) linesBox.firstChild.remove();
+          addRow({ name: x.name, detail: x.unit || '', price: Number(x.price), qty: 1 });
+          pick.value = '';
+          recalc();
+        });
+        clear(pickBox).append(field(L.fromList, pick));
+      };
+      cur.addEventListener('change', () => { recalc(); drawPick(); });
+      drawPick();
       recalc();
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
@@ -402,10 +436,60 @@ export function makeInvoices(ctx) {
           h('div', { class: 'row2' }, field(L.issueDate, issued), field(L.dueDate, due)),
           h('div', { class: 'row2' }, field(L.currency, cur), field(L.po, po)),
           field(L.billTo, billTo), field(L.billEmail, billEmail),
-          h('h3', { text: L.items }), linesBox,
+          h('h3', { text: L.items }), pickBox, linesBox,
           btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
           h('p', { class: 'ptotal' }, `${L.total}: `, totalOut),
           field(L.note, noteBox), save, note));
+    }
+
+    function priceList(editing) {
+      const x = editing || {};
+      const section_ = h('input', { maxlength: '80', value: x.section || '' });
+      const name = h('input', { maxlength: '200', value: x.name || '' });
+      const unit = h('input', { maxlength: '80', value: x.unit || '' });
+      const price = h('input', { inputmode: 'decimal', dir: 'ltr', value: x.price != null ? String(Number(x.price)) : '' });
+      const cur = select('currency', currencies.map(c => [c, curLabel(c)]), x.currency || 'EGP');
+      const suggested = h('input', { type: 'checkbox', checked: x.suggested ? true : null });
+      const note = h('p', { class: 'pmsg' });
+      const save = h('button', { class: 'btn red small', type: 'submit', text: editing ? L.save : L.addPrice });
+      const redraw = async () => { if (await load()) priceList(); };
+      const rows = data.prices.map(p => {
+        const cell = h('td', { class: 'acts' });
+        const start = () => clear(cell).append(btn(L.edit, () => priceList(p)), ' ',
+          h('button', { class: 'linkbtn danger', type: 'button', text: L.remove, onclick: () => clear(cell).append(
+            h('span', { text: L.removeItemAsk }), ' ',
+            h('button', { class: 'linkbtn danger', type: 'button', text: L.yesDel, onclick: async () => {
+              const { error } = await sb.from('price_items').delete().eq('id', p.id);
+              if (error) return msg(note, L.failed);
+              redraw();
+            } }), ' ', h('button', { class: 'linkbtn', type: 'button', text: L.no, onclick: start })) }));
+        start();
+        return h('tr', null, h('td', null, h('b', { text: p.name }), p.section ? h('small', { text: p.section }) : null),
+          h('td', { text: p.unit || '-' }),
+          h('td', { class: 'num', dir: 'ltr', text: money(p.price, p.currency) }),
+          h('td', null, p.suggested ? pill('due', L.suggestedTag) : null), cell);
+      });
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { text: L.prices }), back()),
+        h('p', { class: 'note', text: L.priceLead }),
+        h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+          e.preventDefault();
+          const value = Number(String(price.value).replace(/,/g, ''));
+          if (!name.value.trim() || !price.value.trim() || !(value >= 0)) return msg(note, L.priceRequired);
+          const rec = { section: section_.value.trim() || null, name: name.value.trim(), unit: unit.value.trim() || null,
+            price: value, currency: cur.value, suggested: suggested.checked };
+          save.disabled = true;
+          const { error } = editing ? await sb.from('price_items').update(rec).eq('id', x.id)
+            : await sb.from('price_items').insert({ ...rec, sort: data.prices.reduce((a, p) => Math.max(a, p.sort || 0), 0) + 1 });
+          save.disabled = false;
+          if (error) return msg(note, L.failed);
+          redraw();
+        } },
+          h('div', { class: 'row2' }, field(L.item, name), field(L.section, section_)),
+          h('div', { class: 'row2' }, field(L.price, price), field(L.currency, cur)),
+          field(L.unit, unit), h('label', { class: 'pcheck' }, suggested, L.suggested), save, note),
+        table([L.item, L.unit, L.price, '', ''], rows, L.noPrices));
+      if (editing) panel.scrollIntoView({ block: 'start' });
     }
 
     async function settings() {

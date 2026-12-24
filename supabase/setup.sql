@@ -3460,3 +3460,67 @@ begin
 end $$;
 revoke all on function public.portal_invoice_email_status(uuid, bigint) from public, anon;
 grant execute on function public.portal_invoice_email_status(uuid, bigint) to authenticated;
+
+-- Price list for invoices (admin only). The prices live only in the database, never in this public file.
+create table if not exists public.price_items (
+  id         uuid primary key default gen_random_uuid(),
+  section    text,
+  name       text not null check (length(trim(name)) between 1 and 200),
+  unit       text,
+  price      numeric(14,2) not null check (price >= 0),
+  currency   text not null default 'EGP',
+  suggested  boolean not null default false,
+  sort       integer not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.price_items enable row level security;
+revoke all on public.price_items from anon, authenticated;
+grant select, insert, update, delete on public.price_items to authenticated;
+drop policy if exists price_items_admin on public.price_items;
+create policy price_items_admin on public.price_items for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- "See invoices only": a team member may view, never change, the invoices and payments of the
+-- companies and projects they work on, without seeing fees. Whoever sees fees already sees them.
+alter table public.portal_access add column if not exists can_invoices boolean not null default false;
+
+create or replace function public.staff_can(cid text, perm text)
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select coalesce((
+    select case
+      when a.role in ('admin', 'moderator') then exists (select 1 from public.clients c where c.id::text = cid)
+      when a.role <> 'staff' then false
+      when not (a.all_clients and exists (select 1 from public.clients c where c.id::text = cid))
+           and not exists (select 1 from public.staff_clients s where s.email = a.email and s.client_id::text = cid)
+        then false
+      else case perm
+        when 'view'     then true
+        when 'work'     then a.can_work
+        when 'files'    then a.can_files
+        when 'money'    then a.can_money
+        when 'invoices' then a.can_money or a.can_invoices
+        when 'finance'  then a.can_finance and a.can_money
+        when 'requests' then a.can_requests
+        when 'contacts' then a.can_contacts
+        else false end
+    end
+    from public.my_access() a), false)
+$$;
+
+drop policy if exists invoices_read on public.invoices;
+create policy invoices_read on public.invoices for select to authenticated
+  using (public.staff_can(client_id::text, 'invoices') or client_id = public.my_client_id());
+drop policy if exists payments_read on public.payments;
+create policy payments_read on public.payments for select to authenticated
+  using (public.staff_can(client_id::text, 'invoices') or client_id = public.my_client_id());
+
+-- whether the Invoices tab shows for the signed-in team member
+create or replace function public.portal_can_invoices()
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select a.role in ('admin', 'moderator') or (a.role = 'staff' and (a.can_money or a.can_invoices))
+                   from public.my_access() a), false)
+$$;
+revoke all on function public.portal_can_invoices() from public, anon;
+grant execute on function public.portal_can_invoices() to authenticated;

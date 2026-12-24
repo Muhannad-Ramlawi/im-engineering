@@ -2,8 +2,8 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=92';
-import { makeInvoices } from './invoices.js?v=92';
+import { STR } from './strings.js?v=93';
+import { makeInvoices } from './invoices.js?v=93';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -4045,12 +4045,21 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
-      : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel) : current === 'money' ? tabMoney(panel, goTab)
+      : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, nudgeSlot, panel)), mnav)));
     pushNudge(nudgeSlot);
+    const wanted = sessionStorageGet('pt');
     drawTabs(); show();
+    if (!isAdmin) {
+      sb.rpc('portal_can_invoices').then(r => {
+        if (!r || r.error || r.data !== true || tabs.some(t => t[0] === 'invoices')) return;
+        const at = tabs.findIndex(t => t[0] === 'money' || t[0] === 'notes');
+        tabs.splice(at < 0 ? tabs.length : at, 0, ['invoices', invoices().label]);
+        if (wanted === 'invoices' && current === 'dash') goTab('invoices'); else drawTabs();
+      }, () => {});
+    }
     refreshView = () => show();
     openPending(openNote);
     maybeTour(me); pushResume();
@@ -4409,6 +4418,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const r = await sb.rpc('portal_access_list');
         if (r.error) throw r.error;
         people = r.data || [];
+        const ci = await sb.from('portal_access').select('email, can_invoices');
+        const invOnly = new Set(((!ci.error && ci.data) || []).filter(x => x.can_invoices).map(x => x.email));
+        people.forEach(p => { p.can_invoices = invOnly.has(p.email); });
         const pr = await sb.from('projects').select('id, client_id, name, name_ar').order('created_at', { ascending: true });
         allProjects = (!pr.error && pr.data) || [];
         const nq = await sb.from('name_requests').select('*').eq('status', 'pending').order('created_at', { ascending: true });
@@ -4427,7 +4439,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const posSel = select('job_position', [['member', T.posMember], ['senior', T.posSenior], ['manager', T.posManager]], 'member');
       const posField = field(T.jobPosition, posSel, T.jobPositionNote);
       const box = (name, label, checked) => h('label', { class: 'pcheck' }, h('input', { type: 'checkbox', name, checked: checked ? true : null }), label);
-      const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), money: box('can_money', T.pMoney, true), finance: box('can_finance', T.pFinance, false),
+      const perms = { work: box('can_work', T.pWork, true), files: box('can_files', T.pFiles, true), money: box('can_money', T.pMoney, false), invoices: box('can_invoices', T.pInvoices, false), finance: box('can_finance', T.pFinance, false),
         requests: box('can_requests', T.pRequests, true), internal: box('can_internal', T.pInternal, true),
         contacts: box('can_contacts', T.pContacts, false) };
       const allBox = box('all_clients', T.allClients, false);
@@ -4467,6 +4479,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const mon = perms.money.querySelector('input'), fin = perms.finance.querySelector('input');
         fin.disabled = !mon.checked;
         if (!mon.checked) fin.checked = false;
+        // whoever sees fees already sees invoices
+        const inv = perms.invoices.querySelector('input');
+        if (mon.checked) { inv.checked = true; inv.disabled = true; } else inv.disabled = false;
       };
       perms.money.querySelector('input').addEventListener('change', sync);
       roleSel.addEventListener('change', sync);
@@ -4490,6 +4505,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           all_clients: role === 'staff' && flag('all_clients'),
           can_work: role !== 'staff' || flag('can_work'), can_files: role !== 'staff' || flag('can_files'),
           can_money: role !== 'staff' || flag('can_money'),
+          can_invoices: role === 'staff' && !flag('can_money') && flag('can_invoices'),
           can_finance: role === 'staff' && flag('can_money') && flag('can_finance'), can_requests: role !== 'staff' || flag('can_requests'),
           can_internal: role !== 'staff' || flag('can_internal'), outside_email: outside,
           can_contacts: role === 'staff' && flag('can_contacts'),
@@ -4528,7 +4544,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         const set = (k, v) => { const i = personForm.elements[k]; if (i) i.checked = !!v; };
         set('can_work', p.can_work); set('can_files', p.can_files); set('can_finance', p.can_finance);
         set('can_requests', p.can_requests); set('can_internal', p.can_internal); set('all_clients', p.all_clients);
-        set('can_money', p.can_money !== false); set('outside_email', p.outside_email); set('can_contacts', p.can_contacts);
+        set('can_money', p.can_money !== false); set('can_invoices', p.can_invoices); set('outside_email', p.outside_email); set('can_contacts', p.can_contacts);
         coBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.staff_client_ids || []).includes(i.value); });
         projBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.project_ids || []).includes(i.value); });
         sync();
@@ -4569,7 +4585,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             : (p.client_name || coName(p.client_id) || '-');
         }
         const where = p.all_clients ? T.allClients : (p.staff_client_ids || []).map(coName).filter(Boolean).join(', ') || '-';
-        const what = [p.outside_email && T.pOutsideShort, p.can_work && T.pWork, p.can_files && T.pFiles, p.can_money !== false ? T.pMoneyShort : T.pNoMoney,
+        const what = [p.outside_email && T.pOutsideShort, p.can_work && T.pWork, p.can_files && T.pFiles, p.can_money !== false ? T.pMoneyShort : T.pNoMoney, p.can_money === false && p.can_invoices && T.pInvoicesShort,
           p.can_finance && T.pFinance, p.can_requests && T.pRequests, p.can_internal && T.pInternal, p.can_contacts && T.pContactsShort].filter(Boolean).join(' · ');
         const pn = projNames(p);
         return [h('b', { text: where }), pn.length ? h('small', { text: `${T.accOnly}: ${pn.join(', ')}` }) : null, h('small', { text: what || '-' })];
