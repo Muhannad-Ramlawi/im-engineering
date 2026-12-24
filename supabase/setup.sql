@@ -3524,3 +3524,7 @@ as $$
 $$;
 revoke all on function public.portal_can_invoices() from public, anon;
 grant execute on function public.portal_can_invoices() to authenticated;
+
+-- A discount on the whole invoice (a percentage or an amount); item discounts are kept with the items.
+alter table public.invoices add column if not exists discount_kind text not null default 'amount' check (discount_kind in ('amount', 'percent'));
+alter table public.invoices add column if not exists discount_value numeric(14,2) not null default 0 check (discount_value >= 0);

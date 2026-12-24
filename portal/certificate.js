@@ -13,11 +13,17 @@ const AR = /[\u0600-\u06FF]/;
 export const invoiceRound = n => Math.round((Number(n) || 0) * 100) / 100;
 export const lineTotal = l => invoiceRound((Number(l.price) || 0) * (Number(l.qty) || 0) * (1 - (Number(l.disc) || 0) / 100));
 
+// the discount on the whole invoice, in money, for a given subtotal (after any item discounts)
+export function invoiceDiscount(kind, value, subtotal) {
+  const v = Math.max(0, Number(value) || 0);
+  return invoiceRound(kind === 'percent' ? subtotal * Math.min(100, v) / 100 : Math.min(subtotal, v));
+}
+
 // the invoice's line items, or one line for invoices saved without any (or whose amount was edited since)
 export function invoiceLines(inv) {
   const items = Array.isArray(inv.items) ? inv.items : [];
   const total = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
-  if (items.length && Math.abs(total - Number(inv.amount)) < 0.01) return items;
+  if (items.length && Math.abs(total - invoiceDiscount(inv.discount_kind, inv.discount_value, total) - Number(inv.amount)) < 0.01) return items;
   return [{ name: inv.description || `Payment certificate ${inv.invoice_no}`, detail: '', price: Number(inv.amount), qty: 1, disc: 0 }];
 }
 
@@ -159,14 +165,18 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
   room(230);
   y += 10;
   const gross = invoiceRound(lines.reduce((a, l) => a + (Number(l.price) || 0) * (Number(l.qty) || 0), 0));
-  const off = invoiceRound(gross - Number(inv.amount));
+  const net = invoiceRound(lines.reduce((a, l) => a + lineTotal(l), 0));
+  const off = invoiceRound(gross - net);
+  // only when the listed items are the saved ones, so the lines always add up to the total
+  const whole = invoiceRound(net - Number(inv.amount)) > 0.004 ? invoiceDiscount(inv.discount_kind, inv.discount_value, net) : 0;
   const sumRow = (k, v, o = {}) => {
     text(k, 700, y, { size: 22, color: SOFT, ...o });
     text(v, W - M - 16, y, { size: 22, weight: 700, align: 'right', ...o, color: o.color || INK });
     y += 40;
   };
   sumRow('Subtotal', num(gross));
-  if (off > 0.004) sumRow('Discount', `-${num(off)}`);
+  if (off > 0.004) sumRow(whole > 0.004 ? 'Item discounts' : 'Discount', `-${num(off)}`);
+  if (whole > 0.004) sumRow(inv.discount_kind === 'percent' ? `Discount (${Number(inv.discount_value)}%)` : 'Discount', `-${num(whole)}`);
   sumRow('Total', `${num(inv.amount)} ${cur}`);
   if (paid > 0) sumRow('Paid', `-${num(paid)} ${cur}`);
   y += 6;

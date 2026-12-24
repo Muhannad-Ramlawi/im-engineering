@@ -1,7 +1,7 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound } from './certificate.js?v=93';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=93';
 
 const STR = {
   en: {
@@ -32,7 +32,8 @@ const STR = {
     prices: 'Price list', fromList: 'Add from the price list', choose: 'Choose an item...', section: 'Section (optional)', unit: 'Unit (per month, per drawing...)',
     suggested: 'Suggested price, not confirmed', suggestedTag: 'Suggested', addPrice: 'Add to the price list', noPrices: 'The price list is empty.',
     priceRequired: 'Give the item a name and a price.', priceLead: 'Only you see this list. Items you pick are copied onto the invoice, where you can change them.',
-    removeItemAsk: 'Remove this item?', viewOnly: 'View only'
+    removeItemAsk: 'Remove this item?', viewOnly: 'View only',
+    discount: 'Discount on the whole invoice', discountKind: 'Discount type', percent: 'Percentage (%)', fixed: 'Amount', subtotal: 'Subtotal', discountLine: 'Discount'
   },
   ar: {
     tab: 'الفواتير', back: 'كل الفواتير', newInv: 'فاتورة جديدة', settings: 'إعدادات الفواتير', search: 'ابحث برقم الفاتورة أو العميل أو البند',
@@ -62,7 +63,8 @@ const STR = {
     prices: 'قائمة الأسعار', fromList: 'أضف من قائمة الأسعار', choose: 'اختر بندا...', section: 'القسم (اختياري)', unit: 'الوحدة (شهريا، لكل لوحة...)',
     suggested: 'سعر مقترح لم يتم اعتماده', suggestedTag: 'مقترح', addPrice: 'أضف إلى قائمة الأسعار', noPrices: 'قائمة الأسعار فارغة.',
     priceRequired: 'أدخل اسم البند وسعره.', priceLead: 'هذه القائمة لا يراها غيرك. تنسخ البنود المختارة إلى الفاتورة ويمكنك تعديلها هناك.',
-    removeItemAsk: 'إزالة هذا البند؟', viewOnly: 'للعرض فقط'
+    removeItemAsk: 'إزالة هذا البند؟', viewOnly: 'للعرض فقط',
+    discount: 'خصم على الفاتورة كلها', discountKind: 'نوع الخصم', percent: 'نسبة (%)', fixed: 'مبلغ', subtotal: 'الإجمالي قبل الخصم', discountLine: 'الخصم'
   }
 };
 
@@ -360,12 +362,24 @@ export function makeInvoices(ctx) {
       const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: inv.note || '' });
       const linesBox = h('div', { class: 'plines' });
       const totalOut = h('b', { dir: 'ltr' });
+      const subOut = h('p', { class: 'note', hidden: true });
+      const discValue = h('input', { name: 'discount_value', inputmode: 'decimal', dir: 'ltr', value: Number(inv.discount_value) > 0 ? String(Number(inv.discount_value)) : '' });
+      const discKind = select('discount_kind', [['percent', L.percent], ['amount', L.fixed]], inv.discount_kind || 'percent');
+      const discountNow = () => Number(String(discValue.value).replace(/,/g, '')) || 0;
       const rows = [];
       const read = () => rows.map(r => ({ name: r.name.value.trim(), detail: r.detail.value.trim(),
         price: Number(String(r.price.value).replace(/,/g, '')) || 0, qty: Number(r.qty.value) || 0,
         disc: Math.min(100, Math.max(0, Number(r.disc.value) || 0)) }));
       const sum = () => invoiceRound(read().reduce((a, l) => a + lineTotal(l), 0));
-      const recalc = () => { totalOut.textContent = money(sum(), cur.value); };
+      const recalc = () => {
+        const s = sum();
+        const off = invoiceDiscount(discKind.value, discountNow(), s);
+        subOut.hidden = !(off > 0);
+        subOut.textContent = off > 0 ? `${L.subtotal}: ${money(s, cur.value)} · ${L.discountLine}: -${money(off, cur.value)}` : '';
+        totalOut.textContent = money(invoiceRound(s - off), cur.value);
+      };
+      discValue.addEventListener('input', recalc);
+      discKind.addEventListener('change', recalc);
       const addRow = l => {
         const r = {
           name: h('input', { value: l.name || '', maxlength: '200' }),
@@ -418,11 +432,13 @@ export function makeInvoices(ctx) {
         h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
           e.preventDefault();
           const items = read().filter(l => l.name || l.price);
-          const amount = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
+          const subtotal = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
+          const off = invoiceDiscount(discKind.value, discountNow(), subtotal);
+          const amount = invoiceRound(subtotal - off);
           if (!coPick.value || !no.value.trim() || !items.length || !(amount > 0)) return msg(note, L.required);
           const pick = prBox.querySelector('select');
           const rec = { invoice_no: no.value.trim(), issue_date: issued.value || today(), due_date: due.value || null,
-            amount, currency: cur.value, items, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
+            amount, currency: cur.value, items, discount_kind: discKind.value, discount_value: off > 0 ? discountNow() : 0, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
             bill_to: billTo.value.trim() || null, bill_email: billEmail.value.trim() || null, po_number: po.value.trim() || null,
             note: noteBox.value.trim() || null, project_id: pick ? pick.value || null : (isNew ? null : inv.project_id || null) };
           save.disabled = true;
@@ -438,7 +454,8 @@ export function makeInvoices(ctx) {
           field(L.billTo, billTo), field(L.billEmail, billEmail),
           h('h3', { text: L.items }), pickBox, linesBox,
           btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
-          h('p', { class: 'ptotal' }, `${L.total}: `, totalOut),
+          h('div', { class: 'row2' }, field(L.discount, discValue), field(L.discountKind, discKind)),
+          subOut, h('p', { class: 'ptotal' }, `${L.total}: `, totalOut),
           field(L.note, noteBox), save, note));
     }
 
