@@ -1,9 +1,10 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=99';
-import { makeSend } from './send.js?v=99';
-import { makeEmailPick } from './emailpick.js?v=99';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=100';
+import { makeSend } from './send.js?v=100';
+import { makeEmailPick } from './emailpick.js?v=100';
+import { makeReceipts } from './receipts.js?v=100';
 
 const STR = {
   en: {
@@ -80,6 +81,7 @@ export function makeInvoices(ctx) {
   const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
   const sender = makeSend(ctx);
   const emails = makeEmailPick(ctx);
+  const receipts = makeReceipts(ctx);
 
   async function invoiceInfo() {
     const { data, error } = await sb.from('portal_config').select('invoice_info').maybeSingle();
@@ -359,19 +361,24 @@ export function makeInvoices(ctx) {
       const ref = h('input', { name: 'reference', dir: 'ltr' });
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red small', type: 'submit', text: L.save });
+      const receipt = receipts.control();
+      receipt.setInvoice(inv);
+      date.addEventListener('change', () => receipt.setDate(date.value));
       show(h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
         e.preventDefault();
         const a = Number(String(amount.value).replace(/,/g, ''));
         if (!(a > 0)) return msg(note, L.failed);
+        const bad = receipt.problem();
+        if (bad) return msg(note, bad);
         save.disabled = true;
-        const { error } = await sb.from('payments').insert({ client_id: inv.client_id, invoice_id: inv.id, amount: a,
-          paid_on: date.value || today(), method: method.value, reference: ref.value.trim() || null });
-        save.disabled = false;
-        if (error) return msg(note, L.failed);
+        const { data: saved, error } = await sb.from('payments').insert({ client_id: inv.client_id, invoice_id: inv.id, amount: a,
+          paid_on: date.value || today(), method: method.value, reference: ref.value.trim() || null }).select('*').single();
+        if (error) { save.disabled = false; return msg(note, L.failed); }
+        await receipt.after(saved, note);
         reloadTo(inv.id);
       } }, h('h3', { text: L.record }),
       h('div', { class: 'row2' }, field(L.amount, amount), field(L.date, date)),
-      h('div', { class: 'row2' }, field(L.method, method), field(L.reference, ref)), save, note));
+      h('div', { class: 'row2' }, field(L.method, method), field(L.reference, ref)), receipt.node, save, note));
     }
 
     function sendForm(inv, pages, show) {

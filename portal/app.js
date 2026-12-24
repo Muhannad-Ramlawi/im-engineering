@@ -2,9 +2,10 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=99';
-import { makeInvoices } from './invoices.js?v=99';
-import { makeDocuments } from './documents.js?v=99';
+import { STR } from './strings.js?v=100';
+import { makeInvoices } from './invoices.js?v=100';
+import { makeReceipts } from './receipts.js?v=100';
+import { makeDocuments } from './documents.js?v=100';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -730,6 +731,24 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       h('label', { class: 'pcheck' }, rem, T.autoRem), h('label', { class: 'pcheck' }, wk, T.autoWeek), note);
   }
 
+  function receiptBlock(me) {
+    if (me.role !== 'admin') return null;
+    const note = h('p', { class: 'pmsg' });
+    const box = h('input', { type: 'checkbox', name: 'payment_receipts', disabled: true });
+    box.addEventListener('change', async () => {
+      box.disabled = true; msg(note, '');
+      const { error } = await sb.rpc('portal_set_receipts', { p_on: box.checked });
+      box.disabled = false;
+      if (error) { box.checked = !box.checked; return msg(note, T.setFail); }
+      msg(note, T.saved, true);
+    });
+    sb.from('portal_config').select('payment_receipts').maybeSingle().then(c => {
+      if (c && !c.error && c.data) { box.checked = c.data.payment_receipts !== false; box.disabled = false; }
+    }, () => {});
+    return h('div', { class: 'psetblock' }, h('h3', { text: T.rcTitle }), h('p', { class: 'note', text: T.rcLead }),
+      h('label', { class: 'pcheck' }, box, T.rcBox), note);
+  }
+
   function instapayBlock(me) {
     if (me.role !== 'admin') return null;
     const note = h('p', { class: 'pmsg' });
@@ -1386,6 +1405,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       whatsappBlock(me),
       instapayBlock(me),
       autoBlock(me),
+      receiptBlock(me),
       isManager(me) ? emailSwitchBlock() : null,
       isManager(me) ? storageBlock() : null,
       me.role !== 'admin' ? deleteBlock() : null,
@@ -2141,10 +2161,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   let invoicing = null;
   let documenting = null;
+  let receipting = null;
   const billingCtx = () => ({ win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill,
     safeName, loadingEl, getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies: CURRENCIES, curLabel });
   const invoices = () => invoicing || (invoicing = makeInvoices(billingCtx()));
   const documents = () => documenting || (documenting = makeDocuments(billingCtx(), invoices()));
+  const receipts = () => receipting || (receipting = makeReceipts(billingCtx()));
   // open an invoice, quotation or contract from a notification or an email link; row rules decide who may
   const openRef = async ref => {
     const m = /^(?:doc:)?(invoice|quote|contract)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(ref || '');
@@ -4423,22 +4445,36 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   function paymentForm(cid, data, reload) {
-    return simpleForm(T.addPayment, [
-      field(T.forInvoice, select('invoice_id', data.invoices.filter(i => !i.cancelled).map(i => [i.id, `${i.invoice_no} · ${money(i.amount, i.currency)}`]), '')),
+    const receipt = receipts().control();
+    const which = select('invoice_id', data.invoices.filter(i => !i.cancelled).map(i => [i.id, `${i.invoice_no} · ${money(i.amount, i.currency)}`]), '');
+    const day = h('input', { name: 'paid_on', type: 'date', value: today() });
+    const pick = () => receipt.setInvoice(data.invoices.find(i => i.id === which.value));
+    which.addEventListener('change', pick);
+    day.addEventListener('change', () => receipt.setDate(day.value));
+    pick();
+    const form = simpleForm(T.addPayment, [
+      field(T.forInvoice, which),
       h('div', { class: 'row2' },
         field(T.amount, h('input', { name: 'amount', inputmode: 'decimal', required: true, dir: 'ltr' })),
-        field(T.paidOn, h('input', { name: 'paid_on', type: 'date', value: today() }))),
+        field(T.paidOn, day)),
       h('div', { class: 'row2' },
         field(T.method, h('input', { name: 'method', placeholder: AR ? 'تحويل بنكي' : 'Bank transfer' })),
-        field(T.reference, h('input', { name: 'reference', dir: 'ltr' })))
+        field(T.reference, h('input', { name: 'reference', dir: 'ltr' }))),
+      receipt.node
     ], async (f, note) => {
       const amount = num(val(f, 'amount'));
       if (!val(f, 'invoice_id') || !(amount > 0)) return msg(note, T.required);
-      const { error } = await sb.from('payments').insert({ client_id: cid, invoice_id: val(f, 'invoice_id'), amount,
-        paid_on: val(f, 'paid_on') || today(), method: val(f, 'method') || null, reference: val(f, 'reference') || null });
+      const bad = receipt.problem();
+      if (bad) return msg(note, bad);
+      const { data: saved, error } = await sb.from('payments').insert({ client_id: cid, invoice_id: val(f, 'invoice_id'), amount,
+        paid_on: val(f, 'paid_on') || today(), method: val(f, 'method') || null, reference: val(f, 'reference') || null }).select('*').single();
       if (error) return msg(note, T.failed);
+      await receipt.after(saved, note);
       reload(); return true;
     });
+    // a saved draft must not bring back another company's receipt address
+    form.classList.add('pnodraft');
+    return form;
   }
 
   async function tabInternal(panel) {

@@ -3816,7 +3816,7 @@ begin
   select r.status_code into code from net._http_response r where r.id = p_request;
   if code between 200 and 299 then
     if p_kind = 'invoice' then update public.invoices set sent_at = now() where id = p_id;
-    else update public.billing_docs set sent_at = now() where id = p_id; end if;
+    elsif p_kind in ('quote', 'contract') then update public.billing_docs set sent_at = now() where id = p_id; end if;
   end if;
   return code;
 end $$;
@@ -3860,3 +3860,129 @@ create policy quote_templates_admin on public.quote_templates for all to authent
   using (public.is_admin()) with check (public.is_admin());
 -- payment stages of a service template: [{"label": "Down payment", "pct": 50}, ...], adding up to 100
 alter table public.quote_templates add column if not exists stages jsonb not null default '[]'::jsonb;
+
+-- Payment receipts (Dec 2026). When the admin records a payment, the client can get an email with the receipt
+-- and a portal notification. A switch of its own in Settings, on unless turned off, and a tick on each payment.
+-- Only a payment recorded just now can be sent, so older payments never go out.
+alter table public.portal_config add column if not exists payment_receipts boolean not null default true;
+alter table public.payments add column if not exists receipt_sent_at timestamptz;
+
+create or replace function public.portal_set_receipts(p_on boolean)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then raise exception 'Only the admin can change this'; end if;
+  update public.portal_config set payment_receipts = coalesce(p_on, true), updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_receipts(boolean) from public, anon;
+grant execute on function public.portal_set_receipts(boolean) to authenticated;
+
+create or replace function public.portal_send_receipt(p_payment uuid, p_email text[], p_pdf text)
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare
+  cfg public.portal_config;
+  pay public.payments;
+  inv public.invoices;
+  paid numeric;
+  due numeric;
+  no text;
+  logins text[];
+  tos text[];
+  api_key text;
+  key text;
+  req bigint;
+  said text;
+  pay_link text;
+  pay_html text := '';
+  html text;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can send'; end if;
+  select * into cfg from public.portal_config g where g.id;
+  if not coalesce(cfg.payment_receipts, true) then raise exception 'Payment receipts are switched off'; end if;
+  select * into pay from public.payments p
+    where p.id = p_payment and p.receipt_sent_at is null and p.created_at > now() - interval '15 minutes' for update;
+  if not found then raise exception 'No new payment to send a receipt for'; end if;
+  select * into inv from public.invoices i where i.id = pay.invoice_id;
+  if not found or coalesce(inv.cancelled, false) then raise exception 'No such invoice'; end if;
+  select coalesce(sum(p.amount), 0) into paid from public.payments p where p.invoice_id = inv.id;
+  due := greatest(inv.amount - paid, 0);
+  select 'R-' || inv.invoice_no || '-' || count(*) into no from public.payments p
+    where p.invoice_id = inv.id and p.created_at <= pay.created_at;
+
+  select coalesce(array_agg(lower(x)), '{}') into logins from unnest(public.client_emails(inv.client_id, inv.project_id)) x;
+  select coalesce(array_agg(distinct lower(trim(x))), '{}') into tos from unnest(coalesce(p_email, '{}')) x
+    where trim(x) ~ '^[^@[:space:],;<>]+@[^@[:space:],;<>]+[.][^@[:space:],;<>]+$';
+  if cardinality(tos) > 3 then raise exception 'Too many email addresses'; end if;
+  if cardinality(tos) = 0 and cardinality(logins) = 0 then raise exception 'Nobody to send to'; end if;
+
+  said := inv.currency || ' ' || to_char(pay.amount, 'FM999,999,999,990.00') || ' received'
+    || case when due > 0 then ', ' || inv.currency || ' ' || to_char(due, 'FM999,999,999,990.00') || ' still due' else ', paid in full' end;
+
+  if cardinality(logins) > 0 then
+    perform set_config('portal.cid', inv.client_id::text, true);
+    perform set_config('portal.sec', 'pay', true);
+    perform set_config('portal.ref', 'doc:invoice-' || inv.id::text, true);
+    perform set_config('portal.noemail', 'on', true);
+    perform public.portal_email(logins, 'Payment receipt from IM Engineering', 'Open it in the portal.', said);
+    perform set_config('portal.noemail', 'off', true);
+    perform set_config('portal.ref', '', true);
+  end if;
+
+  if cardinality(tos) > 0 then
+    if length(coalesce(p_pdf, '')) not between 100 and 8000000 then raise exception 'The PDF is missing or too large'; end if;
+    select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
+  end if;
+
+  if api_key is not null then
+    insert into public.share_links (token, kind, doc_id)
+      values (replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''), 'invoice', inv.id)
+      on conflict (kind, doc_id) do update set kind = excluded.kind
+      returning token into key;
+    -- the InstaPay link from Settings, only while something is still due
+    if due > 0 then
+      pay_link := case when cfg.instapay_link ~* '^https://[^[:space:]"<>]+$' then cfg.instapay_link end;
+      if pay_link is not null or coalesce(cfg.instapay_address, '') <> '' then
+        pay_html := '<div style="border-top:1px solid #e5e5e5;margin-top:22px;padding-top:14px">'
+          || '<p style="font-weight:bold;margin:0 0 10px">Pay the rest with InstaPay</p>'
+          || case when coalesce(cfg.instapay_address, '') <> ''
+               then '<p>InstaPay address: <b>' || public.html_text(cfg.instapay_address) || '</b></p>' else '' end
+          || case when pay_link is not null
+               then '<p><a href="' || public.html_text(pay_link) || '">' || public.html_text(pay_link) || '</a></p>' else '' end
+          || '</div>';
+      end if;
+    end if;
+    html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
+      || '<img src="https://imengineering.net/assets/logo-square.png" width="170" alt="IM Engineering" style="display:block;background:#fff">'
+      || '<p style="text-align:right;color:#777;margin:12px 0 28px">' || to_char(pay.paid_on, 'Mon DD, YYYY') || '<br>Receipt #' || public.html_text(no) || '</p>'
+      || '<p style="font-size:30px;line-height:1.3;font-weight:bold;margin:0 0 24px">Payment receipt from IM Engineering</p>'
+      || '<p style="margin:0;color:#777">We received</p>'
+      || '<p style="font-size:32px;font-weight:bold;margin:0 0 14px">' || public.html_text(inv.currency) || ' ' || to_char(pay.amount, 'FM999,999,999,990.00') || '</p>'
+      || '<table width="100%" cellspacing="0" style="border-collapse:collapse">'
+      || '<tr><td style="padding:8px 0;border-bottom:1px solid #e5e5e5">Payment certificate ' || public.html_text(inv.invoice_no) || ' total</td><td align="right" style="border-bottom:1px solid #e5e5e5;white-space:nowrap">'
+      || public.html_text(inv.currency) || ' ' || to_char(inv.amount, 'FM999,999,999,990.00') || '</td></tr>'
+      || '<tr><td style="padding:8px 0;border-bottom:1px solid #e5e5e5">Paid to date</td><td align="right" style="border-bottom:1px solid #e5e5e5;white-space:nowrap">'
+      || public.html_text(inv.currency) || ' ' || to_char(paid, 'FM999,999,999,990.00') || '</td></tr>'
+      || '<tr><td style="padding:8px 0"><b>Remaining amount due</b></td><td align="right" style="white-space:nowrap"><b>'
+      || case when due > 0 then public.html_text(inv.currency) || ' ' || to_char(due, 'FM999,999,999,990.00') else 'Paid in full' end || '</b></td></tr></table>'
+      || '<p style="margin:24px 0"><a href="https://imengineering.net/portal/view.html#' || key
+      || '" style="background:#D62027;color:#fff;padding:14px 22px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">View the payment certificate</a></p>'
+      || '<p style="color:#777;font-size:13px">The receipt is attached as a PDF.</p>'
+      || pay_html || '</div>';
+    select net.http_post(
+      url := 'https://api.resend.com/emails',
+      headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
+      body := jsonb_build_object('from', 'IM Engineering <portal@imengineering.net>', 'reply_to', 'info@imengineering.net',
+        'to', to_jsonb(tos), 'subject', left('Payment receipt ' || no || ' from IM Engineering', 150), 'html', html,
+        'attachments', jsonb_build_array(jsonb_build_object(
+          'filename', 'PaymentReceipt#' || regexp_replace(no, '[^A-Za-z0-9._-]+', '-', 'g') || '.pdf', 'content', p_pdf))),
+      timeout_milliseconds := 15000) into req;
+  end if;
+
+  if cardinality(logins) > 0 or req is not null then
+    update public.payments set receipt_sent_at = now() where id = p_payment;
+  end if;
+  return jsonb_build_object('notified', cardinality(logins), 'request', req);
+end $$;
+revoke all on function public.portal_send_receipt(uuid, text[], text) from public, anon;
+grant execute on function public.portal_send_receipt(uuid, text[], text) to authenticated;
