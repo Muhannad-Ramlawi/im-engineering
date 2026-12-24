@@ -3662,8 +3662,6 @@ declare
   key text;
   cfg public.portal_config;
   pay_link text;
-  qr text[];
-  qr_file jsonb := '[]'::jsonb;
   pay_html text := '';
 begin
   if not public.is_admin() then raise exception 'Only the admin can send'; end if;
@@ -3745,23 +3743,19 @@ begin
     link := '<p style="margin:24px 0"><a href="https://imengineering.net/portal/view.html#' || key
       || '" style="background:#D62027;color:#fff;padding:14px 22px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">View this '
       || t_name || '</a></p>';
-    -- InstaPay at the end of an invoice with something still due: the link, the address and the QR code as a
-    -- picture inside the email, all read from Settings at the time of sending
+    -- InstaPay at the end of an invoice with something still due: the link and the address, read from Settings
+    -- at the time of sending. No QR picture in the email body, because mail filters often junk emails that carry
+    -- one; the QR code stays on the attached PDF and the online view.
     if p_kind = 'invoice' and due > 0 then
       select * into cfg from public.portal_config g where g.id;
       pay_link := case when cfg.instapay_link ~* '^https://[^[:space:]"<>]+$' then cfg.instapay_link end;
-      qr := regexp_match(coalesce(cfg.instapay_qr, ''), '^data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)$');
-      if qr is not null then
-        qr_file := jsonb_build_array(jsonb_build_object('filename', 'InstaPay-QR.' || qr[1], 'content', qr[2], 'content_id', 'instapay-qr'));
-      end if;
-      if pay_link is not null or qr is not null or coalesce(cfg.instapay_address, '') <> '' then
+      if pay_link is not null or coalesce(cfg.instapay_address, '') <> '' then
         pay_html := '<div style="border-top:1px solid #e5e5e5;margin-top:22px;padding-top:14px">'
           || '<p style="font-weight:bold;margin:0 0 10px">Pay with InstaPay</p>'
           || case when coalesce(trim(cfg.invoice_info ->> 'payment'), '') <> ''
                then '<p>' || replace(public.html_text(trim(cfg.invoice_info ->> 'payment')), chr(10), '<br>') || '</p>' else '' end
           || case when coalesce(cfg.instapay_address, '') <> ''
                then '<p>InstaPay address: <b>' || public.html_text(cfg.instapay_address) || '</b></p>' else '' end
-          || case when qr is not null then '<p><img src="cid:instapay-qr" width="180" alt="InstaPay QR code" style="display:block"></p>' else '' end
           || case when pay_link is not null
                then '<p><a href="' || public.html_text(pay_link) || '">' || public.html_text(pay_link) || '</a></p>' else '' end
           || '</div>';
@@ -3792,7 +3786,7 @@ begin
         'html', html,
         'attachments', jsonb_build_array(jsonb_build_object(
           'filename', replace(t_name, ' ', '') || '#' || regexp_replace(d.no, '[^A-Za-z0-9._-]+', '-', 'g') || '.pdf',
-          'content', p_pdf)) || qr_file),
+          'content', p_pdf))),
       timeout_milliseconds := 15000) into req;
   end if;
 
