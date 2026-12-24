@@ -1123,7 +1123,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['invoices', 'documents', 'data_requests', 'site_updates', 'client_requests', 'document_comments', 'quote_requests'] loop
+  foreach t in array array['documents', 'data_requests', 'site_updates', 'client_requests', 'document_comments', 'quote_requests'] loop
     execute format('drop trigger if exists %I on public.%I', t || '_alert', t);
     execute format('create trigger %I after insert on public.%I for each row execute function public.portal_alert()', t || '_alert', t);
   end loop;
@@ -3342,3 +3342,121 @@ as $$
 $$;
 revoke all on function public.site_visit_stats() from public, anon;
 grant execute on function public.site_visit_stats() to authenticated;
+
+-- Invoicing (Dec 2026): line items and bill-to details, the certificate settings, and sending.
+-- Only the admin creates, changes and records. Nothing is emailed or notified unless the admin presses the button.
+alter table public.invoices add column if not exists items jsonb not null default '[]'::jsonb;
+alter table public.invoices add column if not exists note text;
+alter table public.invoices add column if not exists bill_to text;
+alter table public.invoices add column if not exists bill_email text;
+alter table public.invoices add column if not exists po_number text;
+alter table public.invoices add column if not exists sent_at timestamptz;
+alter table public.invoices add column if not exists notified_at timestamptz;
+alter table public.portal_config add column if not exists invoice_info jsonb not null default '{}'::jsonb;
+
+drop policy if exists invoices_write on public.invoices;
+create policy invoices_write on public.invoices for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+drop policy if exists payments_write on public.payments;
+create policy payments_write on public.payments for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- a new invoice alerts nobody by itself
+drop trigger if exists invoices_alert on public.invoices;
+
+create or replace function public.portal_invoice_alert(p_invoice uuid)
+returns integer language plpgsql security definer set search_path = ''
+as $$
+declare
+  inv public.invoices;
+  recips text[];
+begin
+  if not public.is_admin() then raise exception 'Only the admin can send alerts'; end if;
+  select * into inv from public.invoices where id = p_invoice;
+  if not found then raise exception 'No such invoice'; end if;
+  recips := public.client_emails(inv.client_id, inv.project_id);
+  if coalesce(cardinality(recips), 0) = 0 then return 0; end if;
+  perform set_config('portal.cid', inv.client_id::text, true);
+  perform set_config('portal.sec', 'work', true);
+  perform set_config('portal.ref', '', true);
+  perform public.portal_email(recips, 'New invoice ' || inv.invoice_no || ' from IM Engineering',
+    'IM Engineering has added a new invoice to your portal.',
+    'Invoice ' || inv.invoice_no || ': ' || to_char(inv.amount, 'FM999,999,999,990.00') || ' ' || inv.currency
+      || coalesce(', due ' || to_char(inv.due_date, 'DD Mon YYYY'), ''));
+  update public.invoices set notified_at = now() where id = p_invoice;
+  return cardinality(recips);
+end $$;
+revoke all on function public.portal_invoice_alert(uuid) from public, anon;
+grant execute on function public.portal_invoice_alert(uuid) to authenticated;
+
+create or replace function public.portal_set_invoice_info(p_info jsonb)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then raise exception 'Only the admin can change invoice settings'; end if;
+  update public.portal_config set invoice_info = jsonb_build_object(
+      'company', left(coalesce(p_info ->> 'company', ''), 500),
+      'payment', left(coalesce(p_info ->> 'payment', ''), 1000),
+      'footer', left(coalesce(p_info ->> 'footer', ''), 200)),
+    updated_at = now() where id;
+end $$;
+revoke all on function public.portal_set_invoice_info(jsonb) from public, anon;
+grant execute on function public.portal_set_invoice_info(jsonb) to authenticated;
+
+-- email a certificate with its PDF attached; returns null while email sending has no key
+create or replace function public.portal_invoice_email(p_invoice uuid, p_to text[], p_subject text, p_message text, p_pdf text)
+returns bigint language plpgsql security definer set search_path = ''
+as $$
+declare
+  api_key text;
+  inv public.invoices;
+  tos text[];
+  html text;
+  req bigint;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can send invoices'; end if;
+  select * into inv from public.invoices where id = p_invoice;
+  if not found then raise exception 'No such invoice'; end if;
+  select coalesce(array_agg(distinct lower(trim(x))), '{}') into tos from unnest(coalesce(p_to, '{}')) x
+    where trim(x) ~ '^[^@[:space:],;<>]+@[^@[:space:],;<>]+[.][^@[:space:],;<>]+$';
+  if cardinality(tos) = 0 or cardinality(tos) > 5 then raise exception 'Check the email addresses'; end if;
+  if length(coalesce(p_pdf, '')) not between 100 and 8000000 then raise exception 'The PDF is missing or too large'; end if;
+  select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
+  if api_key is null then return null; end if;
+  html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
+       || '<p style="font-size:18px;font-weight:bold;margin:0 0 12px">Payment Certificate from IM Engineering</p>'
+       || '<p style="border-left:4px solid #D62027;padding:8px 12px;background:#f5f5f5">Certificate '
+       || public.html_text(inv.invoice_no) || '<br><b>' || to_char(inv.amount, 'FM999,999,999,990.00') || ' ' || public.html_text(inv.currency) || '</b>'
+       || coalesce('<br>Due ' || to_char(inv.due_date, 'DD Mon YYYY'), '') || '</p>'
+       || '<p>' || replace(public.html_text(left(coalesce(p_message, ''), 2000)), chr(10), '<br>') || '</p>'
+       || '<p>The certificate is attached as a PDF.</p>'
+       || '<p><a href="https://imengineering.net/portal/" style="background:#D62027;color:#fff;padding:10px 18px;text-decoration:none;border-radius:4px;display:inline-block">Open the portal</a></p></div>';
+  select net.http_post(
+    url := 'https://api.resend.com/emails',
+    headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
+    body := jsonb_build_object('from', 'IM Engineering <portal@imengineering.net>', 'reply_to', 'info@imengineering.net',
+      'to', to_jsonb(tos),
+      'subject', left(coalesce(nullif(trim(p_subject), ''), 'Payment Certificate from IM Engineering'), 150),
+      'html', html,
+      'attachments', jsonb_build_array(jsonb_build_object(
+        'filename', 'Payment-Certificate-' || regexp_replace(inv.invoice_no, '[^A-Za-z0-9._-]+', '-', 'g') || '.pdf',
+        'content', p_pdf))),
+    timeout_milliseconds := 15000) into req;
+  return req;
+end $$;
+revoke all on function public.portal_invoice_email(uuid, text[], text, text, text) from public, anon;
+grant execute on function public.portal_invoice_email(uuid, text[], text, text, text) to authenticated;
+
+-- what the mail service answered; the invoice is marked sent only when it accepted it
+create or replace function public.portal_invoice_email_status(p_invoice uuid, p_request bigint)
+returns integer language plpgsql security definer set search_path = ''
+as $$
+declare code integer;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can see this'; end if;
+  select r.status_code into code from net._http_response r where r.id = p_request;
+  if code between 200 and 299 then update public.invoices set sent_at = now() where id = p_invoice; end if;
+  return code;
+end $$;
+revoke all on function public.portal_invoice_email_status(uuid, bigint) from public, anon;
+grant execute on function public.portal_invoice_email_status(uuid, bigint) to authenticated;

@@ -9,8 +9,12 @@ the rules in `setup.sql` decide who sees what.
 - **Admin** (`muhannad.ramlawi@imengineering.net`): everything, and the Accounts tab.
 - **Team**: only emails ending in `@imengineering.net`. Each person sees only the
   companies the admin ticks for them (or all companies), and can only do what the
-  admin allows: update work and progress, upload and remove client files, add
-  invoices and payments, answer client requests, use team files.
+  admin allows: update work and progress, upload and remove client files,
+  answer client requests, use team files. Only the admin adds and changes
+  invoices and payments (the Invoices tab), and nothing about an invoice is
+  emailed or notified until the admin presses the button for it. Emailing needs
+  a Resend key saved in Supabase Vault as `resend_api_key`, with the
+  imengineering.net domain verified at Resend.
 - **Clients**: their own company only. They see work done, fees, invoices,
   payments, contracts, reports and other files, can comment on files, and can
   request new work.

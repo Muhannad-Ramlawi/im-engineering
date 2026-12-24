@@ -2,7 +2,8 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=91';
+import { STR } from './strings.js?v=92';
+import { makeInvoices } from './invoices.js?v=92';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -235,6 +236,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
     internal: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     money: 'M3 7h18v12H3zM3 11h18M7 15h3',
+    invoices: 'M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8M9 9h2',
     enquiries: 'M4 4h16v12H5.2L4 17.2zM8 9h8M8 12h5',
     accounts: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
     storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
@@ -2100,6 +2102,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
   const invFileName = i => `${safeName(i.invoice_no)}.${(i.file_path || '').split('.').pop() || 'pdf'}`;
 
+  let invoicing = null;
+  const invoices = () => invoicing || (invoicing = makeInvoices({ win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill,
+    safeName, loadingEl, getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies: CURRENCIES, curLabel }));
   function invoiceRows(data, editable, reload) {
     return data.invoices.map(i => {
       const paid = data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0);
@@ -2108,7 +2113,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const row = h('tr', null,
         h('td', null, h('b', { dir: 'ltr', text: i.invoice_no }),
           i.file_path ? h('button', { class: 'linkbtn pinvfile', type: 'button', text: T.invFileOpen,
-            onclick: e => download({ storage_path: i.file_path, file_name: invFileName(i) }, e.currentTarget) }) : null),
+            onclick: e => download({ storage_path: i.file_path, file_name: invFileName(i) }, e.currentTarget) }) : null,
+          h('button', { class: 'linkbtn pinvfile', type: 'button', text: invoices().viewLabel, onclick: async () => {
+            const { data: c } = await sb.from('clients').select('*').eq('id', i.client_id).maybeSingle();
+            invoices().openCertificate(i, data.payments, c);
+          } })),
         h('td', null, i.description || '-', projTag(i.project_id)),
         h('td', { text: fmtDate(i.issue_date) }),
         h('td', { text: fmtDate(i.due_date) }),
@@ -3981,6 +3990,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     tabs.push(['teamchat', T.tabTeamChat], ['search', T.tabSearch]);
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     // a moderator sees what the admin sees, except the accounts
+    if (isAdmin) tabs.push(['invoices', invoices().label]);
     if (isMgr) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries]);
     if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
     if (isMgr) tabs.push(['storage', T.tabStorage], ['activity', T.tabActivity]);
@@ -4035,7 +4045,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
-      : current === 'internal' ? tabInternal(panel) : current === 'money' ? tabMoney(panel, goTab)
+      : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel) : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, nudgeSlot, panel)), mnav)));
@@ -4179,6 +4189,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function tabClients(panel, me) {
     const can = { work: me.can_work, files: me.can_files, finance: me.can_finance, requests: me.can_requests, money: me.can_money !== false,
       contacts: !!me.can_contacts };
+    // invoices and payments are the admin's alone
+    const isAdm = me.role === 'admin';
     clear(panel).append(loadingEl());
     let clients;
     try { clients = await getClients(); } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
@@ -4242,11 +4254,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             section(T.workTitle, h('div', { class: 'pgrid' },
               table(workHeads(can.work, !can.money), workRows(data, can.work, load, !can.money), T.workEmpty), can.work ? workForm(cid, load, !can.money) : null)),
             can.money ? section(T.invTitle, h('div', { class: 'pgrid' },
-              table(invHeads(can.finance), invoiceRows(data, can.finance, load), T.invEmpty),
-              can.finance ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))) : null,
+              table(invHeads(isAdm), invoiceRows(data, isAdm, load), T.invEmpty),
+              isAdm ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))) : null,
             can.money ? section(T.payTitle, h('div', { class: 'pgrid' },
-              table(payHeads(can.finance), paymentRows(data, can.finance, load), T.payEmpty),
-              can.finance && data.invoices.length ? paymentForm(cid, data, load) : null)) : null,
+              table(payHeads(isAdm), paymentRows(data, isAdm, load), T.payEmpty),
+              isAdm && data.invoices.length ? paymentForm(cid, data, load) : null)) : null,
             can.money && data.payNotices.length ? payNoticesSection(data, load) : null]
           : cur === 'updates' ? [updatesSection(data, can.work, load, cid, T.updatesEmpty)]
           : cur === 'submittals' ? [submittalsSection(data, 'team', load, cid, can.work)]

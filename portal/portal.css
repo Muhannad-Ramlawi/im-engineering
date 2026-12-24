@@ -869,3 +869,17 @@ html.psigned button.linkbtn{background:none}
 .pvispages li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line,#e2e2e2);font-size:14px}
 .pvispages span{overflow-wrap:anywhere;min-width:0}
 @media(max-width:700px){.pvisnums{grid-template-columns:repeat(2,minmax(0,1fr))}.pviscols{grid-template-columns:1fr;gap:8px}}
+/* invoices and the payment certificate */
+.pcert{display:grid;gap:14px;margin-top:18px}
+.pcert canvas{width:100%;max-width:760px;height:auto;border:1px solid var(--line);box-shadow:0 2px 14px rgba(0,0,0,.08);background:#fff}
+.pcertbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.pcertover{position:fixed;inset:0;z-index:1000;background:rgba(20,20,24,.72);overflow:auto;padding:20px}
+.pcertbox{max-width:800px;margin:0 auto;background:#fff;border-radius:6px;padding:16px}
+.pinvfilters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:6px 0 16px}
+.pinvextra:not(:empty){margin:10px 0}
+.pline{border:1px solid var(--line);border-radius:6px;padding:12px;display:grid;gap:8px}
+.plines{display:grid;gap:12px}
+.plinenums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ptotal{font-size:20px}
+@media(max-width:720px){.pinvfilters{grid-template-columns:1fr}}
+@media print{.pcert canvas{border:0;box-shadow:none;max-width:100%;break-after:page}.pinvextra,.pinvfilters{display:none!important}}

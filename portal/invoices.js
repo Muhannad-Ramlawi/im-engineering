@@ -1,0 +1,433 @@
+// The admin's Invoices section, and the certificate view clients open from their own invoices.
+// Only the admin can create, change, record, send or notify (the database enforces it).
+// Nothing is emailed or notified unless the admin presses the button for it.
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound } from './certificate.js?v=92';
+
+const STR = {
+  en: {
+    tab: 'Invoices', back: 'All invoices', newInv: 'New invoice', settings: 'Invoice settings', search: 'Search number, customer or item',
+    status: 'Status', customer: 'Customer', all: 'All', unpaid: 'Unpaid', number: 'Number', issued: 'Issued', due: 'Due', total: 'Total',
+    paid: 'Paid', balance: 'Amount due', overdue: 'Overdue', invoiced: 'Invoiced', empty: 'No invoices match.', open: 'Open',
+    pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', record: 'Record payment', email: 'Send email', notify: 'Send notification',
+    cancelInv: 'Cancel invoice', restore: 'Restore invoice', del: 'Delete', delAsk: 'Delete this invoice and its payments for good?',
+    yesDel: 'Yes, delete', no: 'No', cancel: 'Cancel', save: 'Save', saved: 'Saved', remove: 'Remove', removeAsk: 'Remove this payment?',
+    payments: 'Payments', noPayments: 'No payments yet.', date: 'Date', method: 'Method', reference: 'Reference', amount: 'Amount',
+    currency: 'Currency', project: 'Project (optional)', none: 'None', dueDate: 'Due date (leave empty for none)', issueDate: 'Issue date',
+    billTo: 'Bill to (leave empty to use the customer name)', billEmail: 'Customer email (optional)', po: 'PO number (optional)',
+    items: 'Items', item: 'Item', detail: 'Description', price: 'Price', qty: 'Quantity', disc: 'Discount %', addLine: 'Add item',
+    note: 'Notes (printed on the certificate)', required: 'Fill in the customer, the number and at least one item with an amount.',
+    taken: 'That number is already used for this customer.', failed: 'That did not work. Please try again.',
+    to: 'To (separate addresses with commas, up to 5)', subject: 'Subject', message: 'Message', sendNow: 'Send now',
+    subjectText: 'Payment Certificate {n} from IM Engineering', thanks: 'Thank you for your business. Amount due: {a}',
+    thanksPaid: 'Thank you for your business. This certificate is paid in full.',
+    badTo: 'Check the email addresses.', sending: 'Sending...', noKey: 'Email sending is not set up yet, so nothing was sent.',
+    sent: 'Sent to {a}', refused: 'The mail service refused it (code {c}). Nothing was marked as sent.',
+    pending: 'Handed to the mail service, not confirmed yet.', sentOn: 'Emailed {d}', notifiedOn: 'Notification sent {d}', neverSent: 'Not sent or notified from the portal yet.',
+    notifyAsk: 'Send a portal notification about this invoice to: {a}? Phones are alerted too, and email if email sending is on.',
+    yesNotify: 'Yes, notify', noLogins: 'This customer has no portal login to notify.', notified: 'Notification sent to {n}.',
+    company: 'Your company lines (under the name)', payment: 'Payment instructions (bank or InstaPay details)', footer: 'Closing line',
+    setLead: 'These print on every certificate, and customers see them. The InstaPay QR comes from Settings.',
+    st: { paid: 'Paid', part: 'Partly paid', overdue: 'Overdue', due: 'Unpaid', cancelled: 'Cancelled' }, view: 'View certificate', close: 'Close',
+    bank: 'Bank transfer', cash: 'Cash', check: 'Check', loading: 'Preparing...'
+  },
+  ar: {
+    tab: 'الفواتير', back: 'كل الفواتير', newInv: 'فاتورة جديدة', settings: 'إعدادات الفواتير', search: 'ابحث برقم الفاتورة أو العميل أو البند',
+    status: 'الحالة', customer: 'العميل', all: 'الكل', unpaid: 'غير مسددة', number: 'الرقم', issued: 'تاريخ الإصدار', due: 'الاستحقاق', total: 'الإجمالي',
+    paid: 'المدفوع', balance: 'المستحق', overdue: 'متأخر', invoiced: 'إجمالي الفواتير', empty: 'لا توجد فواتير مطابقة.', open: 'فتح',
+    pdf: 'تنزيل PDF', edit: 'تعديل', duplicate: 'نسخ', record: 'تسجيل دفعة', email: 'إرسال بالبريد', notify: 'إرسال إشعار',
+    cancelInv: 'إلغاء الفاتورة', restore: 'استعادة الفاتورة', del: 'حذف', delAsk: 'حذف هذه الفاتورة ومدفوعاتها نهائيا؟',
+    yesDel: 'نعم، احذف', no: 'لا', cancel: 'إلغاء', save: 'حفظ', saved: 'تم الحفظ', remove: 'إزالة', removeAsk: 'إزالة هذه الدفعة؟',
+    payments: 'المدفوعات', noPayments: 'لا توجد مدفوعات بعد.', date: 'التاريخ', method: 'طريقة الدفع', reference: 'المرجع', amount: 'القيمة',
+    currency: 'العملة', project: 'المشروع (اختياري)', none: 'لا يوجد', dueDate: 'تاريخ الاستحقاق (اتركه فارغا إن لم يوجد)', issueDate: 'تاريخ الإصدار',
+    billTo: 'الفاتورة باسم (اتركه فارغا لاستخدام اسم العميل)', billEmail: 'بريد العميل (اختياري)', po: 'رقم أمر الشراء (اختياري)',
+    items: 'البنود', item: 'البند', detail: 'الوصف', price: 'السعر', qty: 'الكمية', disc: 'خصم %', addLine: 'إضافة بند',
+    note: 'ملاحظات (تظهر في المستخلص)', required: 'أدخل العميل والرقم وبندا واحدا على الأقل بقيمة.',
+    taken: 'هذا الرقم مستخدم بالفعل لهذا العميل.', failed: 'لم ينجح ذلك. حاول مرة أخرى.',
+    to: 'إلى (افصل العناوين بفاصلة، حتى 5)', subject: 'العنوان', message: 'الرسالة', sendNow: 'إرسال الآن',
+    subjectText: 'Payment Certificate {n} from IM Engineering', thanks: 'Thank you for your business. Amount due: {a}',
+    thanksPaid: 'Thank you for your business. This certificate is paid in full.',
+    badTo: 'راجع عناوين البريد.', sending: 'جار الإرسال...', noKey: 'إرسال البريد غير مفعل بعد، ولم يتم إرسال أي شيء.',
+    sent: 'تم الإرسال إلى {a}', refused: 'رفضت خدمة البريد الرسالة (الرمز {c}). لم تسجل كمرسلة.',
+    pending: 'سلمت إلى خدمة البريد ولم يتأكد وصولها بعد.', sentOn: 'أرسلت بالبريد {d}', notifiedOn: 'أرسل الإشعار {d}', neverSent: 'لم ترسل ولم يرسل إشعار من البوابة بعد.',
+    notifyAsk: 'إرسال إشعار في البوابة عن هذه الفاتورة إلى: {a}؟ يصل تنبيه للهاتف أيضا، وبريد إذا كان الإرسال مفعلا.',
+    yesNotify: 'نعم، أرسل', noLogins: 'لا يوجد حساب دخول لهذا العميل لإشعاره.', notified: 'أرسل الإشعار إلى {n}.',
+    company: 'سطور الشركة (تحت الاسم)', payment: 'تعليمات الدفع (بيانات البنك أو إنستاباي)', footer: 'سطر الختام',
+    setLead: 'تظهر هذه في كل مستخلص ويراها العملاء. رمز إنستاباي يؤخذ من الإعدادات.',
+    st: { paid: 'مدفوعة', part: 'مدفوعة جزئيا', overdue: 'متأخرة', due: 'غير مسددة', cancelled: 'ملغاة' }, view: 'عرض المستخلص', close: 'إغلاق',
+    bank: 'تحويل بنكي', cash: 'نقدا', check: 'شيك', loading: 'جار التجهيز...'
+  }
+};
+
+export function makeInvoices(ctx) {
+  const { win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill, safeName, loadingEl,
+    getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies, curLabel } = ctx;
+  const L = STR[lang] || STR.en;
+  const fill = (s, o) => s.replace(/\{(\w)\}/g, (m, k) => (o[k] != null ? o[k] : m));
+  const paidOn = (pays, inv) => invoiceRound(pays.filter(p => p.invoice_id === inv.id).reduce((a, p) => a + Number(p.amount || 0), 0));
+  const balanceOf = (pays, inv) => (inv.cancelled ? 0 : Math.max(0, invoiceRound(Number(inv.amount) - paidOn(pays, inv))));
+  const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
+
+  async function invoiceInfo() {
+    const { data, error } = await sb.from('portal_config').select('invoice_info').maybeSingle();
+    return (!error && data && data.invoice_info) || {};
+  }
+
+  async function pagesFor(inv, pays, client) {
+    const [info, ip] = await Promise.all([invoiceInfo(), instapay()]);
+    return drawCertificate({ win, inv, payments: pays.filter(p => p.invoice_id === inv.id), client, info, instapay: ip, logoSrc: siteLogo() });
+  }
+  const fileName = inv => `Payment-Certificate-${safeName(inv.invoice_no)}.pdf`;
+  function downloadBlob(blob, name) {
+    const url = win.URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name, hidden: true });
+    win.document.body.append(a);
+    a.click();
+    a.remove();
+    win.setTimeout(() => win.URL.revokeObjectURL(url), 30000);
+  }
+  // the certificate on screen; returns the box and a promise of its pages
+  function preview(inv, pays, client) {
+    const box = h('div', { class: 'pcert' }, h('p', { class: 'note', text: L.loading }));
+    const pages = pagesFor(inv, pays, client);
+    pages.then(list => {
+      clear(box).append(...list.map(cv => {
+        cv.setAttribute('role', 'img');
+        cv.setAttribute('aria-label', `Payment certificate ${inv.invoice_no}, ${money(inv.amount, inv.currency)}`);
+        return cv;
+      }));
+    }, () => clear(box).append(h('p', { class: 'pmsg err', text: L.failed })));
+    return { box, pages };
+  }
+  const pdfButton = (inv, pages) => btn(L.pdf, async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try { downloadBlob(pdfFromPages(win, await pages), fileName(inv)); } catch (err) { win.alert(L.failed); }
+    b.disabled = false;
+  }, 'btn red small');
+
+  // over the page, for "View certificate" on any invoice row
+  function openCertificate(inv, pays, client) {
+    const view = preview(inv, pays, client);
+    const close = () => { wrap.remove(); win.document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    const closeBtn = btn(L.close, close);
+    const wrap = h('div', { class: 'pcertover', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target === wrap) close(); } },
+      h('div', { class: 'pcertbox' }, h('div', { class: 'pcertbar' }, pdfButton(inv, view.pages), closeBtn), view.box));
+    win.document.addEventListener('keydown', onKey);
+    win.document.body.append(wrap);
+    closeBtn.focus();
+  }
+
+  async function tab(panel) {
+    let data = null;
+    const filter = { q: '', st: '', cid: '' };
+
+    async function load() {
+      clear(panel).append(loadingEl());
+      try {
+        const [clients, i, p, pr] = await Promise.all([getClients(),
+          sb.from('invoices').select('*').order('issue_date', { ascending: false }),
+          sb.from('payments').select('*'),
+          sb.from('projects').select('*')]);
+        if (i.error || p.error) throw i.error || p.error;
+        data = { clients, invoices: i.data || [], payments: p.data || [], projects: (!pr.error && pr.data) || [] };
+        return true;
+      } catch (e) {
+        clear(panel).append(h('p', { class: 'pmsg err', text: L.failed }));
+        return false;
+      }
+    }
+    const client = id => data.clients.find(c => c.id === id);
+    const nameOf = id => { const c = client(id) || {}; return (lang === 'ar' && c.name_ar) || c.name || '-'; };
+    const stateOf = inv => invoiceState(inv, paidOn(data.payments, inv));
+    const back = () => btn(`${lang === 'ar' ? '→' : '←'} ${L.back}`, () => list());
+    const reloadTo = async id => { if (await load()) { const inv = data.invoices.find(x => x.id === id); if (inv) detail(inv); else list(); } };
+
+    function list() {
+      const stats = h('div', { class: 'pstats' });
+      const rowsBox = h('div');
+      const draw = () => {
+        const q = filter.q.trim().toLowerCase();
+        const found = data.invoices.filter(inv => {
+          if (filter.cid && inv.client_id !== filter.cid) return false;
+          const st = stateOf(inv);
+          if (filter.st === 'unpaid' ? !['due', 'part', 'overdue'].includes(st) : filter.st && st !== filter.st) return false;
+          if (!q) return true;
+          return [inv.invoice_no, nameOf(inv.client_id), inv.bill_to, inv.description, ...invoiceLines(inv).map(l => l.name)]
+            .some(v => String(v || '').toLowerCase().includes(q));
+        });
+        const live = found.filter(x => !x.cancelled);
+        const bal = x => balanceOf(data.payments, x);
+        const late = live.filter(x => stateOf(x) === 'overdue');
+        clear(stats).append([[L.invoiced, showSums(sums(live, x => x.amount))], [L.paid, showSums(sums(live, x => paidOn(data.payments, x)))],
+          [L.balance, showSums(sums(live, bal)), live.some(x => bal(x) > 0)], [L.overdue, showSums(sums(late, bal)), late.length > 0]]
+          .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v }))));
+        const rows = found.map(inv => h('tr', null,
+          h('td', null, h('button', { class: 'linkbtn', type: 'button', dir: 'ltr', text: inv.invoice_no, onclick: () => detail(inv) })),
+          h('td', { text: nameOf(inv.client_id) }),
+          h('td', { text: fmtDate(inv.issue_date) }),
+          h('td', { text: fmtDate(inv.due_date) }),
+          h('td', { class: 'num', dir: 'ltr', text: money(inv.amount, inv.currency) }),
+          h('td', { class: 'num', dir: 'ltr', text: money(balanceOf(data.payments, inv), inv.currency) }),
+          h('td', null, pill(stateOf(inv), L.st[stateOf(inv)])),
+          h('td', { class: 'acts' }, btn(L.open, () => detail(inv)))));
+        clear(rowsBox).append(table([L.number, L.customer, L.issued, L.due, L.total, L.balance, L.status, ''], rows, L.empty));
+      };
+      const search = h('input', { type: 'search', value: filter.q, placeholder: L.search, oninput: e => { filter.q = e.target.value; draw(); } });
+      const stPick = select('st', [['', L.all], ['unpaid', L.unpaid], ...['overdue', 'part', 'paid', 'cancelled'].map(s => [s, L.st[s]])], filter.st);
+      stPick.addEventListener('change', () => { filter.st = stPick.value; draw(); });
+      const coPick = select('cid', [['', L.all], ...data.clients.map(c => [c.id, nameOf(c.id)])], filter.cid);
+      coPick.addEventListener('change', () => { filter.cid = coPick.value; draw(); });
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { text: L.tab }), h('div', { class: 'pcertbar' },
+          btn(`+ ${L.newInv}`, () => edit(null), 'btn red small'), btn(L.settings, () => settings()))),
+        stats,
+        h('div', { class: 'pinvfilters' }, field(L.search, search), field(L.status, stPick), field(L.customer, coPick)),
+        rowsBox);
+      draw();
+    }
+
+    function detail(inv) {
+      const pays = data.payments.filter(p => p.invoice_id === inv.id).sort((a, b) => String(a.paid_on).localeCompare(String(b.paid_on)));
+      const view = preview(inv, data.payments, client(inv.client_id));
+      const extra = h('div', { class: 'pinvextra' });
+      const show = (...kids) => { clear(extra).append(...kids); extra.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+      const note = h('p', { class: 'pmsg' });
+      const bal = balanceOf(data.payments, inv);
+
+      const history = [inv.sent_at ? fill(L.sentOn, { d: fmtDate(inv.sent_at) }) : null,
+        inv.notified_at ? fill(L.notifiedOn, { d: fmtDate(inv.notified_at) }) : null].filter(Boolean).join(' · ') || L.neverSent;
+
+      const setCancelled = async on => {
+        const { error } = await sb.from('invoices').update({ cancelled: on }).eq('id', inv.id);
+        if (error) return msg(note, L.failed);
+        reloadTo(inv.id);
+      };
+      const askDelete = () => show(h('p', { class: 'lead', text: L.delAsk }), h('div', { class: 'pcertbar' },
+        btn(L.yesDel, async () => {
+          const { error } = await sb.from('invoices').delete().eq('id', inv.id);
+          if (error) return msg(note, L.failed);
+          if (inv.file_path) await sb.storage.from('portal').remove([inv.file_path]);
+          if (await load()) list();
+        }, 'btn red small'), btn(L.no, () => clear(extra))));
+
+      const payRows = pays.map(p => {
+        const cell = h('td', { class: 'acts' });
+        const start = () => clear(cell).append(h('button', { class: 'linkbtn danger', type: 'button', text: L.remove, onclick: () => clear(cell).append(
+          h('span', { text: L.removeAsk }), ' ',
+          h('button', { class: 'linkbtn danger', type: 'button', text: L.yesDel, onclick: async () => {
+            const { error } = await sb.from('payments').delete().eq('id', p.id);
+            if (error) return msg(note, L.failed);
+            reloadTo(inv.id);
+          } }), ' ', h('button', { class: 'linkbtn', type: 'button', text: L.no, onclick: start })) }));
+        start();
+        return h('tr', null, h('td', { text: fmtDate(p.paid_on) }), h('td', { class: 'num', dir: 'ltr', text: money(p.amount, inv.currency) }),
+          h('td', { text: p.method || '-' }), h('td', null, h('span', { dir: 'ltr', text: p.reference || '-' })), cell);
+      });
+
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { dir: 'ltr', text: `${inv.invoice_no} · ${money(inv.amount, inv.currency)}` }), back()),
+        h('p', { class: 'note' }, pill(stateOf(inv), L.st[stateOf(inv)]), ' ', nameOf(inv.client_id), ' · ', history),
+        h('div', { class: 'pcertbar pnoprint' },
+          pdfButton(inv, view.pages),
+          btn(L.edit, () => edit(inv)),
+          btn(L.duplicate, () => edit(inv, true)),
+          inv.cancelled || !(bal > 0) ? null : btn(L.record, () => payForm(inv, bal, show)),
+          inv.cancelled ? null : btn(L.email, () => emailForm(inv, view.pages, show)),
+          inv.cancelled ? null : btn(L.notify, () => notifyAsk(inv, show)),
+          btn(inv.cancelled ? L.restore : L.cancelInv, () => setCancelled(!inv.cancelled)),
+          btn(L.del, askDelete, 'linkbtn danger')),
+        note, extra,
+        section(L.payments, table([L.date, L.amount, L.method, L.reference, ''], payRows, L.noPayments)),
+        view.box);
+    }
+
+    function payForm(inv, bal, show) {
+      const amount = h('input', { name: 'amount', inputmode: 'decimal', dir: 'ltr', value: String(bal) });
+      const date = h('input', { name: 'paid_on', type: 'date', value: today() });
+      const method = select('method', [L.bank, L.cash, L.check, 'InstaPay'].map(x => [x, x]), L.bank);
+      const ref = h('input', { name: 'reference', dir: 'ltr' });
+      const note = h('p', { class: 'pmsg' });
+      const save = h('button', { class: 'btn red small', type: 'submit', text: L.save });
+      show(h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        const a = Number(String(amount.value).replace(/,/g, ''));
+        if (!(a > 0)) return msg(note, L.failed);
+        save.disabled = true;
+        const { error } = await sb.from('payments').insert({ client_id: inv.client_id, invoice_id: inv.id, amount: a,
+          paid_on: date.value || today(), method: method.value, reference: ref.value.trim() || null });
+        save.disabled = false;
+        if (error) return msg(note, L.failed);
+        reloadTo(inv.id);
+      } }, h('h3', { text: L.record }),
+      h('div', { class: 'row2' }, field(L.amount, amount), field(L.date, date)),
+      h('div', { class: 'row2' }, field(L.method, method), field(L.reference, ref)), save, note));
+    }
+
+    async function logins(inv) {
+      const { data: rows, error } = await sb.from('portal_access').select('email').eq('client_id', inv.client_id).eq('role', 'client').eq('active', true);
+      return error ? [] : (rows || []).map(r => r.email);
+    }
+
+    async function emailForm(inv, pages, show) {
+      const who = inv.bill_email ? [inv.bill_email] : await logins(inv);
+      const bal = balanceOf(data.payments, inv);
+      const to = h('input', { name: 'to', dir: 'ltr', value: who.join(', ') });
+      const subject = h('input', { name: 'subject', value: fill(L.subjectText, { n: inv.invoice_no }) });
+      const message = h('textarea', { name: 'message', rows: '4', value: bal > 0 ? fill(L.thanks, { a: money(bal, inv.currency) }) : L.thanksPaid });
+      const note = h('p', { class: 'pmsg' });
+      const send = h('button', { class: 'btn red small', type: 'submit', text: L.sendNow });
+      show(h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        const addresses = to.value.split(/[,;\s]+/).filter(Boolean);
+        if (!addresses.length || addresses.length > 5 || addresses.some(a => !/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(a))) return msg(note, L.badTo);
+        send.disabled = true; msg(note, L.sending, true);
+        try {
+          const blob = pdfFromPages(win, await pages);
+          const b64 = await new Promise((ok, bad) => {
+            const r = new win.FileReader();
+            r.onload = () => ok(String(r.result).split(',')[1]);
+            r.onerror = bad;
+            r.readAsDataURL(blob);
+          });
+          const { data: req, error } = await sb.rpc('portal_invoice_email', { p_invoice: inv.id, p_to: addresses,
+            p_subject: subject.value.trim(), p_message: message.value.trim(), p_pdf: b64 });
+          if (error) { send.disabled = false; return msg(note, L.failed); }
+          if (req == null) { send.disabled = false; return msg(note, L.noKey); }
+          let code = null;
+          for (let n = 0; n < 8 && code == null; n++) {
+            await new Promise(ok => win.setTimeout(ok, 1500));
+            const s = await sb.rpc('portal_invoice_email_status', { p_invoice: inv.id, p_request: req });
+            if (!s.error) code = s.data;
+          }
+          if (code == null) return msg(note, L.pending, true);
+          if (code < 200 || code > 299) { send.disabled = false; return msg(note, fill(L.refused, { c: code })); }
+          inv.sent_at = new Date().toISOString();
+          msg(note, fill(L.sent, { a: addresses.join(', ') }), true);
+        } catch (err) { send.disabled = false; msg(note, L.failed); }
+      } }, h('h3', { text: L.email }), field(L.to, to), field(L.subject, subject), field(L.message, message), send, note));
+    }
+
+    async function notifyAsk(inv, show) {
+      const who = await logins(inv);
+      if (!who.length) return show(h('p', { class: 'pmsg err', text: L.noLogins }));
+      const note = h('p', { class: 'pmsg' });
+      const yes = btn(L.yesNotify, async () => {
+        yes.disabled = true;
+        const { data: n, error } = await sb.rpc('portal_invoice_alert', { p_invoice: inv.id });
+        if (error) { yes.disabled = false; return msg(note, L.failed); }
+        if (!n) return msg(note, L.noLogins);
+        inv.notified_at = new Date().toISOString();
+        msg(note, fill(L.notified, { n }), true);
+      }, 'btn red small');
+      show(h('p', { class: 'lead', text: fill(L.notifyAsk, { a: who.join(', ') }) }),
+        h('div', { class: 'pcertbar' }, yes, btn(L.cancel, e => clear(e.currentTarget.closest('.pinvextra')))), note);
+    }
+
+    // the next number after the highest one used so far
+    const nextNo = () => String(data.invoices.reduce((a, x) => (/^\d+$/.test(x.invoice_no) ? Math.max(a, Number(x.invoice_no)) : a), 0) + 1);
+
+    function edit(source, copy) {
+      const inv = source || {};
+      const isNew = !source || copy;
+      const coPick = select('client_id', [['', L.none], ...data.clients.map(c => [c.id, nameOf(c.id)])], inv.client_id || filter.cid || '');
+      coPick.disabled = !isNew;
+      const no = h('input', { name: 'invoice_no', dir: 'ltr', value: isNew ? nextNo() : inv.invoice_no });
+      const prBox = h('div');
+      const drawProjects = () => {
+        const list = data.projects.filter(p => p.client_id === coPick.value);
+        clear(prBox).append(list.length ? field(L.project, select('project_id',
+          [['', L.none], ...list.map(p => [p.id, (lang === 'ar' && p.name_ar) || p.name])], inv.project_id || '')) : null);
+      };
+      coPick.addEventListener('change', drawProjects);
+      drawProjects();
+      const issued = h('input', { type: 'date', value: isNew ? today() : inv.issue_date || today() });
+      const due = h('input', { type: 'date', value: isNew ? '' : inv.due_date || '' });
+      const cur = select('currency', currencies.map(c => [c, curLabel(c)]), inv.currency || 'EGP');
+      const billTo = h('input', { maxlength: '200', value: inv.bill_to || '' });
+      const billEmail = h('input', { type: 'email', dir: 'ltr', maxlength: '200', value: inv.bill_email || '' });
+      const po = h('input', { dir: 'ltr', maxlength: '80', value: inv.po_number || '' });
+      const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: inv.note || '' });
+      const linesBox = h('div', { class: 'plines' });
+      const totalOut = h('b', { dir: 'ltr' });
+      const rows = [];
+      const read = () => rows.map(r => ({ name: r.name.value.trim(), detail: r.detail.value.trim(),
+        price: Number(String(r.price.value).replace(/,/g, '')) || 0, qty: Number(r.qty.value) || 0,
+        disc: Math.min(100, Math.max(0, Number(r.disc.value) || 0)) }));
+      const sum = () => invoiceRound(read().reduce((a, l) => a + lineTotal(l), 0));
+      const recalc = () => { totalOut.textContent = money(sum(), cur.value); };
+      const addRow = l => {
+        const r = {
+          name: h('input', { value: l.name || '', maxlength: '200' }),
+          detail: h('textarea', { rows: '2', maxlength: '1000', value: l.detail || '' }),
+          price: h('input', { inputmode: 'decimal', dir: 'ltr', value: l.price ? String(l.price) : '' }),
+          qty: h('input', { inputmode: 'decimal', dir: 'ltr', value: String(l.qty || 1) }),
+          disc: h('input', { inputmode: 'decimal', dir: 'ltr', value: l.disc ? String(l.disc) : '' })
+        };
+        const el = h('div', { class: 'pline' }, field(L.item, r.name), field(L.detail, r.detail),
+          h('div', { class: 'plinenums' }, field(L.price, r.price), field(L.qty, r.qty), field(L.disc, r.disc)),
+          h('button', { class: 'linkbtn danger', type: 'button', text: L.remove, onclick: () => {
+            if (rows.length < 2) return;
+            rows.splice(rows.indexOf(r), 1); el.remove(); recalc();
+          } }));
+        el.addEventListener('input', recalc);
+        rows.push(r);
+        linesBox.append(el);
+      };
+      (source ? invoiceLines(inv) : [{ qty: 1 }]).forEach(addRow);
+      cur.addEventListener('change', recalc);
+      recalc();
+      const note = h('p', { class: 'pmsg' });
+      const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { text: isNew ? L.newInv : `${L.edit} ${inv.invoice_no}` }), back()),
+        h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+          e.preventDefault();
+          const items = read().filter(l => l.name || l.price);
+          const amount = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
+          if (!coPick.value || !no.value.trim() || !items.length || !(amount > 0)) return msg(note, L.required);
+          const pick = prBox.querySelector('select');
+          const rec = { invoice_no: no.value.trim(), issue_date: issued.value || today(), due_date: due.value || null,
+            amount, currency: cur.value, items, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
+            bill_to: billTo.value.trim() || null, bill_email: billEmail.value.trim() || null, po_number: po.value.trim() || null,
+            note: noteBox.value.trim() || null, project_id: pick ? pick.value || null : (isNew ? null : inv.project_id || null) };
+          save.disabled = true;
+          const q = isNew ? sb.from('invoices').insert({ client_id: coPick.value, ...rec }) : sb.from('invoices').update(rec).eq('id', inv.id);
+          const { data: row, error } = await q.select('id').single();
+          save.disabled = false;
+          if (error || !row) return msg(note, error && error.code === '23505' ? L.taken : L.failed);
+          reloadTo(row.id);
+        } },
+          h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)), prBox,
+          h('div', { class: 'row2' }, field(L.issueDate, issued), field(L.dueDate, due)),
+          h('div', { class: 'row2' }, field(L.currency, cur), field(L.po, po)),
+          field(L.billTo, billTo), field(L.billEmail, billEmail),
+          h('h3', { text: L.items }), linesBox,
+          btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
+          h('p', { class: 'ptotal' }, `${L.total}: `, totalOut),
+          field(L.note, noteBox), save, note));
+    }
+
+    async function settings() {
+      const info = await invoiceInfo();
+      const company = h('textarea', { rows: '4', maxlength: '500', dir: 'ltr', value: info.company || 'Cairo, Egypt\nhttps://imengineering.net\ninfo@imengineering.net' });
+      const payment = h('textarea', { rows: '5', maxlength: '1000', dir: 'ltr', value: info.payment || '' });
+      const footer = h('input', { maxlength: '200', dir: 'ltr', value: info.footer || 'Thank you for your business.' });
+      const note = h('p', { class: 'pmsg' });
+      const save = h('button', { class: 'btn red small', type: 'submit', text: L.save });
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { text: L.settings }), back()),
+        h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+          e.preventDefault();
+          save.disabled = true;
+          const { error } = await sb.rpc('portal_set_invoice_info', { p_info: { company: company.value.trim(), payment: payment.value.trim(), footer: footer.value.trim() } });
+          save.disabled = false;
+          msg(note, error ? L.failed : L.saved, !error);
+        } }, h('p', { class: 'note', text: L.setLead }), field(L.company, company), field(L.payment, payment), field(L.footer, footer), save, note));
+    }
+
+    if (await load()) list();
+  }
+
+  return { tab, openCertificate, label: L.tab, viewLabel: L.view };
+}
