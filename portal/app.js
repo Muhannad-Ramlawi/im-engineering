@@ -2,9 +2,9 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=98';
-import { makeInvoices } from './invoices.js?v=98';
-import { makeDocuments } from './documents.js?v=98';
+import { STR } from './strings.js?v=99';
+import { makeInvoices } from './invoices.js?v=99';
+import { makeDocuments } from './documents.js?v=99';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -803,6 +803,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     try { win.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
     try { Object.keys(win.localStorage).filter(k => k.startsWith('im-portal-where:')).forEach(k => win.localStorage.removeItem(k)); } catch (e) { /* ignore */ }
     // notifications stay on for this device after signing out; only Settings turns them off
+    try { win.sessionStorage.removeItem(PUSH_ASKED); } catch (e) { /* ignore */ }
+    doc.querySelectorAll('.pask').forEach(n => n.remove());
     // sign out on this device only, so other phones and computers stay signed in
     await sb.auth.signOut({ scope: 'local' });
   }
@@ -849,6 +851,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // Notifications are on all the time unless the person turned them off in Settings on this device.
   // Each sign-in checks this device is still set to get them, for whoever is signed in now.
   const PUSH_OFF = 'im-portal-push-off';
+  const PUSH_ASKED = 'im-portal-push-asked';
   const pushOffHere = () => { try { return win.localStorage.getItem(PUSH_OFF) === '1'; } catch (e) { return false; } };
   const pushResume = async () => {
     try {
@@ -925,7 +928,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   };
 
   // a small card asking to turn on notifications on this device, until they are on or put off
-  const pushNudge = async slot => {
+  const pushNudge = async (slot, canKeepOff = false) => {
     try {
       if (pushSupported()) {
         if (win.Notification.permission === 'denied') return;
@@ -934,9 +937,33 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (sub && win.Notification.permission === 'granted') return;
       } else if (!(isIos() && !isStandalone())) return;
       const card = h('div', { class: 'pnudge pnoprint' },
-        h('b', { text: T.nudgeTitle }), h('p', { class: 'note', text: T.nudgeText }), pushControls(false, () => setTimeout(() => card.remove(), 2500)));
+        h('b', { text: T.nudgeTitle }), h('p', { class: 'note', text: T.nudgeText }), pushControls(false, () => setTimeout(() => card.remove(), 2500)),
+        canKeepOff && pushSupported() ? h('div', null, h('button', { class: 'linkbtn', type: 'button', text: T.pushKeepOff, onclick: () => {
+          try { win.localStorage.setItem(PUSH_OFF, '1'); } catch (e) { /* ignore */ }
+          card.remove();
+        } })) : null);
       clear(slot).append(card);
     } catch (e) { /* the Settings tab still has the switch */ }
+  };
+
+  // Client accounts are asked to allow notifications at each sign-in, until they allow them or turn them off.
+  // The browser only shows its own question after a tap, so this box carries the button.
+  const pushAsk = () => {
+    try {
+      if (!pushSupported() || pushOffHere() || win.Notification.permission !== 'default') return;
+      if (win.sessionStorage.getItem(PUSH_ASKED) || doc.querySelector('.pask')) return;
+      win.sessionStorage.setItem(PUSH_ASKED, '1');
+      let wrap = null;
+      const onKey = e => { if (e.key === 'Escape') close(); };
+      const close = () => { wrap.remove(); doc.removeEventListener('keydown', onKey); };
+      const allowed = () => { doc.querySelectorAll('.pnudge').forEach(n => n.remove()); win.setTimeout(close, 1500); };
+      wrap = h('div', { class: 'ptour pask pnoprint', onclick: e => { if (e.target === wrap) close(); } },
+        h('div', { class: 'ptourcard', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pasktitle' },
+          h('h2', { id: 'pasktitle', text: T.askTitle }), h('p', { text: T.askText }), pushControls(false, allowed),
+          h('div', { class: 'ptourbtns' }, h('button', { class: 'linkbtn', type: 'button', text: T.nudgeLater, onclick: close }))));
+      doc.addEventListener('keydown', onKey);
+      doc.body.append(wrap);
+    } catch (e) { /* the card on the page and Settings still offer it */ }
   };
 
   // only Settings offers Turn off; elsewhere the button only turns notifications on
@@ -1160,12 +1187,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   // --- welcome tour: a few short cards on someone's first sign-in on a device -----------
   const tourKey = me => `im-portal-tour:${me.email}`;
-  function showTour(me) {
+  function showTour(me, after = () => {}) {
     const steps = me.role === 'client' ? T.tourClient : isManager(me) ? [...T.tourTeam, ...T.tourAdmin] : T.tourTeam;
     const old = doc.querySelector('.ptour');
     if (old) old.remove();
     let i = 0;
-    const done = () => { try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ } wrap.remove(); doc.removeEventListener('keydown', onKey); };
+    const done = () => { try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ } wrap.remove(); doc.removeEventListener('keydown', onKey); after(); };
     const onKey = e => { if (e.key === 'Escape') done(); };
     const card = h('div', { class: 'ptourcard', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ptourtitle' });
     const wrap = h('div', { class: 'ptour pnoprint', onclick: e => { if (e.target === wrap) done(); } }, card);
@@ -1190,17 +1217,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     draw();
   }
   // the tour shows on someone's first sign-in only: remembered on this device and on their account
-  async function maybeTour(me) {
+  async function maybeTour(me, after = () => {}) {
     let seen = false;
     try { seen = !!win.localStorage.getItem(tourKey(me)); } catch (e) { seen = true; }
-    if (seen) return;
+    if (seen) return after();
     try {
       const r = await sb.from('portal_prefs').select('tour_seen').maybeSingle();
-      if (r.error || (r.data && r.data.tour_seen)) { try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ } return; }
-    } catch (e) { return; }
+      if (r.error || (r.data && r.data.tour_seen)) { try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ } return after(); }
+    } catch (e) { return after(); }
     try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ }
     sb.rpc('portal_tour_seen').then(() => {}, () => {});
-    win.setTimeout(() => showTour(me), 600);
+    win.setTimeout(() => showTour(me, after), 600);
   }
 
   // Admin only: how many people visit the public website (the site's own anonymous daily totals)
@@ -1260,14 +1287,20 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       box.disabled = false;
       if (error) { box.checked = !box.checked; return msg(note, T.setFail); }
       msg(note, box.checked ? T.allEmailOn : T.allEmailOff, true);
+      paint();
     });
     const steps = h('ol', { class: 'psteps', hidden: true }, T.emailSteps.map(t => h('li', { text: t })));
+    let keySaved = null; // null: could not be checked
+    const paint = () => {
+      state.textContent = keySaved === null ? T.emailUnknown : !keySaved ? T.emailNotReady : box.checked ? T.emailReady : T.emailReadyOff;
+      steps.hidden = keySaved !== false;
+    };
     Promise.all([sb.from('portal_config').select('email_alerts').maybeSingle(), sb.rpc('portal_email_ready')]).then(([c, ready]) => {
-      if (c && !c.error && c.data) { box.checked = c.data.email_alerts !== false; box.disabled = false; }
-      const ok = ready && !ready.error && ready.data === true;
-      state.textContent = ok ? T.emailReady : T.emailNotReady;
-      steps.hidden = ok;
-    }, () => {});
+      const known = c && !c.error && c.data;
+      if (known) { box.checked = c.data.email_alerts !== false; box.disabled = false; }
+      if (known && ready && !ready.error && typeof ready.data === 'boolean') keySaved = ready.data;
+      paint();
+    }, () => paint());
     return h('div', { class: 'psetblock' }, h('h3', { text: T.allEmailTitle }), h('p', { class: 'note', text: T.allEmailLead }),
       h('label', { class: 'pcheck' }, box, T.allEmailBox), note, state, steps);
   }
@@ -1337,7 +1370,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }
     clear(panel).append(section(T.tabSettings,
       me.role === 'admin' ? alertBlock() : null,
-      h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
+      me.role === 'client' ? h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
+        h('p', { class: 'note', text: T.setNotesClient.replace('{e}', me.email) })) : h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
         h('p', { class: 'note', text: T.setNotesLead }),
         h('label', { class: 'pswitchrow' }, h('span', { class: 'pswitchtext' }, h('b', { text: T.swEmail }), h('small', { dir: 'ltr', text: me.email })), (box.classList.add('pswitchbox'), box.setAttribute('role', 'switch'), box)),
         h('p', { class: 'note', text: T.setEmailHint }), emailNote),
@@ -4003,11 +4037,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
     const nudgeSlot = h('div');
     clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[nudgeSlot, picker, coverSlot, panel].filter(Boolean))), mnav);
-    pushNudge(nudgeSlot);
+    pushNudge(nudgeSlot, true);
     draw();
     openPending(openClientNote);
     openDocLink();
-    maybeTour(me); pushResume();
+    maybeTour(me, pushAsk); pushResume();
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
 

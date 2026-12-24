@@ -917,11 +917,17 @@ begin
   if me is null or not exists (select 1 from public.portal_access where email = me and active) then
     raise exception 'no access';
   end if;
+  -- client accounts always get email; only team accounts can turn it off
+  if not coalesce(p_on, true) and exists (select 1 from public.portal_access where email = me and role = 'client') then
+    raise exception 'client accounts keep email alerts on';
+  end if;
   insert into public.portal_prefs (email, email_alerts) values (me, coalesce(p_on, true))
   on conflict (email) do update set email_alerts = excluded.email_alerts, updated_at = now();
 end $$;
 revoke all on function public.portal_set_email_alerts(boolean) from public, anon;
 grant execute on function public.portal_set_email_alerts(boolean) to authenticated;
+update public.portal_prefs p set email_alerts = true, updated_at = now()
+  where not p.email_alerts and exists (select 1 from public.portal_access a where a.email = p.email and a.role = 'client');
 
 create or replace function public.portal_email(recipients text[], subject text, intro text, item text)
 returns void language plpgsql security definer set search_path = ''
@@ -976,8 +982,10 @@ begin
        || '<a href="https://imengineering.net/ar/portal/">بوابة IM Engineering</a></p>'
        || '<p style="color:#888;font-size:12px">You get this email because you have an account on the IM Engineering portal.</p></div>';
   foreach r in array recipients loop
-    -- people who turned email off in Settings still get the Notifications tab and phone alerts
-    continue when exists (select 1 from public.portal_prefs p where p.email = lower(r) and not p.email_alerts);
+    -- team members who turned email off in Settings still get the Notifications tab and phone alerts.
+    -- Client accounts cannot turn email off, so an old choice of theirs is not used.
+    continue when exists (select 1 from public.portal_prefs p where p.email = lower(r) and not p.email_alerts)
+      and not exists (select 1 from public.portal_access a where a.email = lower(r) and a.role = 'client');
     perform net.http_post(
       url := 'https://api.resend.com/emails',
       headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
