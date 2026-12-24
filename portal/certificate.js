@@ -217,21 +217,23 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
   const account = hasPay && (address || link) ? wrap(`InstaPay: ${address || link}`, 700, 23, 700) : [];
   const closing = wrap(info.footer || 'Thank you for your business.', W - 2 * M, 22, 700);
   const textHeight = 34 + payLines.length * 31 + account.length * 33;
-  const payHeight = hasPay ? 24 + Math.max(textHeight, qr ? 240 : 0) + 30 : 0;
+  const payHeight = hasPay ? 24 + Math.max(textHeight, qr ? 220 : 0) + 16 : 0;
   // in Arabic too when the invoice has Arabic on it
   const arabic = [inv.bill_to, inv.note, client && !inv.bill_to && client.name, info.footer, ...lines.flatMap(l => [l.name, l.detail])]
     .some(v => AR.test(String(v || '')));
   const taxLines = arabic ? [TAX_NOTE, TAX_NOTE_AR] : [TAX_NOTE];
   const bottom = payHeight + taxLines.length * 30 + 10 + closing.length * 32;
-  room(bottom + 14);
-  y = Math.max(y + 14, H - M - bottom);
+  // the foot may use part of the bottom margin
+  const floor = H - 50;
+  if (y + 14 + bottom > floor) newPage();
+  y = Math.max(y + 14, floor - bottom);
   if (hasPay) {
     rule(y, LINE, 2); y += 24;
     const payTop = y;
     text('PAYMENT INSTRUCTION', M, y, { size: 18, weight: 700, color: SOFT }); y += 34;
     payLines.forEach(s => { text(s, M, y, { size: 21 }); y += 31; });
     account.forEach(s => { text(s, M, y, { size: 23, weight: 700 }); y += 33; });
-    if (qr) g.drawImage(qr, W - M - 240, payTop, 240, 240 * qr.naturalHeight / qr.naturalWidth);
+    if (qr) g.drawImage(qr, W - M - 220, payTop, 220, 220 * qr.naturalHeight / qr.naturalWidth);
     y = payTop + payHeight - 24;
   }
   taxLines.forEach(s => { text(s, M, y, { size: 20, color: SOFT }); y += 30; });
