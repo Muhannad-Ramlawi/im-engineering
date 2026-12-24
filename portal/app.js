@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=103';
-import { makeInvoices } from './invoices.js?v=103';
-import { makeReceipts } from './receipts.js?v=103';
-import { makeDocuments } from './documents.js?v=103';
-import { makeBusiness } from './business.js?v=103';
-import { makeSigning } from './signing.js?v=103';
-import { ONE_OFF } from './emailpick.js?v=103';
+import { STR } from './strings.js?v=104';
+import { makeInvoices } from './invoices.js?v=104';
+import { makeReceipts } from './receipts.js?v=104';
+import { makeDocuments } from './documents.js?v=104';
+import { makeBusiness } from './business.js?v=104';
+import { makeSigning } from './signing.js?v=104';
+import { ONE_OFF } from './emailpick.js?v=104';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2590,6 +2590,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   const workHeads = (editable, hideFee) => [T.colWork, T.colStatus, T.colProgress, hideFee ? null : T.colFee, T.colSubmitted, T.colApproved, editable ? '' : null].filter(x => x !== null);
+  // a client's payments, each with its receipt
+  const clientPaymentRows = data => paymentRows(data, false).map((row, i) => {
+    const p = data.payments[i];
+    const inv = data.invoices.find(x => x.id === p.invoice_id);
+    row.append(h('td', { class: 'acts' }, inv && !inv.cancelled ? h('button', { class: 'linkbtn pnoprint', type: 'button', text: receipts().viewLabel,
+      onclick: () => receipts().view(p, inv, data.payments.filter(x => x.invoice_id === inv.id)) }) : null));
+    return row;
+  });
   const invHeads = editable => [T.colInvNo, T.colDesc, T.colIssued, T.colDue, T.colAmount, T.colPaid, T.colBalance, T.colStatus, editable ? '' : null].filter(x => x !== null);
   const payHeads = editable => [T.colDate, T.colInvNo, T.colAmount, T.colMethod, editable ? '' : null].filter(x => x !== null);
   const docHeads = [T.colTitle, T.colType, T.colAdded, T.colSize, ''];
@@ -3990,7 +3998,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let toReview = 0;
     let hasDm = false;
     try { const r = await sb.from('team_messages').select('id', { count: 'exact', head: true }); hasDm = !r.error && r.count > 0; } catch (e) { /* none */ }
-    const tabs = [['dash', T.tabDash], ['work', T.tabWorkPay], ['pay', T.tabPay], ['updates', T.tabUpdates],
+    const tabs = [['dash', T.tabDash], ['invoices', T.invTitle], ['work', T.tabWork], ['pay', T.tabPay], ['updates', T.tabUpdates],
       ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
       ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['support', T.tabSupport], ['settings', T.tabSettings]];
     let rfiWait = 0, voWait = 0, snWait = 0;
@@ -4010,7 +4018,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const clientLabel = (k, t) => (k === 'notes' && unread ? `${t} (${unread})` : counted(k, t));
     const drawBar = () => {
       clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, clientLabel(k, t), k === current, () => go(k))));
-      drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'work', 'chat', 'notes']);
+      drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'invoices', 'chat', 'notes']);
     };
     const openClientNote = n => (String(n.ref || '').startsWith('doc:') ? openRef(n.ref)
       : go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
@@ -4029,7 +4037,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
         sessionStorageSet('cp', '');
-        const k = searchSection(r.kind);
+        const k = r.kind === 'invoice' ? 'invoices' : searchSection(r.kind);
         if (r.project_id !== undefined && PROJ.cur && r.project_id !== PROJ.cur) { PROJ.cur = ''; data = scopeData(all, ''); }
         go(tabs.some(t => t[0] === k) ? k : 'dash');
       });
@@ -4044,11 +4052,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
             workDashboard(data.work), summary(data)),
           timelineSection(data, false, me.client_id, reloadClient)]
-        : current === 'work' ? [
+        : current === 'invoices' ? [
           h('div', { class: 'ptitlebar pnoprint' }, h('span'), statementBtn(() => statementView(panel, data, company, logoPath, draw))),
-          section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty)),
           section(T.invTitle, table(invHeads(false), invoiceRows(data, false, reloadClient), T.invEmpty)),
-          section(T.payTitle, table(payHeads(false), paymentRows(data, false), T.payEmpty))]
+          section(T.payTitle, table([...payHeads(false), ''], clientPaymentRows(data), T.payEmpty)),
+          documents().clientList()]
+        : current === 'work' ? [section(T.workTitle, table(workHeads(false), workRows(data, false), T.workEmpty))]
         : current === 'updates' ? [updatesSection(data, false, reloadClient, null, T.updatesEmptyClient)]
         : current === 'submittals' ? [submittalsSection(data, 'client', reloadClient, null, false)]
         : current === 'rfis' ? [rfiSection(data, 'client', reloadClient, me.client_id, false)]

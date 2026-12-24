@@ -1,11 +1,11 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=103';
-import { makeSend } from './send.js?v=103';
-import { makeEmailPick, ONE_OFF } from './emailpick.js?v=103';
-import { makeReceipts } from './receipts.js?v=103';
-import { makeSigning } from './signing.js?v=103';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=104';
+import { makeSend } from './send.js?v=104';
+import { makeEmailPick, ONE_OFF } from './emailpick.js?v=104';
+import { makeReceipts } from './receipts.js?v=104';
+import { makeSigning } from './signing.js?v=104';
 
 const STR = {
   en: {

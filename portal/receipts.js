@@ -1,8 +1,8 @@
 // The payment receipt: when the admin records a payment, the client can get an email with the receipt as a
 // PDF and a portal notification, showing what was paid and what is still due. It goes only for a payment
 // recorded just now, only if the tick on the form stays on, and only while receipts are on in Settings.
-import { pdfFromPages, invoiceRound, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=103';
-import { makeEmailPick } from './emailpick.js?v=103';
+import { pdfFromPages, invoiceRound, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=104';
+import { makeEmailPick } from './emailpick.js?v=104';
 
 const STR = {
   en: {
@@ -10,14 +10,16 @@ const STR = {
     old: 'Dated more than two weeks ago, so not ticked. Tick it to send a receipt anyway.',
     bad: 'Check the receipt email address.', sending: 'Payment saved. Sending the receipt...',
     emailed: 'Receipt emailed to {a}.', notified: 'Receipt notification sent.', pending: 'Receipt handed to the mail service, not confirmed yet.',
-    failed: 'The payment is saved, but the receipt was not sent.'
+    failed: 'The payment is saved, but the receipt was not sent.',
+    open: 'Receipt', close: 'Close', pdf: 'Download PDF', loading: 'Preparing the receipt...', noShow: 'This receipt did not load. Please try again.'
   },
   ar: {
     send: 'أرسل إيصالاً للعميل', to: 'بريد الإيصال', note: 'ويصله أيضًا إشعار في التطبيق.',
     old: 'تاريخ الدفعة قبل أكثر من أسبوعين، لذا لم يُحدد الخيار. حدده إن أردت إرسال الإيصال.',
     bad: 'راجع بريد الإيصال.', sending: 'تم حفظ الدفعة. جار إرسال الإيصال...',
     emailed: 'أُرسل الإيصال بالبريد إلى {a}.', notified: 'أُرسل إشعار الإيصال.', pending: 'سُلم الإيصال إلى خدمة البريد ولم يتأكد وصوله بعد.',
-    failed: 'تم حفظ الدفعة، لكن الإيصال لم يُرسل.'
+    failed: 'تم حفظ الدفعة، لكن الإيصال لم يُرسل.',
+    open: 'الإيصال', close: 'إغلاق', pdf: 'تنزيل PDF', loading: 'جار تجهيز الإيصال...', noShow: 'لم يُفتح الإيصال. حاول مرة أخرى.'
   }
 };
 const ADDRESS = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/;
@@ -145,7 +147,7 @@ export async function drawReceipt({ win, inv, payment, payments, client, info, l
 }
 
 export function makeReceipts(ctx) {
-  const { win, sb, h, field, msg, siteLogo } = ctx;
+  const { win, sb, h, clear, field, msg, siteLogo } = ctx;
   const L = STR[ctx.lang === 'ar' ? 'ar' : 'en'];
   const emails = makeEmailPick(ctx);
   const toBase64 = blob => new Promise((ok, bad) => {
@@ -235,5 +237,33 @@ export function makeReceipts(ctx) {
     }
     return { node, setInvoice, setDate, problem, after };
   }
-  return { control };
+  // one payment's receipt on screen, drawn from the records the signed-in person may read
+  function view(payment, inv, payments) {
+    const box = h('div', { class: 'pcert' }, h('p', { class: 'note', text: L.loading }));
+    const pages = (async () => {
+      const [cr, gr] = await Promise.all([
+        sb.from('clients').select('name, name_ar').eq('id', payment.client_id).maybeSingle(),
+        sb.from('portal_config').select('invoice_info').maybeSingle()]);
+      return drawReceipt({ win, inv, payment, payments, client: (cr && cr.data) || {},
+        info: (gr && gr.data && gr.data.invoice_info) || {}, logoSrc: siteLogo() });
+    })();
+    pages.then(list => clear(box).append(...list), () => clear(box).append(h('p', { class: 'pmsg err', text: L.noShow })));
+    const close = () => { wrap.remove(); win.document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    const save = h('button', { class: 'btn red small', type: 'button', text: L.pdf, onclick: async () => {
+      try {
+        const url = win.URL.createObjectURL(pdfFromPages(win, await pages));
+        const a = h('a', { href: url, download: `Receipt-${String(inv.invoice_no || '').replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`, hidden: true });
+        win.document.body.append(a); a.click(); a.remove();
+        win.setTimeout(() => win.URL.revokeObjectURL(url), 30000);
+      } catch (e) { win.alert(L.noShow); }
+    } });
+    const closeBtn = h('button', { class: 'btn line small', type: 'button', text: L.close, onclick: close });
+    const wrap = h('div', { class: 'pcertover', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target === wrap) close(); } },
+      h('div', { class: 'pcertbox' }, h('div', { class: 'pcertbar' }, save, closeBtn), box));
+    win.document.addEventListener('keydown', onKey);
+    win.document.body.append(wrap);
+    closeBtn.focus();
+  }
+  return { control, view, viewLabel: L.open };
 }
