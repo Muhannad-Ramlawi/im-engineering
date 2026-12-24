@@ -65,4 +65,4 @@ Free projects pause after 7 days without activity. The workflow
 
 ## Quotations, contracts and sending
 
-The last section of `setup.sql` adds the `billing_docs` and `doc_templates` tables (admin only; a client reads what was sent to their company) and `portal_send`, the one Send for invoices, quotations and contracts: a portal notification to the ticked logins and, when `resend_api_key` is in Vault, an email with the PDF. The wording of quotations and contracts is kept in `doc_templates`, edited in the portal, and is not in this repository.
+The last section of `setup.sql` adds the `billing_docs` and `doc_templates` tables (admin only; a client reads what was sent to their company) and `share_links` with `portal_shared_doc` (the no-sign-in page behind the email's View button, `portal/view.html`), and `portal_send`, the one Send for invoices, quotations and contracts: a portal notification to the ticked logins and, when `resend_api_key` is in Vault, an email with the PDF. The wording of quotations and contracts is kept in `doc_templates`, edited in the portal, and is not in this repository.

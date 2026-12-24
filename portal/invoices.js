@@ -1,8 +1,8 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=94';
-import { makeSend } from './send.js?v=94';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=95';
+import { makeSend } from './send.js?v=95';
 
 const STR = {
   en: {
@@ -331,6 +331,7 @@ export function makeInvoices(ctx) {
           inv.cancelled ? null : btn(sender.label, () => sendForm(inv, view.pages, show)),
           btn(inv.cancelled ? L.restore : L.cancelInv, () => setCancelled(!inv.cancelled)),
           btn(L.del, askDelete, 'linkbtn danger')]),
+        readOnly ? null : sender.linkControl('invoice', inv.id),
         note, extra,
         section(L.payments, table([L.date, L.amount, L.method, L.reference, ''], payRows, L.noPayments)),
         view.box);

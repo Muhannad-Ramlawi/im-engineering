@@ -3575,6 +3575,58 @@ drop policy if exists doc_templates_admin on public.doc_templates;
 create policy doc_templates_admin on public.doc_templates for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
 
+-- The email's "View" button opens one document without signing in. Each link carries a long random key,
+-- only the database knows which document it opens, and the admin can turn it off.
+create table if not exists public.share_links (
+  token      text primary key,
+  kind       text not null check (kind in ('invoice', 'quote', 'contract')),
+  doc_id     uuid not null,
+  created_at timestamptz not null default now(),
+  unique (kind, doc_id)
+);
+alter table public.share_links enable row level security;
+revoke all on public.share_links from anon, authenticated;
+grant select, delete on public.share_links to authenticated;
+drop policy if exists share_links_admin on public.share_links;
+create policy share_links_admin on public.share_links for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- what the holder of a link may read: only what is printed on that one document
+create or replace function public.portal_shared_doc(p_token text)
+returns jsonb language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  l public.share_links;
+  i public.invoices;
+  d public.billing_docs;
+begin
+  if coalesce(length(p_token), 0) <> 64 then return null; end if;
+  select * into l from public.share_links where token = p_token;
+  if not found then return null; end if;
+  if l.kind = 'invoice' then
+    select * into i from public.invoices where id = l.doc_id;
+    if not found then return null; end if;
+    return jsonb_build_object('kind', 'invoice',
+      'inv', jsonb_build_object('invoice_no', i.invoice_no, 'issue_date', i.issue_date, 'due_date', i.due_date, 'po_number', i.po_number,
+        'amount', i.amount, 'currency', i.currency, 'items', i.items, 'discount_kind', i.discount_kind, 'discount_value', i.discount_value,
+        'note', i.note, 'bill_to', i.bill_to, 'bill_email', i.bill_email, 'description', i.description, 'cancelled', i.cancelled),
+      'payments', (select coalesce(jsonb_agg(jsonb_build_object('paid_on', p.paid_on, 'amount', p.amount, 'method', p.method)), '[]'::jsonb)
+        from public.payments p where p.invoice_id = i.id),
+      'client', (select jsonb_build_object('name', c.name, 'name_ar', c.name_ar) from public.clients c where c.id = i.client_id),
+      'info', (select g.invoice_info from public.portal_config g where g.id),
+      'instapay', (select jsonb_build_object('instapay_link', g.instapay_link, 'instapay_address', g.instapay_address, 'instapay_qr', g.instapay_qr)
+        from public.portal_config g where g.id));
+  end if;
+  select * into d from public.billing_docs where id = l.doc_id and kind = l.kind;
+  if not found then return null; end if;
+  return jsonb_build_object('kind', d.kind,
+    'rec', jsonb_build_object('kind', d.kind, 'doc_no', d.doc_no, 'doc_date', d.doc_date, 'valid_until', d.valid_until, 'project', d.project,
+      'currency', d.currency, 'items', d.items, 'discount_kind', d.discount_kind, 'discount_value', d.discount_value, 'amount', d.amount,
+      'bill_to', d.bill_to, 'bill_email', d.bill_email, 'note', d.note, 'data', d.data));
+end $$;
+revoke all on function public.portal_shared_doc(text) from public;
+grant execute on function public.portal_shared_doc(text) to anon, authenticated;
+
 -- One send for an invoice, quotation or contract: a portal notification to the ticked logins and an email
 -- with the PDF to the ticked addresses. Works with automatic alert emails on or off.
 create or replace function public.portal_send(p_kind text, p_id uuid, p_email text[], p_notify text[],
@@ -3598,6 +3650,7 @@ declare
   html text;
   req bigint;
   said text;
+  key text;
 begin
   if not public.is_admin() then raise exception 'Only the admin can send'; end if;
   if p_kind = 'invoice' then
@@ -3670,10 +3723,14 @@ begin
       || '<tr><td colspan="2" align="right" style="padding:6px"><b>Total (' || public.html_text(d.currency) || ')</b></td><td align="right"><b>' || to_char(d.amount, 'FM999,999,999,990.00') || '</b></td></tr>'
       || case when paid > 0 then '<tr><td colspan="2" align="right" style="padding:6px">Paid</td><td align="right">-' || to_char(paid, 'FM999,999,999,990.00')
                    || '</td></tr><tr><td colspan="2" align="right" style="padding:6px"><b>Amount due</b></td><td align="right"><b>' || to_char(due, 'FM999,999,999,990.00') || '</b></td></tr>' else '' end;
-    -- the button needs a portal login, so it shows only when one of the addresses has one
-    link := case when tos && logins then '<p style="margin:24px 0"><a href="https://imengineering.net/portal/?doc=' || p_kind || '-' || p_id::text
+    -- one link per document; sending again keeps it, unless the admin turned it off
+    insert into public.share_links (token, kind, doc_id)
+      values (replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''), p_kind, p_id)
+      on conflict (kind, doc_id) do update set kind = excluded.kind
+      returning token into key;
+    link := '<p style="margin:24px 0"><a href="https://imengineering.net/portal/view.html#' || key
       || '" style="background:#D62027;color:#fff;padding:14px 22px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">View this '
-      || t_name || '</a></p>' else '' end;
+      || t_name || '</a></p>';
     html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
       || '<img src="https://imengineering.net/assets/logo-square.png" width="170" alt="IM Engineering" style="display:block;background:#fff">'
       || '<p style="text-align:right;color:#777;margin:12px 0 28px">' || to_char(d.day, 'Mon DD, YYYY') || '<br>' || t_name || ' #' || public.html_text(d.no) || '</p>'

@@ -1,7 +1,7 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=94';
-import { drawDocument, docTitle } from './docpdf.js?v=94';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=95';
+import { drawDocument, docTitle } from './docpdf.js?v=95';
 
 const STR = {
   en: {
@@ -179,7 +179,7 @@ export function makeDocuments(ctx, inv) {
           btn(L.duplicate, () => edit(rec, true)),
           contract ? null : btn(L.toContract, () => edit(rec, true, 'contract')),
           btn(L.del, askDelete, 'linkbtn danger')),
-        note, extra, view.box);
+        inv.sender.linkControl(rec.kind, rec.id), note, extra, view.box);
     }
 
     // the next number after the highest one used so far

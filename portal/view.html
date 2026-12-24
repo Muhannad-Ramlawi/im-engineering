@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>View document | IM Engineering</title>
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#D62027">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="stylesheet" href="../portal/portal.css?v=62">
+<style>
+  body{margin:0;background:#f1f2f5;color:#1f2024;font-family:Inter,"Segoe UI",Tahoma,Arial,sans-serif}
+  .vwrap{max-width:900px;margin:0 auto;padding:18px 14px 40px}
+  .vbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
+  .vbar img{width:180px;height:auto}
+  .vbar button{font:inherit;font-weight:700;background:#D62027;color:#fff;border:0;border-radius:999px;padding:12px 22px;cursor:pointer}
+  .vbar button[hidden]{display:none}
+  .vmsg{text-align:center;padding:40px 10px;color:#66686e}
+  #doc canvas{display:block;width:100%;height:auto;margin:0 0 16px;background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.12)}
+</style>
+</head>
+<body>
+<div class="vwrap">
+  <div class="vbar">
+    <a href="../"><img src="../assets/logo-light.png" alt="IM Engineering" width="600" height="127"></a>
+    <button type="button" id="pdf" hidden>Download PDF</button>
+  </div>
+  <main id="doc" aria-live="polite"><p class="vmsg">Loading...</p></main>
+  <noscript><p class="vmsg">Please turn on JavaScript to view this document.</p></noscript>
+</div>
+<script type="module" src="../portal/view.js?v=95"></script>
+</body>
+</html>

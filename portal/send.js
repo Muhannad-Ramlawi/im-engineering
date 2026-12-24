@@ -1,6 +1,6 @@
 // One Send button for invoices, quotations and contracts: an email with the PDF attached and a portal
 // notification that opens the same document. The admin picks who gets what; nothing goes before "Send now".
-import { pdfFromPages } from './certificate.js?v=94';
+import { pdfFromPages } from './certificate.js?v=95';
 
 const STR = {
   en: {
@@ -10,7 +10,8 @@ const STR = {
     noLogin: 'No portal login', emailed: 'Emailed to {a}.', notified: 'App notification sent to {a}.',
     refused: 'The mail service refused the email (code {c}).', pending: 'Email handed to the mail service, not confirmed yet.',
     failed: 'That did not work. Please try again.', nobody: 'There is no email address or portal login for this customer. Add an address below.',
-    lead: 'The email shows the details and has the PDF attached. Its "View" button and the notification open it in the portal, which needs a portal login.'
+    lead: 'The email shows the details and has the PDF attached. Its "View" button opens it without sign-in, so anyone who has the link can see this one document. The app notification opens it in the portal.',
+    linkOn: 'A "View" link is on: anyone who has it can see this document.', linkOff: 'Turn off the link', linkGone: 'The link is off. Sending again makes a new one.'
   },
   ar: {
     title: 'إرسال', who: 'المستلمون', email: 'بريد مع ملف PDF', app: 'إشعار في التطبيق', other: 'عنوان بريد آخر (اختياري)',
@@ -19,7 +20,8 @@ const STR = {
     noLogin: 'لا يوجد حساب دخول', emailed: 'أرسل بالبريد إلى {a}.', notified: 'أرسل إشعار التطبيق إلى {a}.',
     refused: 'رفضت خدمة البريد الرسالة (الرمز {c}).', pending: 'سلمت الرسالة إلى خدمة البريد ولم يتأكد وصولها بعد.',
     failed: 'لم ينجح ذلك. حاول مرة أخرى.', nobody: 'لا يوجد بريد أو حساب دخول لهذا العميل. أضف عنوانا بالأسفل.',
-    lead: 'تظهر التفاصيل في البريد ومعه ملف PDF. زر العرض والإشعار يفتحانه في البوابة، ويحتاج ذلك إلى حساب دخول.'
+    lead: 'تظهر التفاصيل في البريد ومعه ملف PDF. زر العرض يفتحه دون تسجيل دخول، ولذلك يراه كل من لديه الرابط. إشعار التطبيق يفتحه داخل البوابة.',
+    linkOn: 'رابط العرض مفعل: كل من لديه الرابط يرى هذا المستند.', linkOff: 'إيقاف الرابط', linkGone: 'تم إيقاف الرابط. الإرسال من جديد ينشئ رابطا آخر.'
   }
 };
 const ADDRESS = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/;
@@ -91,5 +93,21 @@ export function makeSend(ctx) {
     })().catch(() => clear(box).append(h('p', { class: 'pmsg err', text: L.failed })));
     return box;
   }
-  return { sendBox, label: L.title };
+  // shown on a document once it has a "View" link, so the admin can switch that link off
+  function linkControl(kind, id) {
+    const box = h('div', { class: 'pnoprint' });
+    (async () => {
+      const { data, error } = await sb.from('share_links').select('doc_id').eq('kind', kind).eq('doc_id', id);
+      if (error || !data || !data.length) return;
+      const off = h('button', { class: 'linkbtn danger', type: 'button', text: L.linkOff, onclick: async () => {
+        off.disabled = true;
+        const r = await sb.from('share_links').delete().eq('kind', kind).eq('doc_id', id);
+        if (r.error) { off.disabled = false; return win.alert(L.failed); }
+        clear(box).append(h('p', { class: 'note', text: L.linkGone }));
+      } });
+      clear(box).append(h('p', { class: 'note' }, L.linkOn, ' ', off));
+    })().catch(() => {});
+    return box;
+  }
+  return { sendBox, linkControl, label: L.title };
 }
