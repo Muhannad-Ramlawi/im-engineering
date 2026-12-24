@@ -3736,8 +3736,9 @@ begin
     link := '<p style="margin:24px 0"><a href="https://imengineering.net/portal/view.html#' || key
       || '" style="background:#D62027;color:#fff;padding:14px 22px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">View this '
       || t_name || '</a></p>';
-    -- InstaPay at the end of an invoice: the link, the address and the QR code as a picture inside the email
-    if p_kind = 'invoice' then
+    -- InstaPay at the end of an invoice with something still due: the link, the address and the QR code as a
+    -- picture inside the email, all read from Settings at the time of sending
+    if p_kind = 'invoice' and due > 0 then
       select * into cfg from public.portal_config g where g.id;
       pay_link := case when cfg.instapay_link ~* '^https://[^[:space:]"<>]+$' then cfg.instapay_link end;
       qr := regexp_match(coalesce(cfg.instapay_qr, ''), '^data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)$');

@@ -209,11 +209,11 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
     block(inv.note, M, W - 2 * M, { size: 21 });
     y += 20;
   }
-  // how to pay and the closing line sit at the bottom of the last page, on every invoice that isn't cancelled
+  // how to pay and the closing line sit at the bottom of the last page, while something is still due
   const address = (instapay && instapay.instapay_address) || '';
   const payUrl = (instapay && instapay.instapay_link) || '';
   const link = /^https:\/\//i.test(payUrl) ? payUrl : '';
-  const hasPay = !inv.cancelled && (info.payment || qr || address || link);
+  const hasPay = due > 0 && (info.payment || qr || address || link);
   const payLines = hasPay && info.payment ? wrap(info.payment, 700, 21, 400) : [];
   const account = hasPay && address ? wrap(`InstaPay: ${address}`, 700, 23, 700) : [];
   const linkLines = hasPay && link ? wrap(address ? link : `InstaPay: ${link}`, 700, 23, 700) : [];

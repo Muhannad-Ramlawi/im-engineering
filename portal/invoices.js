@@ -1,9 +1,9 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=96';
-import { makeSend } from './send.js?v=96';
-import { makeEmailPick } from './emailpick.js?v=96';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=97';
+import { makeSend } from './send.js?v=97';
+import { makeEmailPick } from './emailpick.js?v=97';
 
 const STR = {
   en: {
@@ -72,7 +72,7 @@ const STR = {
 
 export function makeInvoices(ctx) {
   const { win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill, safeName, loadingEl,
-    getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies, curLabel } = ctx;
+    getClients, siteLogo, invoiceState, sums, showSums, lang, currencies, curLabel } = ctx;
   const L = STR[lang] || STR.en;
   const fill = (s, o) => s.replace(/\{(\w)\}/g, (m, k) => (o[k] != null ? o[k] : m));
   const paidOn = (pays, inv) => invoiceRound(pays.filter(p => p.invoice_id === inv.id).reduce((a, p) => a + Number(p.amount || 0), 0));
@@ -87,8 +87,9 @@ export function makeInvoices(ctx) {
   }
 
   async function pagesFor(inv, pays, client) {
-    const [info, ip] = await Promise.all([invoiceInfo(), instapay()]);
-    return drawCertificate({ win, inv, payments: pays.filter(p => p.invoice_id === inv.id), client, info, instapay: ip, logoSrc: siteLogo() });
+    const { data } = await sb.from('portal_config').select('invoice_info, instapay_link, instapay_address, instapay_qr').maybeSingle();
+    const cfg = data || {};
+    return drawCertificate({ win, inv, payments: pays.filter(p => p.invoice_id === inv.id), client, info: cfg.invoice_info || {}, instapay: cfg, logoSrc: siteLogo() });
   }
   const fileName = inv => `Payment-Certificate-${safeName(inv.invoice_no)}.pdf`;
   function downloadBlob(blob, name) {

@@ -1,7 +1,7 @@
 // One Send button for invoices, quotations and contracts: an email with the PDF attached and a portal
 // notification that opens the same document. The admin picks who gets what; nothing goes before "Send now".
-import { pdfFromPages } from './certificate.js?v=96';
-import { makeEmailPick } from './emailpick.js?v=96';
+import { pdfFromPages } from './certificate.js?v=97';
+import { makeEmailPick } from './emailpick.js?v=97';
 
 const STR = {
   en: {
