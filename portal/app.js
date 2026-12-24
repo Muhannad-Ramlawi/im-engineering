@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=90';
+import { STR } from './strings.js?v=91';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1210,7 +1210,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('p', { class: 'note', text: data.since ? T.visSince.replace('{d}', fmtDate(data.since)) : T.visNone }),
         h('div', { class: 'pvisnums' }, tile(T.visToday, data.today), tile(T.visWeek, data.week), tile(T.visMonth, data.month), tile(T.visViews, data.views)),
         data.since ? h('div', { class: 'pviscols' },
-          h('div', null, h('h4', { text: T.visDays }), (data.days || []).map(d => h('div', { class: 'pstore' },
+          h('div', null, h('h4', { text: T.visDays }), (data.days || []).filter(d => d.day >= data.since).map(d => h('div', { class: 'pstore' },
             h('div', { class: 'pdline' }, h('span', { text: fmtDate(d.day) }), h('b', { dir: 'ltr', text: fmtNum(d.visitors) })),
             barLine((Number(d.visitors) || 0) / top * 100)))),
           h('div', null, h('h4', { text: T.visPages }), h('ul', { class: 'pvispages' }, (data.pages || []).map(p =>
