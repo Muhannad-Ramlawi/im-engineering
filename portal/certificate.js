@@ -9,6 +9,9 @@ const INK = '#1f2024';
 const SOFT = '#66686e';
 const LINE = '#dcdde0';
 const AR = /[\u0600-\u06FF]/;
+// printed on every certificate
+const TAX_NOTE = 'Prices exclude VAT and any applicable taxes.';
+const TAX_NOTE_AR = 'الأسعار لا تشمل ضريبة القيمة المضافة وأي ضرائب مطبقة.';
 
 export const invoiceRound = n => Math.round((Number(n) || 0) * 100) / 100;
 export const lineTotal = l => invoiceRound((Number(l.price) || 0) * (Number(l.qty) || 0) * (1 - (Number(l.disc) || 0) / 100));
@@ -215,7 +218,11 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
   const closing = wrap(info.footer || 'Thank you for your business.', W - 2 * M, 22, 700);
   const textHeight = 34 + payLines.length * 31 + account.length * 33;
   const payHeight = hasPay ? 24 + Math.max(textHeight, qr ? 240 : 0) + 30 : 0;
-  const bottom = payHeight + closing.length * 32;
+  // in Arabic too when the invoice has Arabic on it
+  const arabic = [inv.bill_to, inv.note, client && !inv.bill_to && client.name, info.footer, ...lines.flatMap(l => [l.name, l.detail])]
+    .some(v => AR.test(String(v || '')));
+  const taxLines = arabic ? [TAX_NOTE, TAX_NOTE_AR] : [TAX_NOTE];
+  const bottom = payHeight + taxLines.length * 30 + 10 + closing.length * 32;
   room(bottom + 14);
   y = Math.max(y + 14, H - M - bottom);
   if (hasPay) {
@@ -227,6 +234,8 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
     if (qr) g.drawImage(qr, W - M - 240, payTop, 240, 240 * qr.naturalHeight / qr.naturalWidth);
     y = payTop + payHeight - 24;
   }
+  taxLines.forEach(s => { text(s, M, y, { size: 20, color: SOFT }); y += 30; });
+  y += 10;
   closing.forEach(s => { text(s, M, y, { size: 22, weight: 700 }); y += 32; });
   return pages;
 }
