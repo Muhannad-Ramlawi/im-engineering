@@ -1,7 +1,7 @@
 // Quotations and contracts: one drawing for the screen, the PDF download and the email attachment.
 // The wording comes from a template kept in the database. A line starting "# " is a heading, "- " a point,
 // and [parties], [services], [payments] and [signatures] stand for those blocks.
-import { invoiceRound, invoiceLines, lineTotal, invoiceDiscount, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=97';
+import { invoiceRound, invoiceLines, lineTotal, invoiceDiscount, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=98';
 
 const W = 1240;
 const H = 1754;
@@ -33,13 +33,23 @@ const loadImg = (win, src) => new Promise(ok => {
   im.src = src;
 });
 
-// each service's share of the total (after any discount), split into the three payments
+// the payment stages of a document or template: named shares that add up to 100%
+export function stagesOf(d) {
+  const x = d || {};
+  if (Array.isArray(x.stages) && x.stages.length) return x.stages.map(s => ({ label: String(s.label || ''), pct: Number(s.pct) || 0 }));
+  const had = x.start_pct != null;
+  return [['Down payment', had ? x.start_pct : 50], ['On submission', had ? x.submit_pct : 45], ['Retention', had ? x.approve_pct : 5]]
+    .map(([label, pct]) => ({ label, pct: Number(pct) || 0 })).filter(s => s.pct > 0);
+}
+
+// each service's share of the total (after any discount), split into the payment stages
 export function paymentRows(rec) {
   const lines = invoiceLines(rec);
   const net = invoiceRound(lines.reduce((a, l) => a + lineTotal(l), 0));
   const total = Number(rec.amount) || 0;
   const d = rec.data || {};
-  const pcts = [Number(d.start_pct) || 0, Number(d.submit_pct) || 0, Number(d.approve_pct) || 0];
+  const stages = stagesOf(d);
+  const pcts = stages.map(s => s.pct);
   const split = value => {
     const parts = pcts.map(p => invoiceRound(value * p / 100));
     // any rounding difference goes on the last payment that has a share
@@ -53,7 +63,7 @@ export function paymentRows(rec) {
     left -= value;
     return { name: l.name, value, parts: split(value) };
   });
-  return { pcts, rows, total, totals: split(total) };
+  return { stages, pcts, rows, total, totals: split(total) };
 }
 
 export async function drawDocument({ win, rec, logoSrc }) {
@@ -117,13 +127,15 @@ export async function drawDocument({ win, rec, logoSrc }) {
   const grid = (cols, rows, { total = false, heights = [], bold = [] } = {}) => {
     const head = () => {
       if (!cols.some(c => c.head)) return;
-      g.fillStyle = INK; g.fillRect(M, y, W - 2 * M, 48);
+      const heads = cols.map(c => wrap(c.head || '', c.w - 28, 18, 700));
+      const tall = Math.max(...heads.map(l => l.length)) * 24 + 24;
+      g.fillStyle = INK; g.fillRect(M, y, W - 2 * M, tall);
       let x = M;
-      cols.forEach(c => {
-        text(c.head || '', c.right ? x + c.w - 14 : x + 14, y + 14, { size: 18, weight: 700, color: '#fff', align: c.right ? 'right' : 'left' });
+      cols.forEach((c, k) => {
+        heads[k].forEach((s, n) => text(s, c.right ? x + c.w - 14 : x + 14, y + 14 + n * 24, { size: 18, weight: 700, color: '#fff', align: c.right ? 'right' : 'left' }));
         x += c.w;
       });
-      y += 48;
+      y += tall;
       g.fillStyle = RED; g.fillRect(M, y, W - 2 * M, 3); y += 3;
     };
     room(140);
@@ -132,7 +144,8 @@ export async function drawDocument({ win, rec, logoSrc }) {
       const isTotal = total && i === rows.length - 1;
       const cells = cols.map((c, k) => wrap(row[k] || '', c.w - 28, 20, isTotal || bold.includes(k) ? 700 : 400));
       const height = Math.max(heights[i] || 0, Math.max(...cells.map(c => c.length)) * 28 + 20);
-      if (y + height > H - FOOT) { newPage(); head(); }
+      // a total never starts a page on its own
+      if (y + height + (total && i === rows.length - 2 ? 50 : 0) > H - FOOT) { newPage(); head(); }
       if (isTotal) { g.fillStyle = TINT; g.fillRect(M, y, W - 2 * M, height); }
       else if (i % 2 === 1) { g.fillStyle = PALE; g.fillRect(M, y, W - 2 * M, height); }
       let x = M;
@@ -178,13 +191,19 @@ export async function drawDocument({ win, rec, logoSrc }) {
 
   const payments = () => {
     const p = paymentRows(rec);
-    const labels = ['To start', 'On submittal', 'On approval'];
-    const used = [0, 1, 2].filter(i => p.pcts[i] > 0);
+    const used = p.stages.map((s, i) => i).filter(i => p.pcts[i] > 0);
     if (!used.length) return;
     const full = W - 2 * M;
     const cw = 210;
+    // one stage, or four and more, read better as a list of stages
+    if (used.length === 1 || used.length > 3) {
+      const list = used.map(i => [p.stages[i].label, `${p.pcts[i]}%`, num(p.totals[i])]);
+      list.push(['Total', '100%', num(p.total)]);
+      grid([{ w: full - 150 - 260, head: 'PAYMENT STAGE' }, { w: 150, head: 'SHARE', right: true }, { w: 260, head: `AMOUNT (${cur})`, right: true }], list, { total: true });
+      return;
+    }
     const cols = [{ w: full - cw * (used.length + 1), head: `SERVICE (${cur})` },
-      ...used.map(i => ({ w: cw, head: `${labels[i].toUpperCase()} ${p.pcts[i]}%`, right: true })), { w: cw, head: 'TOTAL', right: true }];
+      ...used.map(i => ({ w: cw, head: `${p.stages[i].label.toUpperCase()} ${p.pcts[i]}%`, right: true })), { w: cw, head: 'TOTAL', right: true }];
     const rows = p.rows.map(r => [r.name, ...used.map(i => num(r.parts[i])), num(r.value)]);
     if (p.rows.length > 1) rows.push(['All services', ...used.map(i => num(p.totals[i])), num(p.total)]);
     grid(cols, rows, { total: p.rows.length > 1 });
@@ -241,6 +260,7 @@ export async function drawDocument({ win, rec, logoSrc }) {
     no: rec.doc_no, date: day(rec.doc_date), valid_until: day(rec.valid_until), client, project: rec.project || BLANK,
     consultant: d.consultant || 'IM Engineering', total: `${cur} ${num(rec.amount)}`, currency: cur,
     address: d.client_address || BLANK, email: rec.bill_email || BLANK,
+    first_pct: String(stagesOf(d)[0] ? stagesOf(d)[0].pct : 0),
     start_pct: String(Number(d.start_pct) || 0), submit_pct: String(Number(d.submit_pct) || 0), approve_pct: String(Number(d.approve_pct) || 0),
     days: String(Number(d.days) || 0)
   };

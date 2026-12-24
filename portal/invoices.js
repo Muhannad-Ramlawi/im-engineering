@@ -1,9 +1,9 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=97';
-import { makeSend } from './send.js?v=97';
-import { makeEmailPick } from './emailpick.js?v=97';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=98';
+import { makeSend } from './send.js?v=98';
+import { makeEmailPick } from './emailpick.js?v=98';
 
 const STR = {
   en: {
@@ -136,7 +136,7 @@ export function makeInvoices(ctx) {
   }
 
   // line items, the price list picker and the discount on the whole document
-  function lineEditor({ source, cur, prices }) {
+  function lineEditor({ source, cur, prices, onChange }) {
     const inv = source || {};
     const linesBox = h('div', { class: 'plines' });
     const totalOut = h('b', { dir: 'ltr' });
@@ -155,6 +155,7 @@ export function makeInvoices(ctx) {
       subOut.hidden = !(off > 0);
       subOut.textContent = off > 0 ? `${L.subtotal}: ${money(s, cur.value)} · ${L.discountLine}: -${money(off, cur.value)}` : '';
       totalOut.textContent = money(invoiceRound(s - off), cur.value);
+      if (onChange) onChange(invoiceRound(s - off), cur.value);
     };
     discValue.addEventListener('input', recalc);
     discKind.addEventListener('change', recalc);

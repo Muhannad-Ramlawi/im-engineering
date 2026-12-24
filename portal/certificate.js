@@ -26,7 +26,8 @@ export function invoiceDiscount(kind, value, subtotal) {
 export function invoiceLines(inv) {
   const items = Array.isArray(inv.items) ? inv.items : [];
   const total = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
-  if (items.length && Math.abs(total - invoiceDiscount(inv.discount_kind, inv.discount_value, total) - Number(inv.amount)) < 0.01) return items;
+  // a service template has lines and no saved total
+  if (items.length && (inv.amount == null || Math.abs(total - invoiceDiscount(inv.discount_kind, inv.discount_value, total) - Number(inv.amount)) < 0.01)) return items;
   return [{ name: inv.description || `Payment certificate ${inv.invoice_no}`, detail: '', price: Number(inv.amount), qty: 1, disc: 0 }];
 }
 

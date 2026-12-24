@@ -3850,3 +3850,5 @@ grant select, insert, update, delete on public.quote_templates to authenticated;
 drop policy if exists quote_templates_admin on public.quote_templates;
 create policy quote_templates_admin on public.quote_templates for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
+-- payment stages of a service template: [{"label": "Down payment", "pct": 50}, ...], adding up to 100
+alter table public.quote_templates add column if not exists stages jsonb not null default '[]'::jsonb;

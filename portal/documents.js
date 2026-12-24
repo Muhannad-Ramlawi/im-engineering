@@ -1,8 +1,8 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=97';
-import { drawDocument, docTitle } from './docpdf.js?v=97';
-import { makeEmailPick } from './emailpick.js?v=97';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=98';
+import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=98';
+import { makeEmailPick } from './emailpick.js?v=98';
 
 const STR = {
   en: {
@@ -11,10 +11,11 @@ const STR = {
     open: 'Open', empty: 'Nothing here yet.', pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', toContract: 'Make a contract from it',
     del: 'Delete', delAsk: 'Delete this for good?', yesDel: 'Yes, delete', no: 'No', save: 'Save', saved: 'Saved', none: 'None',
     failed: 'That did not work. Please try again.', taken: 'That number is already used.',
-    required: 'Fill in the customer, the number and at least one service with an amount.', pcts: 'The three payments must add up to 100%.',
+    required: 'Fill in the customer, the number and at least one service with an amount.', pcts: 'Give each payment stage a name and a percentage; together they must make 100%.',
+    terms: 'Payment terms', stage: 'Stage name', share: '%', addStage: 'Add a stage', drop: 'Remove', sum: 'Total of the stages', monthly: 'Monthly, paid at the start of each month',
     validUntil: 'Valid until', project: 'Title or project (printed under the heading)', currency: 'Currency', pickProject: 'Fill from one of their projects', filled: 'Filled from this client\u2019s portal record. Change anything before you save; an empty field prints as a blank line.', billTo: 'Client name on the document (leave empty to use the customer name)',
     billEmail: 'Client email (optional)', address: 'Client address (optional)', repName: 'Client representative (optional)', repTitle: 'Their title (optional)',
-    start: '% to start', submit: '% on submittal', approve: '% on approval', days: 'Working days to submit',
+    days: 'Working days to submit',
     body: 'Scope and terms (change anything for this document)', bodyHint: '"# " starts a heading, "- " a point. [parties], [services], [payments] and [signatures] place those blocks. National ID and signature boxes stay blank.',
     note: 'Notes (printed at the end)', tplLead: 'New documents start from this wording. Saved ones keep theirs.',
     quoteTpl: 'Quotation wording', contractTpl: 'Contract wording', consultant: 'Consultant line on contracts',
@@ -29,10 +30,11 @@ const STR = {
     open: 'فتح', empty: 'لا يوجد شيء بعد.', pdf: 'تنزيل PDF', edit: 'تعديل', duplicate: 'نسخ', toContract: 'إنشاء عقد منه',
     del: 'حذف', delAsk: 'حذف نهائيا؟', yesDel: 'نعم، احذف', no: 'لا', save: 'حفظ', saved: 'تم الحفظ', none: 'لا يوجد',
     failed: 'لم ينجح ذلك. حاول مرة أخرى.', taken: 'هذا الرقم مستخدم بالفعل.',
-    required: 'أدخل العميل والرقم وخدمة واحدة على الأقل بقيمة.', pcts: 'يجب أن يكون مجموع الدفعات الثلاث 100%.',
+    required: 'أدخل العميل والرقم وخدمة واحدة على الأقل بقيمة.', pcts: 'أدخل اسما ونسبة لكل دفعة، ويجب أن يكون المجموع 100%.',
+    terms: 'شروط الدفع', stage: 'اسم الدفعة', share: '%', addStage: 'إضافة دفعة', drop: 'حذف', sum: 'مجموع الدفعات',
     validUntil: 'ساري حتى', project: 'العنوان أو المشروع (يظهر تحت العنوان الرئيسي)', currency: 'العملة', pickProject: 'اختر من مشروعات العميل', filled: 'مملوءة من بيانات العميل في البوابة. عدل ما تريد قبل الحفظ، والخانة الفارغة تطبع سطرا فارغا.', billTo: 'اسم العميل في المستند (اتركه فارغا لاستخدام اسم العميل)',
     billEmail: 'بريد العميل (اختياري)', address: 'عنوان العميل (اختياري)', repName: 'ممثل العميل (اختياري)', repTitle: 'صفته (اختياري)',
-    start: '% للبدء', submit: '% عند التسليم', approve: '% عند الاعتماد', days: 'أيام العمل للتسليم',
+    days: 'أيام العمل للتسليم',
     body: 'نطاق العمل والشروط (عدل ما تريد لهذا المستند)', bodyHint: '"# " تبدأ عنوانا و"- " تبدأ نقطة. [parties] و[services] و[payments] و[signatures] تضع هذه الأجزاء. خانات الرقم القومي والتوقيع تبقى فارغة.',
     note: 'ملاحظات (تظهر في النهاية)', tplLead: 'تبدأ المستندات الجديدة من هذه الصياغة، والمحفوظة تحتفظ بصياغتها.',
     quoteTpl: 'صياغة عرض السعر', contractTpl: 'صياغة العقد', consultant: 'سطر الاستشاري في العقود',
@@ -52,6 +54,50 @@ export function makeDocuments(ctx, inv) {
   const fill = (s, o) => s.replace(/\{(\w)\}/g, (m, k) => (o[k] != null ? o[k] : m));
   const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
   const later = (date, days) => { const t = new Date(`${date}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + days); return t.toISOString().slice(0, 10); };
+
+  // the payment stages of one document or template, with the amount of each
+  function stageEditor(initial) {
+    const box = h('div');
+    const sumOut = h('p', { class: 'ptotal' });
+    let rows = [];
+    let total = 0;
+    let curNow = 'EGP';
+    const n = x => Number(String(x).replace(/,/g, '')) || 0;
+    const draw = () => {
+      rows.forEach(r => { r.out.textContent = total > 0 ? money(invoiceRound(total * n(r.pct.value) / 100), curNow) : ''; });
+      const sum = invoiceRound(rows.reduce((a, r) => a + n(r.pct.value), 0));
+      sumOut.textContent = `${L.sum}: ${sum}%`;
+      sumOut.className = sum === 100 ? 'ptotal' : 'ptotal pmsg err';
+    };
+    const add = s => {
+      const r = { label: h('input', { maxlength: '60', value: s.label || '' }),
+        pct: h('input', { inputmode: 'decimal', dir: 'ltr', value: s.pct ? String(s.pct) : '' }), out: h('b', { dir: 'ltr' }) };
+      const el = h('div', { class: 'pstage' }, field(L.stage, r.label), field(L.share, r.pct), r.out,
+        h('button', { class: 'linkbtn danger', type: 'button', text: L.drop, onclick: () => {
+          if (rows.length < 2) return;
+          rows.splice(rows.indexOf(r), 1); el.remove(); draw();
+        } }));
+      r.pct.addEventListener('input', draw);
+      rows.push(r);
+      box.append(el);
+    };
+    const set = list => { rows = []; clear(box); list.forEach(add); draw(); };
+    set(initial);
+    return {
+      nodes: h('div', null, h('h3', { text: L.terms }), box,
+        btn(`+ ${L.addStage}`, () => { if (rows.length < 8) { add({}); draw(); } }), sumOut),
+      set,
+      setTotal: (amount, currency) => { total = amount; curNow = currency; draw(); },
+      // null when a stage is unnamed or empty, or the shares do not make 100
+      values: () => {
+        const list = rows.map(r => ({ label: r.label.value.trim(), pct: n(r.pct.value) }));
+        const ok = list.every(x => x.label && x.pct > 0) && invoiceRound(list.reduce((a, x) => a + x.pct, 0)) === 100;
+        return ok ? list : null;
+      }
+    };
+  }
+  // the older three figures, kept for wording that names them
+  const pctsOf = st => ({ start_pct: st[0].pct, submit_pct: st[1] ? st[1].pct : 0, approve_pct: st.length > 2 ? st[st.length - 1].pct : 0 });
 
   function preview(rec) {
     const box = h('div', { class: 'pcert' }, h('p', { class: 'note', text: L.loading }));
@@ -213,11 +259,11 @@ export function makeDocuments(ctx, inv) {
       const address = h('input', { maxlength: '300', value: d.client_address || '' });
       const repName = h('input', { maxlength: '120', value: d.rep_name || '' });
       const repTitle = h('input', { maxlength: '120', value: d.rep_title || '' });
-      const pct = (v, def) => h('input', { inputmode: 'decimal', dir: 'ltr', value: String(v != null ? v : def) });
-      const start = pct(d.start_pct, 50), submit = pct(d.submit_pct, 45), approve = pct(d.approve_pct, 5), days = pct(d.days, 15);
+      const terms = stageEditor(stagesOf(d));
+      const days = h('input', { inputmode: 'decimal', dir: 'ltr', value: String(d.days != null ? d.days : 15) });
       const body = h('textarea', { rows: '18', maxlength: '20000', value: source && rec.kind === k && d.body ? d.body : data.tpl[k] || '' });
       const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: rec.note || '' });
-      const editor = inv.lineEditor({ source: source ? rec : null, cur, prices: data.prices });
+      const editor = inv.lineEditor({ source: source ? rec : null, cur, prices: data.prices, onChange: terms.setTotal });
       const prBox = h('div');
       const drawProjects = () => {
         const mine = projectsOf(coPick.value);
@@ -253,8 +299,7 @@ export function makeDocuments(ctx, inv) {
           editor.set(x.items, x.discount_kind, x.discount_value);
           body.value = chosen ? x.body : data.tpl[k] || '';
           noteBox.value = x.note || '';
-          start.value = String(Number(chosen ? x.start_pct : 50)); submit.value = String(Number(chosen ? x.submit_pct : 45));
-          approve.value = String(Number(chosen ? x.approve_pct : 5));
+          terms.set(stagesOf(x));
         });
         svcField = field(L.svcPick, svc);
       }
@@ -267,7 +312,8 @@ export function makeDocuments(ctx, inv) {
           const { items, amount, discount_kind, discount_value } = editor.values();
           if (!coPick.value || !no.value.trim() || !items.length || !(amount > 0)) return msg(note, L.required);
           const n = x => Number(String(x.value).replace(/,/g, '')) || 0;
-          if (invoiceRound(n(start) + n(submit) + n(approve)) !== 100) return msg(note, L.pcts);
+          const stages = terms.values();
+          if (!stages) return msg(note, L.pcts);
           const c = client(coPick.value) || {};
           const who = consultant();
           const row = { kind: k, doc_no: no.value.trim(), doc_date: date.value || today(), valid_until: isContract ? null : valid.value || null,
@@ -275,7 +321,7 @@ export function makeDocuments(ctx, inv) {
             bill_to: billTo.value.trim() || c.name || c.name_ar || null, bill_email: email.value() || null,
             note: noteBox.value.trim() || null,
             data: { client_address: address.value.trim(), rep_name: repName.value.trim(), rep_title: repTitle.value.trim(),
-              start_pct: n(start), submit_pct: n(submit), approve_pct: n(approve), days: n(days), body: body.value,
+              stages, ...pctsOf(stages), days: n(days), body: body.value,
               consultant: who, company: data.info.company || 'info@imengineering.net · imengineering.net',
               signer: who.split(',')[0], signer_title: isContract ? 'CEO, trading as IM Engineering' : 'CEO' } };
           save.disabled = true;
@@ -294,8 +340,7 @@ export function makeDocuments(ctx, inv) {
           field(L.currency, cur), email.node,
           field(L.billTo, billTo), field(L.address, address),
           h('div', { class: 'row2' }, field(L.repName, repName), field(L.repTitle, repTitle)),
-          editor.nodes,
-          h('div', { class: 'row2' }, field(L.start, start), field(L.submit, submit)), field(L.approve, approve),
+          editor.nodes, terms.nodes,
           field(L.body, body, L.bodyHint), field(L.note, noteBox), save, note));
     }
 
@@ -325,11 +370,10 @@ export function makeDocuments(ctx, inv) {
       const name = h('input', { maxlength: '200', value: x.name || '' });
       const group = h('input', { maxlength: '80', value: x.section || '' });
       const cur = select('currency', currencies.map(c => [c, curLabel(c)]), x.currency || 'EGP');
-      const pct = (v, def) => h('input', { inputmode: 'decimal', dir: 'ltr', value: String(v != null ? Number(v) : def) });
-      const start = pct(x.start_pct, 50), submit = pct(x.submit_pct, 45), approve = pct(x.approve_pct, 5);
+      const terms = stageEditor(stagesOf(x));
       const body = h('textarea', { rows: '18', maxlength: '20000', value: x.body || data.tpl.quote || '' });
       const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: x.note || '' });
-      const editor = inv.lineEditor({ source: source ? x : null, cur, prices: data.prices });
+      const editor = inv.lineEditor({ source: source ? x : null, cur, prices: data.prices, onChange: terms.setTotal });
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
       clear(panel).append(
@@ -338,10 +382,10 @@ export function makeDocuments(ctx, inv) {
           e.preventDefault();
           const { items, discount_kind, discount_value } = editor.values();
           if (!name.value.trim() || !items.length) return msg(note, L.svcRequired);
-          const n = f => Number(String(f.value).replace(/,/g, '')) || 0;
-          if (invoiceRound(n(start) + n(submit) + n(approve)) !== 100) return msg(note, L.pcts);
+          const stages = terms.values();
+          if (!stages) return msg(note, L.pcts);
           const row = { name: name.value.trim(), section: group.value.trim() || null, currency: cur.value, items, discount_kind, discount_value,
-            body: body.value, note: noteBox.value.trim() || null, start_pct: n(start), submit_pct: n(submit), approve_pct: n(approve) };
+            body: body.value, note: noteBox.value.trim() || null, stages, ...pctsOf(stages) };
           save.disabled = true;
           const { error } = x.id ? await sb.from('quote_templates').update(row).eq('id', x.id)
             : await sb.from('quote_templates').insert({ ...row, sort: data.services.reduce((a, s) => Math.max(a, s.sort || 0), 0) + 1 });
@@ -350,8 +394,7 @@ export function makeDocuments(ctx, inv) {
           if (await load()) services();
         } },
           h('div', { class: 'row2' }, field(L.svcName, name), field(L.svcGroup, group)),
-          field(L.currency, cur), editor.nodes,
-          h('div', { class: 'row2' }, field(L.start, start), field(L.submit, submit)), field(L.approve, approve),
+          field(L.currency, cur), editor.nodes, terms.nodes,
           field(L.body, body, L.bodyHint), field(L.note, noteBox), save, note));
     }
 

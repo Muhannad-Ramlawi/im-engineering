@@ -891,3 +891,8 @@ html.psigned button.linkbtn{background:none}
 .psendlist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:8px 0;border-bottom:1px solid rgba(127,127,127,.25)}
 .psendlist b{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
 .psendlist label.pcheck{margin:0;flex-direction:row}
+.pstage{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:0 0 10px}
+.pstage label{flex:1 1 180px;margin:0}
+.pstage label:nth-of-type(2){flex:0 0 90px}
+.pstage b{min-width:110px;padding-bottom:12px}
+.pstage .linkbtn{padding-bottom:12px}
