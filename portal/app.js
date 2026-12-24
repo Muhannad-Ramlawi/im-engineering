@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=108';
-import { makeInvoices } from './invoices.js?v=108';
-import { makeReceipts } from './receipts.js?v=108';
-import { makeDocuments } from './documents.js?v=108';
-import { makeBusiness } from './business.js?v=108';
-import { makeSigning } from './signing.js?v=108';
-import { ONE_OFF } from './emailpick.js?v=108';
+import { STR } from './strings.js?v=109';
+import { makeInvoices } from './invoices.js?v=109';
+import { makeReceipts } from './receipts.js?v=109';
+import { makeDocuments } from './documents.js?v=109';
+import { makeBusiness } from './business.js?v=109';
+import { makeSigning } from './signing.js?v=109';
+import { ONE_OFF } from './emailpick.js?v=109';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -622,10 +622,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const wrap = h('span', { class: 'pphonefield' }, sel, num);
     Object.defineProperty(wrap, 'value', {
       get() {
-        const typed = num.value.trim();
+        // digits typed on an Arabic keyboard count the same as 0-9
+        const typed = num.value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) % 16)).trim();
         // a full number typed with its own + or 00 wins over the list
         if (!sel.value || /^(\+|00)/.test(typed)) return typed.replace(/[^0-9+]/g, '').replace(/^00/, '+');
-        const n = typed.replace(/[^0-9]/g, '').replace(/^0+/, '');
+        let n = typed.replace(/[^0-9]/g, '').replace(/^0+/, '');
+        // the country code typed again without the + (20 100 ...) would never match the sender
+        const cc = sel.value.slice(1);
+        if (n.length >= 11 && n.startsWith(cc) && n.length - cc.length >= 8) n = n.slice(cc.length).replace(/^0+/, '');
         return n ? sel.value + n : '';
       },
       set(v) { put(v); } });
