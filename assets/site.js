@@ -149,3 +149,24 @@
     }
   });
 })();
+
+// Visit count for the portal's admin dashboard: one daily total per page. Nothing about the visitor is sent,
+// only the page's address and whether this browser was already counted today.
+(function () {
+  if (!/^(www\.)?imengineering\.net$/.test(location.hostname) || navigator.webdriver) return;
+  var path = location.pathname.replace(/\/index\.html$/, '/');
+  if (/\/portal(\/|$)/.test(path)) return;
+  var first = true;
+  try {
+    var day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    first = localStorage.getItem('im-visit-day') !== day;
+    localStorage.setItem('im-visit-day', day);
+  } catch (e) { /* storage off */ }
+  try {
+    fetch('https://jazfkxzepvhjmrovdzub.supabase.co/rest/v1/rpc/count_visit', {
+      method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', 'apikey': 'sb_publishable_2865cAw9zo5EJ4PVx6g7tQ_3pcEWQnA' },
+      body: JSON.stringify({ p_path: path, p_new: first })
+    }).catch(function () {});
+  } catch (e) { /* never gets in the page's way */ }
+})();

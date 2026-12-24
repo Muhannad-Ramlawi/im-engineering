@@ -3286,3 +3286,59 @@ on conflict (email) do update set tour_seen = true;
 insert into public.portal_access (email, full_name, role)
 values ('muhannad.ramlawi@imengineering.net', 'Muhannad El Ramlawi', 'admin')
 on conflict (email) do nothing;
+
+
+-- 4h. Website visit counts ---------------------------------------------------------
+-- The public website (not the portal) adds to a daily total per page. Nothing about the visitor
+-- is stored: no name, IP address, cookie or identifier. Only the admin can read the totals.
+create table if not exists public.site_visits (
+  day      date not null,
+  path     text not null check (length(path) <= 120),
+  views    bigint not null default 0,
+  visitors bigint not null default 0,
+  primary key (day, path)
+);
+alter table public.site_visits enable row level security;
+revoke all on public.site_visits from anon, authenticated;
+
+-- p_new is true for a browser's first page of the day. Days are Cairo days.
+-- Limits (200 pages and 50,000 views a day) keep a script from filling the database.
+create or replace function public.count_visit(p_path text, p_new boolean)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare
+  d date := (now() at time zone 'Africa/Cairo')::date;
+begin
+  if p_path is null or p_path !~ '^/(ar/)?([a-z0-9-]{1,80}(\.html)?)?$' then return; end if;
+  if (select coalesce(sum(views), 0) from public.site_visits where day = d) >= 50000 then return; end if;
+  if not exists (select 1 from public.site_visits where day = d and path = p_path)
+     and (select count(*) from public.site_visits where day = d) >= 200 then return; end if;
+  insert into public.site_visits as v (day, path, views, visitors)
+  values (d, p_path, 1, case when p_new is true then 1 else 0 end)
+  on conflict (day, path) do update
+    set views = v.views + 1, visitors = v.visitors + excluded.visitors;
+end $$;
+revoke all on function public.count_visit(text, boolean) from public;
+grant execute on function public.count_visit(text, boolean) to anon, authenticated;
+
+-- The admin's dashboard card: today, the last 7 and 30 days, each recent day and the top pages.
+create or replace function public.site_visit_stats()
+returns jsonb language sql stable security definer set search_path = ''
+as $$
+  with t as (select (now() at time zone 'Africa/Cairo')::date as today),
+  m as (select v.* from public.site_visits v, t where v.day > t.today - 30)
+  select case when public.is_admin() then jsonb_build_object(
+    'since',  (select min(day) from public.site_visits),
+    'today',  (select coalesce(sum(m.visitors), 0) from m, t where m.day = t.today),
+    'week',   (select coalesce(sum(m.visitors), 0) from m, t where m.day > t.today - 7),
+    'month',  (select coalesce(sum(visitors), 0) from m),
+    'views',  (select coalesce(sum(views), 0) from m),
+    'days',   (select jsonb_agg(jsonb_build_object('day', g.d::date, 'visitors', coalesce(x.v, 0), 'views', coalesce(x.w, 0)) order by g.d desc)
+               from t cross join lateral generate_series(t.today - 6, t.today, interval '1 day') as g(d)
+               left join (select day, sum(visitors) as v, sum(views) as w from m group by day) x on x.day = g.d::date),
+    'pages',  (select coalesce(jsonb_agg(jsonb_build_object('path', p.path, 'views', p.n) order by p.n desc, p.path), '[]'::jsonb)
+               from (select path, sum(views) as n from m group by path order by 2 desc, path limit 5) p)
+  ) end
+$$;
+revoke all on function public.site_visit_stats() from public, anon;
+grant execute on function public.site_visit_stats() to authenticated;

@@ -2,7 +2,7 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=89';
+import { STR } from './strings.js?v=90';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -1196,6 +1196,28 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     try { win.localStorage.setItem(tourKey(me), '1'); } catch (e) { /* ignore */ }
     sb.rpc('portal_tour_seen').then(() => {}, () => {});
     win.setTimeout(() => showTour(me), 600);
+  }
+
+  // Admin only: how many people visit the public website (the site's own anonymous daily totals)
+  function visitsBlock() {
+    const wrap = h('div', { class: 'pstorecard pvisits pnoprint', hidden: true });
+    sb.rpc('site_visit_stats').then(({ data, error }) => {
+      if (error || !data) return;
+      const top = Math.max(1, ...(data.days || []).map(d => Number(d.visitors) || 0));
+      const pageName = p => (p === '/' ? T.visHome : p === '/ar/' ? T.visHomeAr : p);
+      const tile = (k, v) => h('div', null, h('span', { text: k }), h('b', { dir: 'ltr', text: fmtNum(v) }));
+      clear(wrap).append(h('h3', { text: T.visTitle }),
+        h('p', { class: 'note', text: data.since ? T.visSince.replace('{d}', fmtDate(data.since)) : T.visNone }),
+        h('div', { class: 'pvisnums' }, tile(T.visToday, data.today), tile(T.visWeek, data.week), tile(T.visMonth, data.month), tile(T.visViews, data.views)),
+        data.since ? h('div', { class: 'pviscols' },
+          h('div', null, h('h4', { text: T.visDays }), (data.days || []).map(d => h('div', { class: 'pstore' },
+            h('div', { class: 'pdline' }, h('span', { text: fmtDate(d.day) }), h('b', { dir: 'ltr', text: fmtNum(d.visitors) })),
+            barLine((Number(d.visitors) || 0) / top * 100)))),
+          h('div', null, h('h4', { text: T.visPages }), h('ul', { class: 'pvispages' }, (data.pages || []).map(p =>
+            h('li', null, h('span', { dir: 'auto', text: pageName(p.path) }), h('b', { dir: 'ltr', text: fmtNum(p.views) })))))) : null);
+      wrap.hidden = false;
+    }, () => {});
+    return wrap;
   }
 
   // the admin's view of how much of the free plan is in use
@@ -4063,6 +4085,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         [[T.companiesCount, String(clients.length)], [T.activeWork, String(all.active)], [T.overallProgress, `${all.avg}%`],
           [T.newRequests, String(newReqs), newReqs > 0]]
           .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v })))),
+      me.role === 'admin' ? visitsBlock() : null,
       isManager(me) ? storageBlock(true) : null,
       ...cards);
   }

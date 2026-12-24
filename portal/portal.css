@@ -857,3 +857,15 @@ html.psigned button.linkbtn{background:none}
 .psetblock>label.pcheck>input[type=checkbox]::after,.psetblock>form>label.pcheck>input[type=checkbox]::after{content:'';position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:inset-inline-start .2s}
 .psetblock>label.pcheck>input[type=checkbox]:checked,.psetblock>form>label.pcheck>input[type=checkbox]:checked{background:#1f9d55}
 .psetblock>label.pcheck>input[type=checkbox]:checked::after,.psetblock>form>label.pcheck>input[type=checkbox]:checked::after{inset-inline-start:25px}
+
+/* admin dashboard: website visitors */
+.pvisnums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.pvisnums div{background:#fff;border-radius:10px;padding:12px 14px}
+.pvisnums span{display:block;font-size:12px;color:var(--soft)}
+.pvisnums b{display:block;font-size:24px;font-weight:800;margin-top:4px}
+.pviscols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.pviscols h4{margin:6px 0;font-size:14px}
+.pvispages{list-style:none;margin:0;padding:0}
+.pvispages li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line,#e2e2e2);font-size:14px}
+.pvispages span{overflow-wrap:anywhere;min-width:0}
+@media(max-width:700px){.pvisnums{grid-template-columns:repeat(2,minmax(0,1fr))}.pviscols{grid-template-columns:1fr;gap:8px}}
