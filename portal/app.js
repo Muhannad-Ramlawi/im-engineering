@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=104';
-import { makeInvoices } from './invoices.js?v=104';
-import { makeReceipts } from './receipts.js?v=104';
-import { makeDocuments } from './documents.js?v=104';
-import { makeBusiness } from './business.js?v=104';
-import { makeSigning } from './signing.js?v=104';
-import { ONE_OFF } from './emailpick.js?v=104';
+import { STR } from './strings.js?v=105';
+import { makeInvoices } from './invoices.js?v=105';
+import { makeReceipts } from './receipts.js?v=105';
+import { makeDocuments } from './documents.js?v=105';
+import { makeBusiness } from './business.js?v=105';
+import { makeSigning } from './signing.js?v=105';
+import { ONE_OFF } from './emailpick.js?v=105';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -520,7 +520,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         return route(null);
       }
     }
-    if (needsPhone(me)) return viewPhone(me);
+    if (askPhone(me)) return viewPhone(me);
     if (me.must_change_pw) return viewMustChange(me);
     MY_PROJECTS = new Set(me.project_ids || []);
     if (me.role === 'client') return viewClient(me);
@@ -575,10 +575,21 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   };
 
   // --- phone check ---------------------------------------------------------
-  // Everyone adds a phone number and confirms it by WhatsApp before using the portal,
-  // unless they are the admin or the admin marked them "No phone check".
+  // Everyone adds a phone number and confirms it by WhatsApp, unless they are the admin or
+  // the admin marked them "No phone check". New logins must do it before using the portal.
+  // Logins made before the check started are asked too, and can do it later.
   // ('phone_verified' only comes back once the database has the phone columns.)
   const needsPhone = me => !!me && ('phone_verified' in me) && !me.phone_verified && !me.phone_skip;
+  const PHONE_REQUIRED_FROM = Date.parse('2026-12-24T17:20:00Z');
+  const mayLater = () => {
+    const made = Date.parse((curSession && curSession.user && curSession.user.created_at) || '');
+    return made < PHONE_REQUIRED_FROM;
+  };
+  // "Do this later" holds until the portal is opened again
+  const laterKey = me => `im-phone-later:${me.email || ''}`;
+  const PHONE_LATER = new Set();
+  const putOff = me => { if (PHONE_LATER.has(me.email)) return true; try { return win.sessionStorage.getItem(laterKey(me)) === '1'; } catch (e) { return false; } };
+  const askPhone = me => needsPhone(me) && !(mayLater() && putOff(me));
   // a strong password: 8 or more characters, small and capital letters, and a number or a symbol
   const strongPw = p => typeof p === 'string' && p.length >= 8 && p.length <= 72 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /[^A-Za-z]/.test(p);
   const phoneErr = error => (/bad phone/i.test((error && error.message) || '') ? T.phBad : T.failed);
@@ -629,7 +640,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('span', null, h('b', { class: 'pbarname', text: me.full_name || firstName(me) }),
           h('small', null, h('span', { dir: 'ltr', text: me.email })))),
       h('span', { class: 'pbarbtns' }, h('button', { class: 'btn line small', type: 'button', onclick: signOut, text: T.signOut })));
-    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, head, card)));
+    const later = mayLater() ? h('div', { class: 'pphonebtns' }, h('button', { class: 'btn line small', type: 'button', text: T.phLater,
+      onclick: () => {
+        try { win.sessionStorage.setItem(laterKey(me), '1'); } catch (e) { /* ignore */ }
+        // if the browser can't remember the choice, open the portal without asking again
+        if (!putOff(me)) PHONE_LATER.add(me.email);
+        route(curSession);
+      } })) : null;
+    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, head, card, later)));
     let step = !me.phone ? 'enter' : (me.phone_sent_at ? 'wait' : 'send');
     const refresh = async quiet => {
       const m = await meAgain();
@@ -657,7 +675,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           if (m) me = m;
           step = 'send'; draw();
         } }, h('label', null, T.phLabel, inp), btn, note);
-        clear(card).append(h('h2', { text: T.phTitle }), h('p', { class: 'lead', text: T.phLead }), form);
+        clear(card).append(h('h2', { text: T.phTitle }), h('p', { class: 'lead', text: mayLater() ? T.phLeadLater : T.phLead }), form);
         win.setTimeout(() => { try { inp.focus(); const v = inp.value; inp.setSelectionRange(v.length, v.length); } catch (e) { /* ignore */ } }, 50);
         return;
       }
@@ -701,12 +719,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       btn.disabled = false;
       if (error) return msg(note, phoneErr(error));
       const m = await meAgain();
-      if (m && needsPhone(m)) return route(curSession);
+      if (m && needsPhone(m)) return viewPhone(m);
       if (m) Object.assign(me, m);
       msg(note, T.waSaved, true);
     } }, h('label', null, T.phLabel, inp), btn, note);
     return h('div', { class: 'psetblock' }, h('h3', { text: T.phSetTitle }),
       h('p', null, me.phone ? h('b', { dir: 'ltr', text: me.phone }) : null, me.phone ? ' ' : null, pill(kind, status)),
+      needsPhone(me) && me.phone ? h('div', { class: 'pphonebtns' }, h('button', { class: 'btn small', type: 'button', text: T.phVerify, onclick: () => viewPhone(me) })) : null,
       me.role === 'admin' ? null : h('p', { class: 'note', text: T.phChangeHint }), form);
   }
 
