@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=110';
-import { makeInvoices } from './invoices.js?v=110';
-import { makeReceipts } from './receipts.js?v=110';
-import { makeDocuments } from './documents.js?v=110';
-import { makeBusiness, categoryName, methodLabel } from './business.js?v=110';
-import { makeSigning } from './signing.js?v=110';
-import { ONE_OFF } from './emailpick.js?v=110';
+import { STR } from './strings.js?v=111';
+import { makeInvoices } from './invoices.js?v=111';
+import { makeReceipts } from './receipts.js?v=111';
+import { makeDocuments } from './documents.js?v=111';
+import { makeBusiness, categoryName, methodLabel } from './business.js?v=111';
+import { makeSigning } from './signing.js?v=111';
+import { ONE_OFF } from './emailpick.js?v=111';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -707,6 +707,12 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (flash) msg(note, flash);
     }
     draw();
+    // the message is confirmed on its own, so look for it for five minutes while the screen waits
+    let looks = 60;
+    const poll = win.setInterval(() => {
+      if (!card.isConnected || looks <= 0) return win.clearInterval(poll);
+      if (step === 'wait' && doc.visibilityState === 'visible') { looks -= 1; refresh(true); }
+    }, 5000);
   }
 
   // Settings: see and change your own number
