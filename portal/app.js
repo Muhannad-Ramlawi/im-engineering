@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=107';
-import { makeInvoices } from './invoices.js?v=107';
-import { makeReceipts } from './receipts.js?v=107';
-import { makeDocuments } from './documents.js?v=107';
-import { makeBusiness } from './business.js?v=107';
-import { makeSigning } from './signing.js?v=107';
-import { ONE_OFF } from './emailpick.js?v=107';
+import { STR } from './strings.js?v=108';
+import { makeInvoices } from './invoices.js?v=108';
+import { makeReceipts } from './receipts.js?v=108';
+import { makeDocuments } from './documents.js?v=108';
+import { makeBusiness } from './business.js?v=108';
+import { makeSigning } from './signing.js?v=108';
+import { ONE_OFF } from './emailpick.js?v=108';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -4769,6 +4769,14 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (p.phone && !p.phone_verified) out.push(h('button', { class: 'btn small', type: 'button', text: T.phConfirm, onclick: () => {
           if (!win.confirm(T.phConfirmAsk.replace('{p}', p.phone).replace('{e}', p.email).replace('{c}', p.phone_code || '-'))) return;
           phoneSave(p, { phone_verified: true });
+        } }));
+        // no number saved yet: the admin types it and confirms it in one step
+        if (!p.phone) out.push(h('button', { class: 'btn line small', type: 'button', text: T.phAddConfirm, onclick: () => {
+          const typed = win.prompt(T.phAddAsk.replace('{e}', p.email), '+20');
+          if (typed === null) return;
+          const phone = typed.replace(/[^0-9+]/g, '').replace(/^00/, '+');
+          if (!/^\+[1-9][0-9]{7,14}$/.test(phone)) return win.alert(T.phBad);
+          phoneSave(p, { phone, phone_verified: true });
         } }));
         if (p.phone && p.phone_verified) out.push(h('button', { class: 'linkbtn', type: 'button', text: T.phUnconfirm, onclick: () => phoneSave(p, { phone_verified: false }) }));
         out.push(h('button', { class: 'linkbtn', type: 'button', text: p.phone_skip ? T.phSkipOff : T.phSkipOn, onclick: () => phoneSave(p, { phone_skip: !p.phone_skip }) }));
