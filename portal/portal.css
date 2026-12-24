@@ -535,6 +535,33 @@ html.psigned .pmain .pform label{min-width:0}
 html.psigned .pmain .pform .pcheck input,html.psigned .pform .pcheck input,.pcertbox .pform .pcheck input{width:18px;flex:none}
 .psign{margin:12px 0}.psignlist{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:6px}
 .psigpad{display:block;width:100%;max-width:600px;aspect-ratio:3/1;border:2px dashed var(--line);border-radius:8px;background:#fff;touch-action:none;cursor:crosshair}
+.pchkey{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:13px;margin:0 0 10px}
+.pchkey i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}
+.pchkey i.in,.pchbars i.in{background:#2a78d6}.pchkey i.out,.pchbars i.out,.pcats b{background:#D62027}
+.pchart{display:flex;gap:8px;max-width:100%}
+.pchaxis{display:flex;flex-direction:column;justify-content:space-between;height:190px;font-size:11px;color:var(--soft);text-align:right}
+.pchplot{flex:1;display:flex;min-width:0;background:linear-gradient(var(--line),var(--line)) top/100% 1px no-repeat,linear-gradient(var(--line),var(--line)) 0 95px/100% 1px no-repeat,linear-gradient(var(--line),var(--line)) 0 189px/100% 1px no-repeat}
+.pchcol{flex:1;min-width:0;text-align:center;cursor:pointer;outline-offset:2px}
+.pchcol:hover,.pchcol:focus{background:rgba(0,0,0,.04)}
+.pchbars{height:190px;display:flex;align-items:flex-end;justify-content:center;gap:2px}
+.pchbars i{display:block;width:38%;max-width:20px;border-radius:4px 4px 0 0}
+.pchcol small{display:block;font-size:11px;color:var(--soft);white-space:nowrap;overflow:hidden}
+.pchtip{display:inline-flex;gap:4px 14px;flex-wrap:wrap;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-top:8px}
+.pchtip[hidden]{display:none}
+.pchtable summary{cursor:pointer;font-size:13px;color:var(--soft);margin-top:10px}
+.pcats{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pcats li{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,2fr) auto;gap:10px;align-items:center;font-size:14px}
+.pcats i{display:block;height:14px}.pcats b{display:block;height:100%;border-radius:0 4px 4px 0}.pcats em{font-style:normal;font-weight:600;white-space:nowrap}
+[dir=rtl] .pcats b{border-radius:4px 0 0 4px}
+.pstatement table{width:100%;border-collapse:collapse}
+.pstatement th,.pstatement td{padding:8px 0;border-bottom:1px solid var(--line);text-align:start;font-weight:400}
+.pstatement td{text-align:end;white-space:nowrap}
+.pstatement th small{display:block;font-size:12px;color:var(--soft)}
+.pstatement tr.in th{padding-inline-start:18px}
+.pstatement tr.head th{font-weight:800;padding-top:16px}
+.pstatement tr.sum th,.pstatement tr.sum td{font-weight:800;border-bottom:2px solid var(--char)}
+.pwhen{color:var(--soft);font-size:13px;margin:0 0 6px}
+.ptotal{font-size:18px}
 .psigtyped{font:italic 600 34px "Segoe Script","Brush Script MT",cursive;min-height:48px;margin:0;border-bottom:1px solid var(--line)}
 html.psigned .pmain .tablewrap,html.psigned .pmain .pgrid>div{min-width:0;max-width:100%}
 html.psigned .ptable td{overflow-wrap:normal;word-break:normal}html.psigned .ptable td .pcell{overflow-wrap:anywhere}

@@ -2,10 +2,12 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=101';
-import { makeInvoices } from './invoices.js?v=101';
-import { makeReceipts } from './receipts.js?v=101';
-import { makeDocuments } from './documents.js?v=101';
+import { STR } from './strings.js?v=102';
+import { makeInvoices } from './invoices.js?v=102';
+import { makeReceipts } from './receipts.js?v=102';
+import { makeDocuments } from './documents.js?v=102';
+import { makeBusiness } from './business.js?v=102';
+import { makeSigning } from './signing.js?v=102';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -237,6 +239,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     teamchat: 'M17 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM21 20v-1a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
     search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
     internal: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    business: 'M3 8h18v12H3zM9 8V5h6v3M3 13h18M10 13v2h4v-2',
     money: 'M3 7h18v12H3zM3 11h18M7 15h3',
     invoices: 'M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8M9 9h2',
     quotes: 'M6 2h9l5 5v15H6zM14 2v6h6M9 12h8M9 16h5',
@@ -2163,10 +2166,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   let documenting = null;
   let receipting = null;
   const billingCtx = () => ({ win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill,
-    safeName, loadingEl, getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies: CURRENCIES, curLabel });
+    safeName, loadingEl, getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies: CURRENCIES, curLabel, printHead });
   const invoices = () => invoicing || (invoicing = makeInvoices(billingCtx()));
   const documents = () => documenting || (documenting = makeDocuments(billingCtx(), invoices()));
   const receipts = () => receipting || (receipting = makeReceipts(billingCtx()));
+  let trading = null;
+  let tradingGo = () => {}; // moves to another tab; set each time the team view is drawn
+  // the admin's Business tab holds invoices, quotations, contracts, expenses and the statements
+  const business = () => trading || (trading = makeBusiness(billingCtx(), {
+    invoices: el => invoices().tab(el, { readOnly: false }), documents: (el, kind) => documents().tab(el, kind),
+    owes: el => tabMoney(el, k => tradingGo(k)), signing: makeSigning(billingCtx()) }));
   // open an invoice, quotation or contract from a notification or an email link; row rules decide who may
   const openRef = async ref => {
     const m = /^(?:doc:)?(invoice|quote|contract)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(ref || '');
@@ -4077,8 +4086,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     tabs.push(['teamchat', T.tabTeamChat], ['search', T.tabSearch]);
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     // a moderator sees what the admin sees, except the accounts
-    if (isAdmin) tabs.push(['invoices', invoices().label], ['quotes', documents().labels.quote], ['contracts', documents().labels.contract]);
-    if (isMgr) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries]);
+    if (isAdmin) tabs.push(['business', business().label]);
+    if (isMgr) {
+      if (!isAdmin) tabs.push(['money', T.tabMoney]); // the admin finds this under Business, Who owes
+      tabs.push(['enquiries', T.tabEnquiries]);
+    }
     if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
     if (isMgr) tabs.push(['storage', T.tabStorage], ['activity', T.tabActivity]);
     tabs.push(['notes', T.tabNotes], ['settings', T.tabSettings]);
@@ -4087,6 +4099,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const enqLabel = () => (newEnq ? `${T.tabEnquiries} (${newEnq})` : T.tabEnquiries);
     const panel = h('div', { class: 'ppanel' });
     let current = wantNotes() ? 'notes' : sessionStorageGet('pt') || 'dash';
+    // links and saved tabs that point at what now lives under Business
+    const inBusiness = k => isAdmin && ['invoices', 'quotes', 'contracts', 'money'].includes(k);
+    let part = null;
+    if (inBusiness(current)) { part = current === 'money' ? 'owes' : current; current = 'business'; }
     if (!tabs.some(t => t[0] === current)) current = 'dash';
     const tabBar = h('div', { class: 'ptabs', role: 'tablist' });
     const mnav = h('div', { class: 'pmnavwrap' });
@@ -4096,7 +4112,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         k === current, () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); })));
       drawMobileNav(mnav, tabs, current, staffLabel, k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }, ['dash', 'clients', 'teamchat', 'notes']);
     };
-    const goTab = k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); };
+    const goTab = k => {
+      if (inBusiness(k)) { part = k === 'money' ? 'owes' : k; k = 'business'; }
+      current = k; sessionStorageSet('pt', k); drawTabs(); show();
+    };
+    tradingGo = goTab;
     const setEnq = n => { if (n !== newEnq) { newEnq = n; drawTabs(); } };
     const setUnread = n => { setBell(n); if (n !== unread) { unread = n; drawTabs(); } };
     bellGo = () => goTab('notes'); bellCount = setUnread; searchGo = () => goTab('search');
@@ -4133,7 +4153,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
-      : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'quotes' ? documents().tab(panel, 'quote') : current === 'contracts' ? documents().tab(panel, 'contract') : current === 'money' ? tabMoney(panel, goTab)
+      : current === 'business' ? business().tab(panel, part && [part, part = null][0]) : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'quotes' ? documents().tab(panel, 'quote') : current === 'contracts' ? documents().tab(panel, 'contract') : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, nudgeSlot, panel)), mnav)));

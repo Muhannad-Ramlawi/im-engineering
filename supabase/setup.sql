@@ -1785,7 +1785,7 @@ as $$
     select o.name as path, coalesce((o.metadata ->> 'size')::bigint, 0) as size_bytes, o.created_at as uploaded_at,
            case when split_part(o.name, '/', 1) = 'clients' and split_part(o.name, '/', 2) ~ '^[0-9a-f-]{36}$'
                 then split_part(o.name, '/', 2)::uuid end as cid
-    from storage.objects o where o.bucket_id = 'portal'
+    from storage.objects o where o.bucket_id = 'portal' and o.name not like 'business/%'
   )
   select f.path, f.size_bytes, f.uploaded_at, f.cid, c.name,
          coalesce(ref.place, case when f.path like 'internal/%' then 'team_files' else 'unused' end),
@@ -2118,7 +2118,7 @@ as $$
     select o.name as path, coalesce((o.metadata ->> 'size')::bigint, 0) as size_bytes, o.created_at as uploaded_at,
            case when split_part(o.name, '/', 1) = 'clients' and split_part(o.name, '/', 2) ~ '^[0-9a-f-]{36}$'
                 then split_part(o.name, '/', 2)::uuid end as cid
-    from storage.objects o where o.bucket_id = 'portal'
+    from storage.objects o where o.bucket_id = 'portal' and o.name not like 'business/%'
   )
   select f.path, f.size_bytes, f.uploaded_at, f.cid, c.name,
          coalesce(ref.place, case when f.path like 'internal/%' then 'team_files' else 'unused' end),
@@ -2610,7 +2610,7 @@ as $$
     select o.name as path, coalesce((o.metadata ->> 'size')::bigint, 0) as size_bytes, o.created_at as uploaded_at,
            case when split_part(o.name, '/', 1) = 'clients' and split_part(o.name, '/', 2) ~ '^[0-9a-f-]{36}$'
                 then split_part(o.name, '/', 2)::uuid end as cid
-    from storage.objects o where o.bucket_id = 'portal'
+    from storage.objects o where o.bucket_id = 'portal' and o.name not like 'business/%'
   )
   select f.path, f.size_bytes, f.uploaded_at, f.cid, c.name,
          coalesce(ref.place, case when f.path like 'internal/%' then 'team_files' else 'unused' end),
@@ -4240,3 +4240,100 @@ begin
 end $$;
 revoke all on function public.portal_remove_signed_copy(uuid) from public, anon;
 grant execute on function public.portal_remove_signed_copy(uuid) to authenticated;
+
+-- Business: expenses register and balance sheet entries (Dec 2026) --------------------------------------
+-- Only the admin can see or change them.
+create table if not exists public.expenses (
+  id           uuid primary key default gen_random_uuid(),
+  spent_on     date not null default current_date,
+  amount       numeric(14,2) not null check (amount > 0),
+  currency     text not null default 'EGP',
+  category     text not null check (length(trim(category)) between 1 and 60),
+  vendor       text,
+  method       text,
+  note         text,
+  client_id    uuid references public.clients(id) on delete set null,
+  receipt_path text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists expenses_date_idx on public.expenses (spent_on desc);
+create table if not exists public.balance_entries (
+  id         uuid primary key default gen_random_uuid(),
+  kind       text not null check (kind in ('opening', 'money_in', 'money_out', 'asset', 'debt')),
+  name       text not null check (length(trim(name)) between 1 and 120),
+  amount     numeric(14,2) not null check (amount >= 0),
+  currency   text not null default 'EGP',
+  entry_date date not null default current_date,
+  created_at timestamptz not null default now()
+);
+alter table public.expenses enable row level security;
+alter table public.balance_entries enable row level security;
+revoke all on public.expenses, public.balance_entries from anon, authenticated;
+grant select, insert, update, delete on public.expenses, public.balance_entries to authenticated;
+drop policy if exists expenses_admin on public.expenses;
+create policy expenses_admin on public.expenses for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists balance_entries_admin on public.balance_entries;
+create policy balance_entries_admin on public.balance_entries for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- receipts are stored under business/ for the admin only
+drop policy if exists portal_files_business on storage.objects;
+create policy portal_files_business on storage.objects for all to authenticated
+  using (bucket_id = 'portal' and (storage.foldername(name))[1] = 'business' and public.is_admin())
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'business' and public.is_admin());
+
+-- deleted expenses and entries can be restored too
+alter table public.deleted_records drop constraint if exists deleted_records_kind_check;
+alter table public.deleted_records add constraint deleted_records_kind_check check (kind in ('invoice', 'quote', 'contract', 'expense', 'entry'));
+
+create or replace function public.portal_keep_money()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare r jsonb := to_jsonb(old);
+begin
+  insert into public.deleted_records (kind, doc_id, client_id, label, amount, currency, data, deleted_by)
+  values (case tg_table_name when 'expenses' then 'expense' else 'entry' end, old.id, (r ->> 'client_id')::uuid,
+    case tg_table_name when 'expenses' then coalesce(nullif(r ->> 'vendor', ''), r ->> 'category') else r ->> 'name' end,
+    old.amount, old.currency, jsonb_build_object('row', r), lower(auth.jwt() ->> 'email'));
+  return old;
+end $$;
+drop trigger if exists expenses_keep on public.expenses;
+create trigger expenses_keep before delete on public.expenses for each row execute function public.portal_keep_money();
+drop trigger if exists balance_entries_keep on public.balance_entries;
+create trigger balance_entries_keep before delete on public.balance_entries for each row execute function public.portal_keep_money();
+
+create or replace function public.portal_restore_deleted(p_id uuid)
+returns uuid language plpgsql security definer set search_path = ''
+as $$
+declare
+  k public.deleted_records;
+  r jsonb;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can restore'; end if;
+  select * into k from public.deleted_records where id = p_id for update;
+  if not found then raise exception 'Nothing to restore'; end if;
+  r := k.data -> 'row';
+  if k.kind in ('expense', 'entry') then
+    if k.kind = 'expense' then
+      if not exists (select 1 from public.clients c where c.id::text = r ->> 'client_id') then r := r || '{"client_id": null}'; end if;
+      insert into public.expenses select * from jsonb_populate_record(null::public.expenses, r);
+    else
+      insert into public.balance_entries select * from jsonb_populate_record(null::public.balance_entries, r);
+    end if;
+  else
+    if not exists (select 1 from public.clients c where c.id = k.client_id) then raise exception 'That company no longer exists'; end if;
+    if k.kind = 'invoice' then
+      -- a work item or project removed since then is left off
+      if not exists (select 1 from public.work_items w where w.id::text = r ->> 'work_item_id') then r := r || '{"work_item_id": null}'; end if;
+      if not exists (select 1 from public.projects p where p.id::text = r ->> 'project_id') then r := r || '{"project_id": null}'; end if;
+      insert into public.invoices select * from jsonb_populate_record(null::public.invoices, r);
+      insert into public.payments select * from jsonb_populate_recordset(null::public.payments, k.data -> 'payments');
+    else
+      insert into public.billing_docs select * from jsonb_populate_record(null::public.billing_docs, r);
+      insert into public.doc_signatures select * from jsonb_populate_recordset(null::public.doc_signatures, k.data -> 'signatures');
+    end if;
+  end if;
+  delete from public.deleted_records where id = p_id;
+  return k.doc_id;
+end $$;
+revoke all on function public.portal_restore_deleted(uuid) from public, anon;
+grant execute on function public.portal_restore_deleted(uuid) to authenticated;

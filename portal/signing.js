@@ -161,7 +161,7 @@ export function makeSigning(ctx) {
   }
 
   // the deleted items of one kind, each with a way back
-  async function deletedList(panelEl, kind, { nameOf, back, reload }) {
+  async function deletedList(panelEl, kind, { nameOf, back, reload, heads }) {
     const note = h('p', { class: 'pmsg' });
     const { data, error } = await sb.from('deleted_records').select('*').eq('kind', kind).order('deleted_at', { ascending: false });
     const rows = (data || []).map(x => {
@@ -180,7 +180,7 @@ export function makeSigning(ctx) {
     clear(panelEl).append(
       h('div', { class: 'ptitlebar' }, h('h2', { text: L.deletedTitle }), btn(`${lang === 'ar' ? '→' : '←'} ${L.back}`, back)),
       h('p', { class: 'note', text: L.deletedLead }), error ? h('p', { class: 'pmsg err', text: L.failed }) : note,
-      table([L.number, L.customer, L.total, L.when, ''], rows, L.none));
+      table([...(heads || [L.number, L.customer]), L.total, L.when, ''], rows, L.none));
   }
 
   return { panel, deletedList, eSignature, L, when };
