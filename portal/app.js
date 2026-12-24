@@ -2,12 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=102';
-import { makeInvoices } from './invoices.js?v=102';
-import { makeReceipts } from './receipts.js?v=102';
-import { makeDocuments } from './documents.js?v=102';
-import { makeBusiness } from './business.js?v=102';
-import { makeSigning } from './signing.js?v=102';
+import { STR } from './strings.js?v=103';
+import { makeInvoices } from './invoices.js?v=103';
+import { makeReceipts } from './receipts.js?v=103';
+import { makeDocuments } from './documents.js?v=103';
+import { makeBusiness } from './business.js?v=103';
+import { makeSigning } from './signing.js?v=103';
+import { ONE_OFF } from './emailpick.js?v=103';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -3874,12 +3875,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const paidMonth = sums(pays.filter(p => String(p.paid_on || '').slice(0, 7) === month), p => p.amount, p => curOf(p.invoice_id));
     const invMonth = sums(invs.filter(x => String(x.issue_date || '').slice(0, 7) === month), x => x.amount);
     const nameOf = id => { const c = clients.find(x => x.id === id) || {}; return (AR && c.name_ar) || c.name || '-'; };
+    const whoOf = x => (x.client_id === ONE_OFF ? x.bill_to || '-' : nameOf(x.client_id));
     const openBtn = id => h('button', { class: 'linkbtn pnoprint', type: 'button', text: T.openCompany,
-      onclick: () => { sessionStorageSet('pc', id); goTab('clients'); } });
-    const rows = clients.map(c => {
-      const ci = invs.filter(x => x.client_id === c.id);
+      onclick: () => { if (id === ONE_OFF) return goTab('invoices'); sessionStorageSet('pc', id); goTab('clients'); } });
+    const outside = [...new Set(invs.filter(x => x.client_id === ONE_OFF).map(x => x.bill_to || '-'))].map(n => ({ id: ONE_OFF, name: n }));
+    const rows = [...clients, ...outside].map(c => {
+      const theirs = x => x.client_id === c.id && (c.id !== ONE_OFF || (x.bill_to || '-') === c.name);
+      const ci = invs.filter(theirs);
       if (!ci.length) return null;
-      const co = overdue.filter(x => x.client_id === c.id);
+      const co = overdue.filter(theirs);
       const due = sums(ci, bal);
       const hasLate = co.length > 0;
       return h('tr', null,
@@ -3891,7 +3895,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('td', { class: 'acts' }, openBtn(c.id)));
     }).filter(Boolean);
     const lateRows = overdue.map(x => h('tr', null,
-      h('td', { text: nameOf(x.client_id) }),
+      h('td', { text: whoOf(x) }),
       h('td', null, h('span', { dir: 'ltr', text: x.invoice_no })),
       h('td', { text: fmtDate(x.due_date) }),
       h('td', { class: 'num', dir: 'ltr', text: String(Math.max(0, Math.round((new Date(today()) - new Date(x.due_date)) / 864e5))) }),
@@ -4133,6 +4137,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         return goTab('teamchat');
       }
       if (n.section === 'accounts' || n.section === 'settings') return goTab(tabs.some(t => t[0] === n.section) ? n.section : 'dash');
+      if (n.client_id === ONE_OFF) return goTab('invoices');
       if (n.client_id) { sessionStorageSet('pc', n.client_id); sessionStorageSet('pcs', n.section || 'overview'); return goTab('clients'); }
       goTab('dash');
     };
@@ -4142,6 +4147,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         if (r.kind === 'teamchat') return goTab('teamchat');
         if (r.kind === 'team_file') return goTab(tabs.some(t => t[0] === 'internal') ? 'internal' : 'dash');
         if (!r.client_id) return goTab('dash');
+        if (r.client_id === ONE_OFF) return goTab('invoices');
         const k = searchSection(r.kind);
         sessionStorageSet('pc', r.client_id); sessionStorageSet(`pp:${r.client_id}`, '');
         sessionStorageSet('pcs', k === 'contract' ? 'files' : k || 'overview');
@@ -4230,7 +4236,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   async function getClients() {
     const { data, error } = await sb.from('clients').select('*').order('name');
     if (error) throw error;
-    return data || [];
+    return (data || []).filter(c => c.id !== ONE_OFF);
   }
 
   function uploadForm(area, clientId, reload) {

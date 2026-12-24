@@ -4337,3 +4337,12 @@ begin
 end $$;
 revoke all on function public.portal_restore_deleted(uuid) from public, anon;
 grant execute on function public.portal_restore_deleted(uuid) to authenticated;
+
+-- Quotations and invoices for someone who is not a company in the portal (Dec 2026) -----------------------
+-- Their name and email are typed on the document. It is filed under one hidden record, which can never
+-- have a portal login, so the only access they get is the document's own "View" link.
+insert into public.clients (id, name, name_ar) values ('00000000-0000-4000-8000-0000000000ff', 'One-off customer', 'عميل لمرة واحدة')
+  on conflict (id) do nothing;
+alter table public.portal_access drop constraint if exists portal_access_not_one_off;
+alter table public.portal_access add constraint portal_access_not_one_off
+  check (client_id is distinct from '00000000-0000-4000-8000-0000000000ff'::uuid);

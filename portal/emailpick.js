@@ -1,10 +1,13 @@
 // The suggested email for a company, on invoices, quotations, contracts and the Send box.
 // Order: the address the admin chose to keep, the main contact, the last one used, then other known ones.
+// documents for someone who is not a company are filed under this one hidden record
+export const ONE_OFF = '00000000-0000-4000-8000-0000000000ff';
+
 const STR = {
-  en: { kept: 'your default', main: 'main contact', used: 'used last time', login: 'portal login', contact: 'contact',
+  en: { typeIt: 'Type the email to send to.', kept: 'your default', main: 'main contact', used: 'used last time', login: 'portal login', contact: 'contact',
     hint: 'Suggested: {e} ({w}). Change it if you like.', none: 'No email is saved for this customer yet.',
     keep: 'Always suggest this email for this customer' },
-  ar: { kept: 'العنوان الافتراضي', main: 'المسؤول الرئيسي', used: 'آخر عنوان مستخدم', login: 'حساب دخول', contact: 'جهة اتصال',
+  ar: { typeIt: 'اكتب البريد الذي سترسل إليه.', kept: 'العنوان الافتراضي', main: 'المسؤول الرئيسي', used: 'آخر عنوان مستخدم', login: 'حساب دخول', contact: 'جهة اتصال',
     hint: 'المقترح: {e} ({w}). يمكنك تغييره.', none: 'لا يوجد بريد محفوظ لهذا العميل بعد.',
     keep: 'اقترح هذا البريد دائما لهذا العميل' }
 };
@@ -18,7 +21,8 @@ export function makeEmailPick(ctx) {
 
   // every address the portal knows for one company, best first
   async function known(cid) {
-    if (!cid) return { list: [], kept: '' };
+    // never suggest one outside person's address on another's document
+    if (!cid || cid === ONE_OFF) return { list: [], kept: '' };
     const [kept, people, logins, invs, docs] = await Promise.all([
       sb.from('client_billing').select('email').eq('client_id', cid).maybeSingle(),
       sb.from('client_contacts').select('name, email, is_main').eq('client_id', cid),
@@ -56,12 +60,13 @@ export function makeEmailPick(ctx) {
     async function setClient(cid, replace) {
       const mine = ++turn;
       if (replace) input.value = '';
-      keepRow.hidden = !cid;
+      keepRow.hidden = !cid || cid === ONE_OFF;
       hint.textContent = '';
       clear(options);
       data = { list: [], kept: '' };
       tickIfKept();
       if (!cid) return;
+      if (cid === ONE_OFF) { hint.textContent = L.typeIt; return; }
       const found = await known(cid).catch(() => ({ list: [], kept: '' }));
       if (mine !== turn) return;
       data = found;
@@ -74,7 +79,7 @@ export function makeEmailPick(ctx) {
     // keeps or forgets the company's default, as the tick says
     async function commit(cid) {
       const e = clean(input.value);
-      if (!cid || !ADDRESS.test(e)) return;
+      if (!cid || cid === ONE_OFF || !ADDRESS.test(e)) return;
       if (keep.checked && e !== data.kept) await sb.from('client_billing').upsert({ client_id: cid, email: e });
       else if (!keep.checked && data.kept && e === data.kept) await sb.from('client_billing').delete().eq('client_id', cid);
     }

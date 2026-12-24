@@ -2,8 +2,8 @@
 // random key in the link and no sign-in. The database returns only what is printed on that document.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { PORTAL_CONFIG } from './config.js';
-import { drawCertificate, pdfFromPages } from './certificate.js?v=102';
-import { drawDocument } from './docpdf.js?v=102';
+import { drawCertificate, pdfFromPages } from './certificate.js?v=103';
+import { drawDocument } from './docpdf.js?v=103';
 
 export async function show({ win, client }) {
   const doc = win.document;
@@ -50,7 +50,8 @@ export async function show({ win, client }) {
     box.append(a);
   }
   // signing needs the client's own sign-in, so the button leads into the portal
-  if (data.kind !== 'invoice' && data.id && !data.signed) {
+  // someone without a company has no sign-in, so there is nothing to lead them to
+  if (data.kind !== 'invoice' && data.id && !data.signed && !(data.rec.data || {}).one_off) {
     const a = doc.createElement('a');
     a.className = 'vpay';
     a.href = `./?doc=${data.kind}-${encodeURIComponent(data.id)}`;

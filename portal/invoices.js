@@ -1,11 +1,11 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=102';
-import { makeSend } from './send.js?v=102';
-import { makeEmailPick } from './emailpick.js?v=102';
-import { makeReceipts } from './receipts.js?v=102';
-import { makeSigning } from './signing.js?v=102';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=103';
+import { makeSend } from './send.js?v=103';
+import { makeEmailPick, ONE_OFF } from './emailpick.js?v=103';
+import { makeReceipts } from './receipts.js?v=103';
+import { makeSigning } from './signing.js?v=103';
 
 const STR = {
   en: {
@@ -18,7 +18,7 @@ const STR = {
     payments: 'Payments', noPayments: 'No payments yet.', date: 'Date', method: 'Method', reference: 'Reference', amount: 'Amount',
     currency: 'Currency', project: 'Project (optional)', none: 'None', dueDate: 'Due date (leave empty for none)', issueDate: 'Issue date',
     billTo: 'Bill to (leave empty to use the customer name)', billEmail: 'Customer email (optional)', po: 'PO number (optional)',
-    items: 'Items', item: 'Item', detail: 'Description', price: 'Price', qty: 'Quantity', disc: 'Discount %', addLine: 'Add item',
+    items: 'Items', item: 'Item', detail: 'Description', price: 'Price', qty: 'Quantity', disc: 'Discount %', addLine: 'Add custom item', customItem: 'Custom item (type your own)', oneOff: 'Someone else (no company)', oneOffShort: 'One-off customer', oneOffHint: 'No company is added. Type their name under "Bill to" and their email below.', needName: 'Type their name under "Bill to".',
     note: 'Notes (printed on the certificate)', required: 'Fill in the customer, the number and at least one item with an amount.',
     taken: 'That number is already used for this customer.', failed: 'That did not work. Please try again.',
     to: 'To (separate addresses with commas, up to 5)', subject: 'Subject', message: 'Message', sendNow: 'Send now',
@@ -49,7 +49,7 @@ const STR = {
     payments: 'المدفوعات', noPayments: 'لا توجد مدفوعات بعد.', date: 'التاريخ', method: 'طريقة الدفع', reference: 'المرجع', amount: 'القيمة',
     currency: 'العملة', project: 'المشروع (اختياري)', none: 'لا يوجد', dueDate: 'تاريخ الاستحقاق (اتركه فارغا إن لم يوجد)', issueDate: 'تاريخ الإصدار',
     billTo: 'الفاتورة باسم (اتركه فارغا لاستخدام اسم العميل)', billEmail: 'بريد العميل (اختياري)', po: 'رقم أمر الشراء (اختياري)',
-    items: 'البنود', item: 'البند', detail: 'الوصف', price: 'السعر', qty: 'الكمية', disc: 'خصم %', addLine: 'إضافة بند',
+    items: 'البنود', item: 'البند', detail: 'الوصف', price: 'السعر', qty: 'الكمية', disc: 'خصم %', addLine: 'إضافة بند خاص', customItem: 'بند خاص (اكتبه بنفسك)', oneOff: 'شخص آخر (بدون شركة)', oneOffShort: 'عميل لمرة واحدة', oneOffHint: 'لن تُضاف شركة. اكتب الاسم في "الفاتورة باسم" والبريد بالأسفل.', needName: 'اكتب الاسم في "الفاتورة باسم".',
     note: 'ملاحظات (تظهر في المستخلص)', required: 'أدخل العميل والرقم وبندا واحدا على الأقل بقيمة.',
     taken: 'هذا الرقم مستخدم بالفعل لهذا العميل.', failed: 'لم ينجح ذلك. حاول مرة أخرى.',
     to: 'إلى (افصل العناوين بفاصلة، حتى 5)', subject: 'العنوان', message: 'الرسالة', sendNow: 'إرسال الآن',
@@ -182,18 +182,25 @@ export function makeInvoices(ctx) {
       linesBox.append(el);
     };
     (source ? invoiceLines(inv) : [{ qty: 1 }]).forEach(addRow);
+    // an empty line to type your own item in; an untouched one is used before adding another
+    const ownLine = () => {
+      let r = rows[rows.length - 1];
+      if (!r || r.name.value.trim() || r.price.value.trim()) { addRow({ qty: 1 }); r = rows[rows.length - 1]; recalc(); }
+      r.name.focus();
+    };
     // pick from the price list, in the document's currency
     const pickBox = h('div');
     const drawPick = () => {
       const list = prices.filter(x => x.currency === cur.value);
       if (!list.length) return clear(pickBox);
-      const pick = h('select', { name: 'from_list' }, h('option', { value: '', text: L.choose }));
+      const pick = h('select', { name: 'from_list' }, h('option', { value: '', text: L.choose }), h('option', { value: '__own', text: L.customItem }));
       [...new Set(list.map(x => x.section || ''))].forEach(sec => {
         const opts = list.filter(x => (x.section || '') === sec).map(x => h('option', { value: x.id,
           text: `${x.name} · ${money(x.price, x.currency)}${x.unit ? ` ${x.unit}` : ''}${x.suggested ? ` (${L.suggestedTag})` : ''}` }));
         pick.append(...(sec ? [h('optgroup', { label: sec }, opts)] : opts));
       });
       pick.addEventListener('change', () => {
+        if (pick.value === '__own') { pick.value = ''; return ownLine(); }
         const x = list.find(p => p.id === pick.value);
         if (!x) return;
         // an untouched empty line makes way for the picked one
@@ -215,7 +222,7 @@ export function makeInvoices(ctx) {
       return { items, amount: invoiceRound(subtotal - off), discount_kind: discKind.value, discount_value: off > 0 ? discountNow() : 0 };
     };
     const nodes = h('div', null, h('h3', { text: L.items }), pickBox, linesBox,
-      btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
+      btn(`+ ${L.addLine}`, ownLine),
       h('div', { class: 'row2' }, field(L.discount, discValue), field(L.discountKind, discKind)),
       subOut, h('p', { class: 'ptotal' }, `${L.total}: `, totalOut));
     const set = (items, kind, value) => {
@@ -251,7 +258,8 @@ export function makeInvoices(ctx) {
       }
     }
     const client = id => data.clients.find(c => c.id === id);
-    const nameOf = id => { const c = client(id) || {}; return (lang === 'ar' && c.name_ar) || c.name || '-'; };
+    const nameOf = id => { if (id === ONE_OFF) return L.oneOffShort; const c = client(id) || {}; return (lang === 'ar' && c.name_ar) || c.name || '-'; };
+    const whoOf = x => (x.client_id === ONE_OFF && x.bill_to) || nameOf(x.client_id);
     const stateOf = inv => invoiceState(inv, paidOn(data.payments, inv));
     const back = () => btn(`${lang === 'ar' ? '→' : '←'} ${L.back}`, () => list());
     const reloadTo = async id => { if (await load()) { const inv = data.invoices.find(x => x.id === id); if (inv) detail(inv); else list(); } };
@@ -277,7 +285,7 @@ export function makeInvoices(ctx) {
           .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v }))));
         const rows = found.map(inv => h('tr', null,
           h('td', null, h('button', { class: 'linkbtn', type: 'button', dir: 'ltr', text: inv.invoice_no, onclick: () => detail(inv) })),
-          h('td', { text: nameOf(inv.client_id) }),
+          h('td', { text: whoOf(inv) }),
           h('td', { text: fmtDate(inv.issue_date) }),
           h('td', { text: fmtDate(inv.due_date) }),
           h('td', { class: 'num', dir: 'ltr', text: money(inv.amount, inv.currency) }),
@@ -289,7 +297,8 @@ export function makeInvoices(ctx) {
       const search = h('input', { type: 'search', value: filter.q, placeholder: L.search, oninput: e => { filter.q = e.target.value; draw(); } });
       const stPick = select('st', [['', L.all], ['unpaid', L.unpaid], ...['overdue', 'part', 'paid', 'cancelled'].map(s => [s, L.st[s]])], filter.st);
       stPick.addEventListener('change', () => { filter.st = stPick.value; draw(); });
-      const coPick = select('cid', [['', L.all], ...data.clients.map(c => [c.id, nameOf(c.id)])], filter.cid);
+      const coPick = select('cid', [['', L.all], ...data.clients.map(c => [c.id, nameOf(c.id)]),
+        ...(data.invoices.some(x => x.client_id === ONE_OFF) ? [[ONE_OFF, L.oneOffShort]] : [])], filter.cid);
       coPick.addEventListener('change', () => { filter.cid = coPick.value; draw(); });
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: L.tab }), readOnly ? pill('due', L.viewOnly) : h('div', { class: 'pcertbar' },
@@ -343,7 +352,7 @@ export function makeInvoices(ctx) {
 
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { dir: 'ltr', text: `${inv.invoice_no} · ${money(inv.amount, inv.currency)}` }), back()),
-        h('p', { class: 'note' }, pill(stateOf(inv), L.st[stateOf(inv)]), ' ', nameOf(inv.client_id), ' · ', history),
+        h('p', { class: 'note' }, pill(stateOf(inv), L.st[stateOf(inv)]), ' ', whoOf(inv), ' · ', history),
         h('div', { class: 'pcertbar pnoprint' },
           pdfButton(inv, view.pages),
           readOnly ? null : [
@@ -400,8 +409,12 @@ export function makeInvoices(ctx) {
     function edit(source, copy) {
       const inv = source || {};
       const isNew = !source || copy;
-      const coPick = select('client_id', [['', L.none], ...data.clients.map(c => [c.id, nameOf(c.id)])], inv.client_id || filter.cid || '');
+      const coPick = select('client_id', [['', L.none], [ONE_OFF, L.oneOff], ...data.clients.map(c => [c.id, nameOf(c.id)])], inv.client_id || filter.cid || '');
       coPick.disabled = !isNew;
+      const oneOffHint = h('p', { class: 'note', text: L.oneOffHint });
+      const markOneOff = () => { oneOffHint.hidden = coPick.value !== ONE_OFF; };
+      coPick.addEventListener('change', markOneOff);
+      markOneOff();
       const no = h('input', { name: 'invoice_no', dir: 'ltr', value: isNew ? nextNo() : inv.invoice_no });
       const prBox = h('div');
       const drawProjects = () => {
@@ -428,6 +441,7 @@ export function makeInvoices(ctx) {
           e.preventDefault();
           const { items, amount, discount_kind, discount_value } = editor.values();
           if (!coPick.value || !no.value.trim() || !items.length || !(amount > 0)) return msg(note, L.required);
+          if (coPick.value === ONE_OFF && !billTo.value.trim()) return msg(note, L.needName);
           const pick = prBox.querySelector('select');
           const rec = { invoice_no: no.value.trim(), issue_date: issued.value || today(), due_date: due.value || null,
             amount, currency: cur.value, items, discount_kind, discount_value, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
@@ -441,7 +455,7 @@ export function makeInvoices(ctx) {
           await email.commit(coPick.value || inv.client_id).catch(() => {});
           reloadTo(row.id);
         } },
-          h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)), prBox,
+          h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)), oneOffHint, prBox,
           h('div', { class: 'row2' }, field(L.issueDate, issued), field(L.dueDate, due)),
           h('div', { class: 'row2' }, field(L.currency, cur), field(L.po, po)),
           field(L.billTo, billTo), email.node,

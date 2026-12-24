@@ -1,9 +1,9 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=102';
-import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=102';
-import { makeEmailPick } from './emailpick.js?v=102';
-import { makeSigning } from './signing.js?v=102';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=103';
+import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=103';
+import { makeEmailPick, ONE_OFF } from './emailpick.js?v=103';
+import { makeSigning } from './signing.js?v=103';
 
 const STR = {
   en: {
@@ -12,6 +12,7 @@ const STR = {
     open: 'Open', empty: 'Nothing here yet.', pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', toContract: 'Make a contract from it',
     del: 'Delete', delAsk: 'Delete this for good?', yesDel: 'Yes, delete', no: 'No', save: 'Save', saved: 'Saved', none: 'None',
     failed: 'That did not work. Please try again.', taken: 'That number is already used.',
+    oneOff: 'Someone else (no company)', oneOffShort: 'One-off customer', oneOffHint: 'No company is added. Type their name under "Client name on the document" and their email.', needName: 'Type their name under "Client name on the document".',
     required: 'Fill in the customer, the number and at least one service with an amount.', pcts: 'Give each payment stage a name and a percentage; together they must make 100%.',
     terms: 'Payment terms', stage: 'Stage name', share: '%', addStage: 'Add a stage', drop: 'Remove', sum: 'Total of the stages', monthly: 'Monthly, paid at the start of each month',
     validUntil: 'Valid until', project: 'Title or project (printed under the heading)', currency: 'Currency', pickProject: 'Fill from one of their projects', filled: 'Filled from this client\u2019s portal record. Change anything before you save; an empty field prints as a blank line.', billTo: 'Client name on the document (leave empty to use the customer name)',
@@ -31,6 +32,7 @@ const STR = {
     open: 'فتح', empty: 'لا يوجد شيء بعد.', pdf: 'تنزيل PDF', edit: 'تعديل', duplicate: 'نسخ', toContract: 'إنشاء عقد منه',
     del: 'حذف', delAsk: 'حذف نهائيا؟', yesDel: 'نعم، احذف', no: 'لا', save: 'حفظ', saved: 'تم الحفظ', none: 'لا يوجد',
     failed: 'لم ينجح ذلك. حاول مرة أخرى.', taken: 'هذا الرقم مستخدم بالفعل.',
+    oneOff: 'شخص آخر (بدون شركة)', oneOffShort: 'عميل لمرة واحدة', oneOffHint: 'لن تُضاف شركة. اكتب الاسم والبريد.', needName: 'اكتب اسم المستلم.',
     required: 'أدخل العميل والرقم وخدمة واحدة على الأقل بقيمة.', pcts: 'أدخل اسما ونسبة لكل دفعة، ويجب أن يكون المجموع 100%.',
     terms: 'شروط الدفع', stage: 'اسم الدفعة', share: '%', addStage: 'إضافة دفعة', drop: 'حذف', sum: 'مجموع الدفعات',
     validUntil: 'ساري حتى', project: 'العنوان أو المشروع (يظهر تحت العنوان الرئيسي)', currency: 'العملة', pickProject: 'اختر من مشروعات العميل', filled: 'مملوءة من بيانات العميل في البوابة. عدل ما تريد قبل الحفظ، والخانة الفارغة تطبع سطرا فارغا.', billTo: 'اسم العميل في المستند (اتركه فارغا لاستخدام اسم العميل)',
@@ -190,7 +192,8 @@ export function makeDocuments(ctx, inv) {
       }
     }
     const client = id => data.clients.find(c => c.id === id);
-    const nameOf = id => { const c = client(id) || {}; return (lang === 'ar' && c.name_ar) || c.name || '-'; };
+    const nameOf = id => { if (id === ONE_OFF) return L.oneOffShort; const c = client(id) || {}; return (lang === 'ar' && c.name_ar) || c.name || '-'; };
+    const whoOf = x => (x.client_id === ONE_OFF && x.bill_to) || nameOf(x.client_id);
     const back = () => btn(`${lang === 'ar' ? '→' : '←'} ${L.back}`, () => list());
     const reloadTo = async id => { if (await load()) { const rec = data.docs.find(x => x.id === id); if (rec) detail(rec); else list(); } };
     const consultant = () => (data.tpl.consultant || 'IM Engineering').trim();
@@ -198,6 +201,8 @@ export function makeDocuments(ctx, inv) {
     const projectLine = x => [x.name, x.location].filter(Boolean).join(', ');
     // what the portal knows about one client; nothing here ever comes from another client's documents
     const factsOf = cid => {
+      // someone without a company starts blank: nothing from another outside person is carried over
+      if (cid === ONE_OFF) return { billTo: '', address: '', repName: '', repTitle: '', project: '' };
       const c = client(cid) || {};
       const people = data.contacts.filter(x => x.client_id === cid);
       const main = people.find(x => x.is_main) || (people.length === 1 ? people[0] : null);
@@ -212,7 +217,7 @@ export function makeDocuments(ctx, inv) {
     function list() {
       const rows = data.docs.filter(x => x.kind === kind).map(rec => h('tr', null,
         h('td', null, h('button', { class: 'linkbtn', type: 'button', dir: 'ltr', text: rec.doc_no, onclick: () => detail(rec) })),
-        h('td', { text: nameOf(rec.client_id) }),
+        h('td', { text: whoOf(rec) }),
         h('td', { text: fmtDate(rec.doc_date) }),
         h('td', { class: 'num', dir: 'ltr', text: money(rec.amount, rec.currency) }),
         h('td', null, data.signed.has(rec.id) ? pill('paid', signing.L.signedPill) : pill(rec.shared_at ? 'paid' : 'due', rec.shared_at ? L.sent : L.draft)),
@@ -247,7 +252,7 @@ export function makeDocuments(ctx, inv) {
         }, 'btn red small'), btn(L.no, () => clear(extra))));
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { dir: 'ltr', text: `${rec.doc_no} · ${money(rec.amount, rec.currency)}` }), back()),
-        h('p', { class: 'note' }, pill(rec.shared_at ? 'paid' : 'due', rec.shared_at ? L.sent : L.draft), ' ', nameOf(rec.client_id)),
+        h('p', { class: 'note' }, pill(rec.shared_at ? 'paid' : 'due', rec.shared_at ? L.sent : L.draft), ' ', whoOf(rec)),
         h('div', { class: 'pcertbar pnoprint' },
           pdfButton(rec, view),
           btn(inv.sender.label, send),
@@ -269,8 +274,12 @@ export function makeDocuments(ctx, inv) {
       const rec = source || {};
       const d = rec.data || {};
       const isNew = !source || copy;
-      const coPick = select('client_id', [['', L.none], ...data.clients.map(c => [c.id, nameOf(c.id)])], rec.client_id || '');
+      const coPick = select('client_id', [['', L.none], [ONE_OFF, L.oneOff], ...data.clients.map(c => [c.id, nameOf(c.id)])], rec.client_id || '');
       coPick.disabled = !isNew;
+      const oneOffHint = h('p', { class: 'note', text: L.oneOffHint });
+      const markOneOff = () => { oneOffHint.hidden = coPick.value !== ONE_OFF; };
+      coPick.addEventListener('change', markOneOff);
+      markOneOff();
       const no = h('input', { name: 'doc_no', dir: 'ltr', maxlength: '40', value: isNew ? nextNo(k) : rec.doc_no });
       const date = h('input', { type: 'date', value: isNew ? today() : rec.doc_date || today() });
       const valid = h('input', { type: 'date', value: !isNew && rec.valid_until ? rec.valid_until : later(today(), 30) });
@@ -334,6 +343,7 @@ export function makeDocuments(ctx, inv) {
           e.preventDefault();
           const { items, amount, discount_kind, discount_value } = editor.values();
           if (!coPick.value || !no.value.trim() || !items.length || !(amount > 0)) return msg(note, L.required);
+          if (coPick.value === ONE_OFF && !billTo.value.trim()) return msg(note, L.needName);
           const n = x => Number(String(x.value).replace(/,/g, '')) || 0;
           const stages = terms.values();
           if (!stages) return msg(note, L.pcts);
@@ -346,7 +356,8 @@ export function makeDocuments(ctx, inv) {
             data: { client_address: address.value.trim(), rep_name: repName.value.trim(), rep_title: repTitle.value.trim(),
               stages, ...pctsOf(stages), days: n(days), body: body.value,
               consultant: who, company: data.info.company || 'info@imengineering.net · imengineering.net',
-              signer: who.split(',')[0], signer_title: isContract ? 'CEO, trading as IM Engineering' : 'CEO' } };
+              signer: who.split(',')[0], signer_title: isContract ? 'CEO, trading as IM Engineering' : 'CEO',
+              ...(coPick.value === ONE_OFF ? { one_off: true } : {}) } };
           save.disabled = true;
           const q = isNew ? sb.from('billing_docs').insert({ client_id: coPick.value, ...row }) : sb.from('billing_docs').update(row).eq('id', rec.id);
           const { data: saved, error } = await q.select('id').single();
@@ -357,7 +368,7 @@ export function makeDocuments(ctx, inv) {
           reloadTo(saved.id);
         } },
           svcField, h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)),
-          h('p', { class: 'note', text: L.filled }),
+          h('p', { class: 'note', text: L.filled }), oneOffHint,
           h('div', { class: 'row2' }, field(L.date, date), isContract ? field(L.days, days) : field(L.validUntil, valid)),
           prBox, field(L.project, project),
           field(L.currency, cur), email.node,
