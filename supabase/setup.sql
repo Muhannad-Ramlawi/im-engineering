@@ -2580,7 +2580,7 @@ begin
   if split_part(path, '/', 1) <> 'clients' or split_part(path, '/', 2) !~ '^[0-9a-f-]{36}$' then return true; end if;
   cid := split_part(path, '/', 2)::uuid;
   -- variation files only for those who see fees
-  if split_part(path, '/', 3) = 'variations' and not (public.staff_can(cid::text, 'money') or cid = public.my_client_id()) then
+  if split_part(path, '/', 3) = 'variations' and not coalesce(public.staff_can(cid::text, 'money') or cid = public.my_client_id(), false) then
     return false;
   end if;
   if not exists (select 1 from public.my_access() a join public.access_projects x on x.email = a.email
