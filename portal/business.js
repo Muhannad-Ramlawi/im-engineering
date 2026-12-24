@@ -298,7 +298,8 @@ export function makeBusiness(ctx, parts) {
     const go = h('button', { class: 'btn red small', type: 'submit', text: L.save });
     // paying a person: the tick decides whether they hear about this payment
     const was = (row && row.paid_to) || '';
-    const people = data.accounts.map(a => [a.email, `${a.full_name || a.email} (${L['r_' + a.role] || a.role})`]);
+    // the address is shown too, since two accounts can carry the same name
+    const people = data.accounts.map(a => [a.email, `${a.full_name ? `${a.full_name} · ${a.email}` : a.email} (${L['r_' + a.role] || a.role})`]);
     if (was && !people.some(p => p[0] === was)) people.push([was, was]);
     const payee = select('paid_to', [['', L.notAccount], ...people], was);
     const tell = h('input', { type: 'checkbox', name: 'tell' });
