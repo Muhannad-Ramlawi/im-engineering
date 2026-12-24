@@ -3531,7 +3531,7 @@ alter table public.invoices add column if not exists discount_value numeric(14,2
 
 -- Quotations and contracts (Dec 2026). Only the admin writes them; a client sees the ones sent to their company.
 -- Their wording lives in doc_templates, in the database only.
-create table if not exists public.documents (
+create table if not exists public.billing_docs (
   id             uuid primary key default gen_random_uuid(),
   kind           text not null check (kind in ('quote', 'contract')),
   doc_no         text not null check (length(trim(doc_no)) between 1 and 40),
@@ -3554,14 +3554,14 @@ create table if not exists public.documents (
   created_at     timestamptz not null default now(),
   unique (kind, doc_no)
 );
-alter table public.documents enable row level security;
-revoke all on public.documents from anon, authenticated;
-grant select, insert, update, delete on public.documents to authenticated;
-drop policy if exists documents_admin on public.documents;
-create policy documents_admin on public.documents for all to authenticated
+alter table public.billing_docs enable row level security;
+revoke all on public.billing_docs from anon, authenticated;
+grant select, insert, update, delete on public.billing_docs to authenticated;
+drop policy if exists billing_docs_admin on public.billing_docs;
+create policy billing_docs_admin on public.billing_docs for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
-drop policy if exists documents_client on public.documents;
-create policy documents_client on public.documents for select to authenticated
+drop policy if exists billing_docs_client on public.billing_docs;
+create policy billing_docs_client on public.billing_docs for select to authenticated
   using (shared_at is not null and client_id = public.my_client_id());
 
 create table if not exists public.doc_templates (
@@ -3608,7 +3608,7 @@ begin
   elsif p_kind in ('quote', 'contract') then
     select x.client_id, null::uuid as project_id, x.doc_no as no, x.amount, x.currency, x.doc_date as day, x.valid_until as due,
       x.items, x.discount_kind, x.discount_value, x.project as title
-      into d from public.documents x where x.id = p_id and x.kind = p_kind;
+      into d from public.billing_docs x where x.id = p_id and x.kind = p_kind;
     t_name := case p_kind when 'quote' then 'Quotation' else 'Services Agreement' end;
   end if;
   if t_name is null or d.client_id is null then raise exception 'No such document'; end if;
@@ -3705,7 +3705,7 @@ begin
   if p_kind = 'invoice' then
     if cardinality(who) > 0 then update public.invoices set notified_at = now() where id = p_id; end if;
   elsif cardinality(who) > 0 or req is not null then
-    update public.documents set shared_at = coalesce(shared_at, now()),
+    update public.billing_docs set shared_at = coalesce(shared_at, now()),
       notified_at = case when cardinality(who) > 0 then now() else notified_at end where id = p_id;
   end if;
   return jsonb_build_object('notified', cardinality(who), 'request', req);
@@ -3723,7 +3723,7 @@ begin
   select r.status_code into code from net._http_response r where r.id = p_request;
   if code between 200 and 299 then
     if p_kind = 'invoice' then update public.invoices set sent_at = now() where id = p_id;
-    else update public.documents set sent_at = now() where id = p_id; end if;
+    else update public.billing_docs set sent_at = now() where id = p_id; end if;
   end if;
   return code;
 end $$;

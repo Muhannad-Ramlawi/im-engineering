@@ -2115,7 +2115,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const openRef = async ref => {
     const m = /^(?:doc:)?(invoice|quote|contract)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(ref || '');
     if (!m) return false;
-    const { data: row } = await sb.from(m[1] === 'invoice' ? 'invoices' : 'documents').select('*').eq('id', m[2]).maybeSingle();
+    const { data: row } = await sb.from(m[1] === 'invoice' ? 'invoices' : 'billing_docs').select('*').eq('id', m[2]).maybeSingle();
     if (!row) return false;
     if (m[1] !== 'invoice') { documents().openDocument(row); return true; }
     const [p, c] = await Promise.all([sb.from('payments').select('*').eq('invoice_id', row.id),

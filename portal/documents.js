@@ -85,7 +85,7 @@ export function makeDocuments(ctx, inv) {
   function clientList() {
     const box = h('div');
     (async () => {
-      const { data, error } = await sb.from('documents').select('*').order('doc_date', { ascending: false });
+      const { data, error } = await sb.from('billing_docs').select('*').order('doc_date', { ascending: false });
       if (error || !data || !data.length) return;
       clear(box).append(section(L.mine, table([L.number, L.date, L.total, ''], data.map(rec => h('tr', null,
         h('td', null, h('b', { dir: 'ltr', text: rec.doc_no }), h('div', { class: 'note', text: rec.project || docTitle(rec.kind) })),
@@ -103,7 +103,7 @@ export function makeDocuments(ctx, inv) {
       clear(panel).append(loadingEl());
       try {
         const [clients, d, t, pl, cfg, pr, cc] = await Promise.all([getClients(),
-          sb.from('documents').select('*').order('doc_date', { ascending: false }),
+          sb.from('billing_docs').select('*').order('doc_date', { ascending: false }),
           sb.from('doc_templates').select('*'),
           sb.from('price_items').select('*').order('sort', { ascending: true }),
           sb.from('portal_config').select('invoice_info').maybeSingle(),
@@ -165,7 +165,7 @@ export function makeDocuments(ctx, inv) {
         onSent: r => { if (r.emailed || r.notified) rec.shared_at = new Date().toISOString(); } }));
       const askDelete = () => show(h('p', { class: 'lead', text: L.delAsk }), h('div', { class: 'pcertbar' },
         btn(L.yesDel, async () => {
-          const { error } = await sb.from('documents').delete().eq('id', rec.id);
+          const { error } = await sb.from('billing_docs').delete().eq('id', rec.id);
           if (error) return msg(note, L.failed);
           if (await load()) list();
         }, 'btn red small'), btn(L.no, () => clear(extra))));
@@ -247,7 +247,7 @@ export function makeDocuments(ctx, inv) {
               consultant: who, company: data.info.company || 'info@imengineering.net · imengineering.net',
               signer: who.split(',')[0], signer_title: isContract ? 'CEO, trading as IM Engineering' : 'CEO' } };
           save.disabled = true;
-          const q = isNew ? sb.from('documents').insert({ client_id: coPick.value, ...row }) : sb.from('documents').update(row).eq('id', rec.id);
+          const q = isNew ? sb.from('billing_docs').insert({ client_id: coPick.value, ...row }) : sb.from('billing_docs').update(row).eq('id', rec.id);
           const { data: saved, error } = await q.select('id').single();
           save.disabled = false;
           if (error || !saved) return msg(note, error && error.code === '23505' ? L.taken : L.failed);
