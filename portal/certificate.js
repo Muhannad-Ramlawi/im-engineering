@@ -211,12 +211,14 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
   }
   // how to pay and the closing line sit at the bottom of the last page, on every invoice that isn't cancelled
   const address = (instapay && instapay.instapay_address) || '';
-  const link = address ? '' : (instapay && instapay.instapay_link) || '';
+  const payUrl = (instapay && instapay.instapay_link) || '';
+  const link = /^https:\/\//i.test(payUrl) ? payUrl : '';
   const hasPay = !inv.cancelled && (info.payment || qr || address || link);
   const payLines = hasPay && info.payment ? wrap(info.payment, 700, 21, 400) : [];
-  const account = hasPay && (address || link) ? wrap(`InstaPay: ${address || link}`, 700, 23, 700) : [];
+  const account = hasPay && address ? wrap(`InstaPay: ${address}`, 700, 23, 700) : [];
+  const linkLines = hasPay && link ? wrap(address ? link : `InstaPay: ${link}`, 700, 23, 700) : [];
   const closing = wrap(info.footer || 'Thank you for your business.', W - 2 * M, 22, 700);
-  const textHeight = 34 + payLines.length * 31 + account.length * 33;
+  const textHeight = 34 + payLines.length * 31 + (account.length + linkLines.length) * 33;
   const payHeight = hasPay ? 24 + Math.max(textHeight, qr ? 220 : 0) + 16 : 0;
   // in Arabic too when the invoice has Arabic on it
   const arabic = [inv.bill_to, inv.note, client && !inv.bill_to && client.name, info.footer, ...lines.flatMap(l => [l.name, l.detail])]
@@ -233,7 +235,19 @@ export async function drawCertificate({ win, inv, payments, client, info, instap
     text('PAYMENT INSTRUCTION', M, y, { size: 18, weight: 700, color: SOFT }); y += 34;
     payLines.forEach(s => { text(s, M, y, { size: 21 }); y += 31; });
     account.forEach(s => { text(s, M, y, { size: 23, weight: 700 }); y += 33; });
-    if (qr) g.drawImage(qr, W - M - 220, payTop, 220, 220 * qr.naturalHeight / qr.naturalWidth);
+    // the link and the code can be clicked in the PDF
+    const links = [];
+    linkLines.forEach(s => {
+      text(s, M, y, { size: 23, weight: 700, color: RED });
+      links.push({ x: M, y, w: g.measureText(s).width, h: 31, url: link });
+      y += 33;
+    });
+    if (qr) {
+      const qh = 220 * qr.naturalHeight / qr.naturalWidth;
+      g.drawImage(qr, W - M - 220, payTop, 220, qh);
+      if (link) links.push({ x: W - M - 220, y: payTop, w: 220, h: qh, url: link });
+    }
+    pages[pages.length - 1].links = links;
     y = payTop + payHeight - 24;
   }
   taxLines.forEach(s => { text(s, M, y, { size: 20, color: SOFT }); y += 30; });
@@ -258,7 +272,13 @@ export function pdfFromPages(win, pages) {
     const data = win.atob(cv.toDataURL('image/jpeg', 0.88).split(',')[1]);
     const bytes = Uint8Array.from(data, ch => ch.charCodeAt(0));
     const draw = 'q 595.28 0 0 841.89 0 0 cm /I Do Q';
-    obj(p, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /I ${p + 2} 0 R >> >> /Contents ${p + 1} 0 R >>`));
+    const kx = 595.28 / cv.width, ky = 841.89 / cv.height;
+    const annots = (cv.links || []).map(l => {
+      const url = (/^[\x21-\x7e]+$/.test(l.url) ? l.url : encodeURI(l.url)).replace(/[\\()]/g, '\\$&');
+      const rect = [l.x * kx, 841.89 - (l.y + l.h) * ky, (l.x + l.w) * kx, 841.89 - l.y * ky].map(n => n.toFixed(2)).join(' ');
+      return `<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [${rect}] /A << /S /URI /URI (${url}) >> >>`;
+    }).join(' ');
+    obj(p, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /I ${p + 2} 0 R >> >> /Contents ${p + 1} 0 R${annots ? ` /Annots [${annots}]` : ''} >>`));
     obj(p + 1, () => put(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`));
     obj(p + 2, () => {
       put(`<< /Type /XObject /Subtype /Image /Width ${cv.width} /Height ${cv.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`);

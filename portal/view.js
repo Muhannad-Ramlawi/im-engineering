@@ -2,8 +2,8 @@
 // random key in the link and no sign-in. The database returns only what is printed on that document.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { PORTAL_CONFIG } from './config.js';
-import { drawCertificate, pdfFromPages } from './certificate.js?v=95';
-import { drawDocument } from './docpdf.js?v=95';
+import { drawCertificate, pdfFromPages } from './certificate.js?v=96';
+import { drawDocument } from './docpdf.js?v=96';
 
 export async function show({ win, client }) {
   const doc = win.document;
@@ -39,6 +39,16 @@ export async function show({ win, client }) {
     cv.setAttribute('aria-label', `${label}, page ${i + 1}`);
     return cv;
   }));
+  const pay = pages.flatMap(cv => cv.links || [])[0];
+  if (pay) {
+    const a = doc.createElement('a');
+    a.className = 'vpay';
+    a.href = pay.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = 'Pay with InstaPay';
+    box.append(a);
+  }
   button.hidden = false;
   button.onclick = () => {
     const url = win.URL.createObjectURL(pdfFromPages(win, pages));

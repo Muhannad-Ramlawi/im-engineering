@@ -3651,6 +3651,11 @@ declare
   req bigint;
   said text;
   key text;
+  cfg public.portal_config;
+  pay_link text;
+  qr text[];
+  qr_file jsonb := '[]'::jsonb;
+  pay_html text := '';
 begin
   if not public.is_admin() then raise exception 'Only the admin can send'; end if;
   if p_kind = 'invoice' then
@@ -3731,6 +3736,27 @@ begin
     link := '<p style="margin:24px 0"><a href="https://imengineering.net/portal/view.html#' || key
       || '" style="background:#D62027;color:#fff;padding:14px 22px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">View this '
       || t_name || '</a></p>';
+    -- InstaPay at the end of an invoice: the link, the address and the QR code as a picture inside the email
+    if p_kind = 'invoice' then
+      select * into cfg from public.portal_config g where g.id;
+      pay_link := case when cfg.instapay_link ~* '^https://[^[:space:]"<>]+$' then cfg.instapay_link end;
+      qr := regexp_match(coalesce(cfg.instapay_qr, ''), '^data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)$');
+      if qr is not null then
+        qr_file := jsonb_build_array(jsonb_build_object('filename', 'InstaPay-QR.' || qr[1], 'content', qr[2], 'content_id', 'instapay-qr'));
+      end if;
+      if pay_link is not null or qr is not null or coalesce(cfg.instapay_address, '') <> '' then
+        pay_html := '<div style="border-top:1px solid #e5e5e5;margin-top:22px;padding-top:14px">'
+          || '<p style="font-weight:bold;margin:0 0 10px">Pay with InstaPay</p>'
+          || case when coalesce(trim(cfg.invoice_info ->> 'payment'), '') <> ''
+               then '<p>' || replace(public.html_text(trim(cfg.invoice_info ->> 'payment')), chr(10), '<br>') || '</p>' else '' end
+          || case when coalesce(cfg.instapay_address, '') <> ''
+               then '<p>InstaPay address: <b>' || public.html_text(cfg.instapay_address) || '</b></p>' else '' end
+          || case when qr is not null then '<p><img src="cid:instapay-qr" width="180" alt="InstaPay QR code" style="display:block"></p>' else '' end
+          || case when pay_link is not null
+               then '<p><a href="' || public.html_text(pay_link) || '">' || public.html_text(pay_link) || '</a></p>' else '' end
+          || '</div>';
+      end if;
+    end if;
     html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
       || '<img src="https://imengineering.net/assets/logo-square.png" width="170" alt="IM Engineering" style="display:block;background:#fff">'
       || '<p style="text-align:right;color:#777;margin:12px 0 28px">' || to_char(d.day, 'Mon DD, YYYY') || '<br>' || t_name || ' #' || public.html_text(d.no) || '</p>'
@@ -3745,7 +3771,8 @@ begin
       || '<table width="100%" cellspacing="0" style="border-collapse:collapse;margin-top:18px"><tr style="color:#777;font-size:12px"><td>ITEM</td><td align="right">QTY</td><td align="right">AMOUNT</td></tr>'
       || rows_html || sums || '</table>'
       || '<p style="color:#777;font-size:13px">Prices exclude VAT and any applicable taxes.</p>'
-      || '<p style="color:#777;font-size:13px">The ' || lower(t_name) || ' is attached as a PDF.</p></div>';
+      || '<p style="color:#777;font-size:13px">The ' || lower(t_name) || ' is attached as a PDF.</p>'
+      || pay_html || '</div>';
     select net.http_post(
       url := 'https://api.resend.com/emails',
       headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
@@ -3755,7 +3782,7 @@ begin
         'html', html,
         'attachments', jsonb_build_array(jsonb_build_object(
           'filename', replace(t_name, ' ', '') || '#' || regexp_replace(d.no, '[^A-Za-z0-9._-]+', '-', 'g') || '.pdf',
-          'content', p_pdf))),
+          'content', p_pdf)) || qr_file),
       timeout_milliseconds := 15000) into req;
   end if;
 
@@ -3786,3 +3813,39 @@ begin
 end $$;
 revoke all on function public.portal_send_status(text, uuid, bigint) from public, anon;
 grant execute on function public.portal_send_status(text, uuid, bigint) to authenticated;
+
+-- Default billing email and service quotation templates (Dec 2026). Admin only. The templates' wording
+-- lives in the database, never in this public file.
+create table if not exists public.client_billing (
+  client_id uuid primary key references public.clients (id) on delete cascade,
+  email     text not null check (length(email) between 3 and 200)
+);
+alter table public.client_billing enable row level security;
+revoke all on public.client_billing from anon, authenticated;
+grant select, insert, update, delete on public.client_billing to authenticated;
+drop policy if exists client_billing_admin on public.client_billing;
+create policy client_billing_admin on public.client_billing for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.quote_templates (
+  id             uuid primary key default gen_random_uuid(),
+  name           text not null unique check (length(trim(name)) between 1 and 200),
+  section        text,
+  sort           integer not null default 0,
+  currency       text not null default 'EGP',
+  items          jsonb not null default '[]'::jsonb,
+  discount_kind  text not null default 'amount' check (discount_kind in ('amount', 'percent')),
+  discount_value numeric(14,2) not null default 0 check (discount_value >= 0),
+  body           text not null default '',
+  note           text,
+  start_pct      numeric(5,2) not null default 50,
+  submit_pct     numeric(5,2) not null default 45,
+  approve_pct    numeric(5,2) not null default 5,
+  created_at     timestamptz not null default now()
+);
+alter table public.quote_templates enable row level security;
+revoke all on public.quote_templates from anon, authenticated;
+grant select, insert, update, delete on public.quote_templates to authenticated;
+drop policy if exists quote_templates_admin on public.quote_templates;
+create policy quote_templates_admin on public.quote_templates for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());

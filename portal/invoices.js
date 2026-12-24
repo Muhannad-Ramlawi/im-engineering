@@ -1,8 +1,9 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=95';
-import { makeSend } from './send.js?v=95';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=96';
+import { makeSend } from './send.js?v=96';
+import { makeEmailPick } from './emailpick.js?v=96';
 
 const STR = {
   en: {
@@ -78,6 +79,7 @@ export function makeInvoices(ctx) {
   const balanceOf = (pays, inv) => (inv.cancelled ? 0 : Math.max(0, invoiceRound(Number(inv.amount) - paidOn(pays, inv))));
   const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
   const sender = makeSend(ctx);
+  const emails = makeEmailPick(ctx);
 
   async function invoiceInfo() {
     const { data, error } = await sb.from('portal_config').select('invoice_info').maybeSingle();
@@ -107,6 +109,8 @@ export function makeInvoices(ctx) {
         cv.setAttribute('aria-label', `Payment certificate ${inv.invoice_no}, ${money(inv.amount, inv.currency)}`);
         return cv;
       }));
+      const pay = list.flatMap(cv => cv.links || [])[0];
+      if (pay) box.append(h('a', { class: 'btn small pnoprint', href: pay.url, target: '_blank', rel: 'noopener noreferrer', text: 'Pay with InstaPay' }));
     }, () => clear(box).append(h('p', { class: 'pmsg err', text: L.failed })));
     return { box, pages };
   }
@@ -208,7 +212,16 @@ export function makeInvoices(ctx) {
       btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
       h('div', { class: 'row2' }, field(L.discount, discValue), field(L.discountKind, discKind)),
       subOut, h('p', { class: 'ptotal' }, `${L.total}: `, totalOut));
-    return { nodes, values };
+    const set = (items, kind, value) => {
+      rows.length = 0;
+      clear(linesBox);
+      (items && items.length ? items : [{ qty: 1 }]).forEach(addRow);
+      discKind.value = kind || 'percent';
+      discValue.value = Number(value) > 0 ? String(Number(value)) : '';
+      recalc();
+      drawPick();
+    };
+    return { nodes, values, set };
   }
 
   async function tab(panel, { readOnly = false } = {}) {
@@ -382,13 +395,14 @@ export function makeInvoices(ctx) {
         clear(prBox).append(list.length ? field(L.project, select('project_id',
           [['', L.none], ...list.map(p => [p.id, (lang === 'ar' && p.name_ar) || p.name])], inv.project_id || '')) : null);
       };
-      coPick.addEventListener('change', drawProjects);
+      const email = emails.box(L.billEmail, inv.bill_email);
+      coPick.addEventListener('change', () => { drawProjects(); if (isNew) email.setClient(coPick.value, true); });
+      email.setClient(coPick.value, false);
       drawProjects();
       const issued = h('input', { type: 'date', value: isNew ? today() : inv.issue_date || today() });
       const due = h('input', { type: 'date', value: isNew ? '' : inv.due_date || '' });
       const cur = select('currency', currencies.map(c => [c, curLabel(c)]), inv.currency || 'EGP');
       const billTo = h('input', { maxlength: '200', value: inv.bill_to || '' });
-      const billEmail = h('input', { type: 'email', dir: 'ltr', maxlength: '200', value: inv.bill_email || '' });
       const po = h('input', { dir: 'ltr', maxlength: '80', value: inv.po_number || '' });
       const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: inv.note || '' });
       const editor = lineEditor({ source: source ? inv : null, cur, prices: data.prices });
@@ -403,19 +417,20 @@ export function makeInvoices(ctx) {
           const pick = prBox.querySelector('select');
           const rec = { invoice_no: no.value.trim(), issue_date: issued.value || today(), due_date: due.value || null,
             amount, currency: cur.value, items, discount_kind, discount_value, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
-            bill_to: billTo.value.trim() || null, bill_email: billEmail.value.trim() || null, po_number: po.value.trim() || null,
+            bill_to: billTo.value.trim() || null, bill_email: email.value() || null, po_number: po.value.trim() || null,
             note: noteBox.value.trim() || null, project_id: pick ? pick.value || null : (isNew ? null : inv.project_id || null) };
           save.disabled = true;
           const q = isNew ? sb.from('invoices').insert({ client_id: coPick.value, ...rec }) : sb.from('invoices').update(rec).eq('id', inv.id);
           const { data: row, error } = await q.select('id').single();
           save.disabled = false;
           if (error || !row) return msg(note, error && error.code === '23505' ? L.taken : L.failed);
+          await email.commit(coPick.value || inv.client_id).catch(() => {});
           reloadTo(row.id);
         } },
           h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)), prBox,
           h('div', { class: 'row2' }, field(L.issueDate, issued), field(L.dueDate, due)),
           h('div', { class: 'row2' }, field(L.currency, cur), field(L.po, po)),
-          field(L.billTo, billTo), field(L.billEmail, billEmail),
+          field(L.billTo, billTo), email.node,
           editor.nodes,
           field(L.note, noteBox), save, note));
     }

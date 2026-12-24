@@ -1,7 +1,8 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=95';
-import { drawDocument, docTitle } from './docpdf.js?v=95';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=96';
+import { drawDocument, docTitle } from './docpdf.js?v=96';
+import { makeEmailPick } from './emailpick.js?v=96';
 
 const STR = {
   en: {
@@ -18,7 +19,9 @@ const STR = {
     note: 'Notes (printed at the end)', tplLead: 'New documents start from this wording. Saved ones keep theirs.',
     quoteTpl: 'Quotation wording', contractTpl: 'Contract wording', consultant: 'Consultant line on contracts',
     mine: 'Quotations and contracts', view: 'View', close: 'Close', loading: 'Preparing...',
-    subject: '{t} {n} from IM Engineering', msgQuote: 'Please find our quotation. It is valid until {d}.', msgContract: 'Please find our agreement for your review and signature.'
+    subject: '{t} {n} from IM Engineering', msgQuote: 'Please find our quotation. It is valid until {d}.', msgContract: 'Please find our agreement for your review and signature.',
+    svcTpls: 'Service templates', svcPick: 'Start from a service template', svcNone: 'Blank quotation', svcLead: 'One ready quotation per service. Picking one fills the items, scope and payment terms, and you can change anything.',
+    svcNew: 'New service template', svcName: 'Template name', svcGroup: 'Group', saveAsTpl: 'Save as a service template', svcTaken: 'A template already has that name.', svcRequired: 'Fill in the name and at least one item.', wording: 'General wording', service: 'Service', price: 'Price'
   },
   ar: {
     quote: 'عروض الأسعار', contract: 'العقود', newQuote: 'عرض سعر جديد', newContract: 'عقد جديد', template: 'النموذج والصياغة',
@@ -34,7 +37,9 @@ const STR = {
     note: 'ملاحظات (تظهر في النهاية)', tplLead: 'تبدأ المستندات الجديدة من هذه الصياغة، والمحفوظة تحتفظ بصياغتها.',
     quoteTpl: 'صياغة عرض السعر', contractTpl: 'صياغة العقد', consultant: 'سطر الاستشاري في العقود',
     mine: 'عروض الأسعار والعقود', view: 'عرض', close: 'إغلاق', loading: 'جار التجهيز...',
-    subject: '{t} {n} from IM Engineering', msgQuote: 'Please find our quotation. It is valid until {d}.', msgContract: 'Please find our agreement for your review and signature.'
+    subject: '{t} {n} from IM Engineering', msgQuote: 'Please find our quotation. It is valid until {d}.', msgContract: 'Please find our agreement for your review and signature.',
+    svcTpls: 'نماذج الخدمات', svcPick: 'ابدأ من نموذج خدمة', svcNone: 'عرض فارغ', svcLead: 'عرض سعر جاهز لكل خدمة. اختياره يملأ البنود ونطاق العمل وشروط الدفع، ويمكنك تعديل أي شيء.',
+    svcNew: 'نموذج خدمة جديد', svcName: 'اسم النموذج', svcGroup: 'المجموعة', saveAsTpl: 'حفظ كنموذج خدمة', svcTaken: 'يوجد نموذج بهذا الاسم.', svcRequired: 'أدخل الاسم وبندا واحدا على الأقل.', wording: 'الصياغة العامة', service: 'الخدمة', price: 'السعر'
   }
 };
 const PREFIX = { quote: 'IM-Q-', contract: 'IM-SA-' };
@@ -43,6 +48,7 @@ export function makeDocuments(ctx, inv) {
   const { win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill, safeName, loadingEl,
     getClients, siteLogo, lang, currencies, curLabel } = ctx;
   const L = STR[lang] || STR.en;
+  const emails = makeEmailPick(ctx);
   const fill = (s, o) => s.replace(/\{(\w)\}/g, (m, k) => (o[k] != null ? o[k] : m));
   const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
   const later = (date, days) => { const t = new Date(`${date}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + days); return t.toISOString().slice(0, 10); };
@@ -102,17 +108,18 @@ export function makeDocuments(ctx, inv) {
     async function load() {
       clear(panel).append(loadingEl());
       try {
-        const [clients, d, t, pl, cfg, pr, cc] = await Promise.all([getClients(),
+        const [clients, d, t, pl, cfg, pr, cc, qt] = await Promise.all([getClients(),
           sb.from('billing_docs').select('*').order('doc_date', { ascending: false }),
           sb.from('doc_templates').select('*'),
           sb.from('price_items').select('*').order('sort', { ascending: true }),
           sb.from('portal_config').select('invoice_info').maybeSingle(),
           sb.from('projects').select('*'),
-          sb.from('client_contacts').select('*')]);
+          sb.from('client_contacts').select('*'),
+          sb.from('quote_templates').select('*').order('sort', { ascending: true })]);
         if (d.error || t.error) throw d.error || t.error;
         data = { clients, docs: d.data || [], tpl: Object.fromEntries((t.data || []).map(x => [x.kind, x.body])),
           prices: (!pl.error && pl.data) || [], info: (!cfg.error && cfg.data && cfg.data.invoice_info) || {},
-          projects: (!pr.error && pr.data) || [], contacts: (!cc.error && cc.data) || [] };
+          projects: (!pr.error && pr.data) || [], contacts: (!cc.error && cc.data) || [], services: (!qt.error && qt.data) || [] };
         return true;
       } catch (e) {
         clear(panel).append(h('p', { class: 'pmsg err', text: L.failed }));
@@ -134,7 +141,7 @@ export function makeDocuments(ctx, inv) {
       const last = data.docs.find(x => x.client_id === cid);
       const ld = (last && last.data) || {};
       const projects = projectsOf(cid);
-      return { billTo: c.name || c.name_ar || '', email: (main && main.email) || (last && last.bill_email) || '',
+      return { billTo: c.name || c.name_ar || '',
         address: ld.client_address || '', repName: main ? main.name : ld.rep_name || '',
         repTitle: main ? main.job_title || '' : ld.rep_title || '', project: projects.length === 1 ? projectLine(projects[0]) : '' };
     };
@@ -149,7 +156,8 @@ export function makeDocuments(ctx, inv) {
         h('td', { class: 'acts' }, btn(L.open, () => detail(rec)))));
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: L[kind] }), h('div', { class: 'pcertbar' },
-          btn(`+ ${contract ? L.newContract : L.newQuote}`, () => edit(null), 'btn red small'), btn(L.template, () => templates()))),
+          btn(`+ ${contract ? L.newContract : L.newQuote}`, () => edit(null), 'btn red small'),
+          contract ? null : btn(L.svcTpls, () => services()), btn(L.template, () => templates()))),
         table([L.number, L.customer, L.date, L.total, L.status, ''], rows, L.empty));
     }
 
@@ -178,6 +186,7 @@ export function makeDocuments(ctx, inv) {
           btn(L.edit, () => edit(rec)),
           btn(L.duplicate, () => edit(rec, true)),
           contract ? null : btn(L.toContract, () => edit(rec, true, 'contract')),
+          contract ? null : btn(L.saveAsTpl, () => serviceEdit({ ...rec, id: null, name: (rec.items && rec.items[0] && rec.items[0].name) || '', section: '', ...(rec.data || {}) })),
           btn(L.del, askDelete, 'linkbtn danger')),
         inv.sender.linkControl(rec.kind, rec.id), note, extra, view.box);
     }
@@ -200,7 +209,7 @@ export function makeDocuments(ctx, inv) {
       const project = h('input', { maxlength: '200', value: rec.project || '' });
       const cur = select('currency', currencies.map(c => [c, curLabel(c)]), rec.currency || 'EGP');
       const billTo = h('input', { maxlength: '200', value: rec.bill_to && source ? rec.bill_to : '' });
-      const billEmail = h('input', { type: 'email', dir: 'ltr', maxlength: '200', value: rec.bill_email || '' });
+      const email = emails.box(L.billEmail, rec.bill_email);
       const address = h('input', { maxlength: '300', value: d.client_address || '' });
       const repName = h('input', { maxlength: '120', value: d.rep_name || '' });
       const repTitle = h('input', { maxlength: '120', value: d.rep_title || '' });
@@ -218,14 +227,37 @@ export function makeDocuments(ctx, inv) {
         clear(prBox).append(field(L.pickProject, pick));
       };
       // choosing a client replaces every client detail, so nothing from the last one stays behind
+      let chosen = null;
       coPick.addEventListener('change', () => {
         const f = factsOf(coPick.value);
-        billTo.value = f.billTo; billEmail.value = f.email; address.value = f.address;
+        billTo.value = f.billTo; address.value = f.address;
         repName.value = f.repName; repTitle.value = f.repTitle; project.value = f.project;
-        body.value = data.tpl[k] || ''; noteBox.value = '';
+        body.value = chosen ? chosen.body : data.tpl[k] || ''; noteBox.value = chosen ? chosen.note || '' : '';
+        email.setClient(coPick.value, true);
         drawProjects();
       });
       drawProjects();
+      email.setClient(coPick.value, false);
+      // a new quotation can start from a service template
+      let svcField = null;
+      if (!source && !isContract && data.services.length) {
+        const svc = select('service_template', [['', L.svcNone]], '');
+        [...new Set(data.services.map(x => x.section || ''))].forEach(sec => {
+          const opts = data.services.filter(x => (x.section || '') === sec).map(x => h('option', { value: x.id, text: x.name }));
+          svc.append(...(sec ? [h('optgroup', { label: sec }, opts)] : opts));
+        });
+        svc.addEventListener('change', () => {
+          chosen = data.services.find(x => x.id === svc.value) || null;
+          const x = chosen || {};
+          cur.value = x.currency || 'EGP';
+          editor.set(x.items, x.discount_kind, x.discount_value);
+          body.value = chosen ? x.body : data.tpl[k] || '';
+          noteBox.value = x.note || '';
+          start.value = String(Number(chosen ? x.start_pct : 50)); submit.value = String(Number(chosen ? x.submit_pct : 45));
+          approve.value = String(Number(chosen ? x.approve_pct : 5));
+        });
+        svcField = field(L.svcPick, svc);
+      }
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
       clear(panel).append(
@@ -240,7 +272,7 @@ export function makeDocuments(ctx, inv) {
           const who = consultant();
           const row = { kind: k, doc_no: no.value.trim(), doc_date: date.value || today(), valid_until: isContract ? null : valid.value || null,
             project: project.value.trim() || null, currency: cur.value, items, amount, discount_kind, discount_value,
-            bill_to: billTo.value.trim() || c.name || c.name_ar || null, bill_email: billEmail.value.trim() || null,
+            bill_to: billTo.value.trim() || c.name || c.name_ar || null, bill_email: email.value() || null,
             note: noteBox.value.trim() || null,
             data: { client_address: address.value.trim(), rep_name: repName.value.trim(), rep_title: repTitle.value.trim(),
               start_pct: n(start), submit_pct: n(submit), approve_pct: n(approve), days: n(days), body: body.value,
@@ -251,17 +283,74 @@ export function makeDocuments(ctx, inv) {
           const { data: saved, error } = await q.select('id').single();
           save.disabled = false;
           if (error || !saved) return msg(note, error && error.code === '23505' ? L.taken : L.failed);
+          await email.commit(coPick.value).catch(() => {});
           if (k !== kind) { kind = k; contract = isContract; }
           reloadTo(saved.id);
         } },
-          h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)),
+          svcField, h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)),
           h('p', { class: 'note', text: L.filled }),
           h('div', { class: 'row2' }, field(L.date, date), isContract ? field(L.days, days) : field(L.validUntil, valid)),
           prBox, field(L.project, project),
-          h('div', { class: 'row2' }, field(L.currency, cur), field(L.billEmail, billEmail)),
+          field(L.currency, cur), email.node,
           field(L.billTo, billTo), field(L.address, address),
           h('div', { class: 'row2' }, field(L.repName, repName), field(L.repTitle, repTitle)),
           editor.nodes,
+          h('div', { class: 'row2' }, field(L.start, start), field(L.submit, submit)), field(L.approve, approve),
+          field(L.body, body, L.bodyHint), field(L.note, noteBox), save, note));
+    }
+
+    function services() {
+      const note = h('p', { class: 'pmsg' });
+      const rows = data.services.map(x => {
+        const cell = h('td', { class: 'acts' });
+        const start = () => clear(cell).append(btn(L.edit, () => serviceEdit(x)), ' ', btn(L.del, () => clear(cell).append(
+          h('span', { text: L.delAsk }), ' ', btn(L.yesDel, async () => {
+            const { error } = await sb.from('quote_templates').delete().eq('id', x.id);
+            if (error) return msg(note, L.failed);
+            if (await load()) services();
+          }, 'linkbtn danger'), ' ', btn(L.no, start, 'linkbtn')), 'linkbtn danger'));
+        start();
+        const total = (x.items || []).reduce((a, l) => a + (Number(l.price) || 0) * (Number(l.qty) || 0), 0);
+        return h('tr', null, h('td', null, h('b', { text: x.name }), x.section ? h('div', { class: 'note', text: x.section }) : null),
+          h('td', { class: 'num', dir: 'ltr', text: money(total, x.currency) }), cell);
+      });
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { text: L.svcTpls }), h('div', { class: 'pcertbar' },
+          btn(`+ ${L.svcNew}`, () => serviceEdit(null), 'btn red small'), back())),
+        h('p', { class: 'note', text: L.svcLead }), note, table([L.service, L.price, ''], rows, L.empty));
+    }
+
+    function serviceEdit(source) {
+      const x = source || {};
+      const name = h('input', { maxlength: '200', value: x.name || '' });
+      const group = h('input', { maxlength: '80', value: x.section || '' });
+      const cur = select('currency', currencies.map(c => [c, curLabel(c)]), x.currency || 'EGP');
+      const pct = (v, def) => h('input', { inputmode: 'decimal', dir: 'ltr', value: String(v != null ? Number(v) : def) });
+      const start = pct(x.start_pct, 50), submit = pct(x.submit_pct, 45), approve = pct(x.approve_pct, 5);
+      const body = h('textarea', { rows: '18', maxlength: '20000', value: x.body || data.tpl.quote || '' });
+      const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: x.note || '' });
+      const editor = inv.lineEditor({ source: source ? x : null, cur, prices: data.prices });
+      const note = h('p', { class: 'pmsg' });
+      const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
+      clear(panel).append(
+        h('div', { class: 'ptitlebar' }, h('h2', { text: x.id ? `${L.edit}: ${x.name}` : L.svcNew }), btn(L.back, () => services())),
+        h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
+          e.preventDefault();
+          const { items, discount_kind, discount_value } = editor.values();
+          if (!name.value.trim() || !items.length) return msg(note, L.svcRequired);
+          const n = f => Number(String(f.value).replace(/,/g, '')) || 0;
+          if (invoiceRound(n(start) + n(submit) + n(approve)) !== 100) return msg(note, L.pcts);
+          const row = { name: name.value.trim(), section: group.value.trim() || null, currency: cur.value, items, discount_kind, discount_value,
+            body: body.value, note: noteBox.value.trim() || null, start_pct: n(start), submit_pct: n(submit), approve_pct: n(approve) };
+          save.disabled = true;
+          const { error } = x.id ? await sb.from('quote_templates').update(row).eq('id', x.id)
+            : await sb.from('quote_templates').insert({ ...row, sort: data.services.reduce((a, s) => Math.max(a, s.sort || 0), 0) + 1 });
+          save.disabled = false;
+          if (error) return msg(note, error.code === '23505' ? L.svcTaken : L.failed);
+          if (await load()) services();
+        } },
+          h('div', { class: 'row2' }, field(L.svcName, name), field(L.svcGroup, group)),
+          field(L.currency, cur), editor.nodes,
           h('div', { class: 'row2' }, field(L.start, start), field(L.submit, submit)), field(L.approve, approve),
           field(L.body, body, L.bodyHint), field(L.note, noteBox), save, note));
     }

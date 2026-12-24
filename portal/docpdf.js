@@ -1,7 +1,7 @@
 // Quotations and contracts: one drawing for the screen, the PDF download and the email attachment.
 // The wording comes from a template kept in the database. A line starting "# " is a heading, "- " a point,
 // and [parties], [services], [payments] and [signatures] stand for those blocks.
-import { invoiceRound, invoiceLines, lineTotal, invoiceDiscount, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=95';
+import { invoiceRound, invoiceLines, lineTotal, invoiceDiscount, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=96';
 
 const W = 1240;
 const H = 1754;
