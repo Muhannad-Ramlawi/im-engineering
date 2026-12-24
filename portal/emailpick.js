@@ -96,7 +96,7 @@ export function makeEmailPick(ctx) {
       coPick.value = other ? ONE_OFF : '';
       coPick.dispatchEvent(new coPick.ownerDocument.defaultView.Event('change'));
     } }));
-    const bar = fixed ? null : h('div', { class: 'pwho', role: 'group', 'aria-label': L.who }, h('span', { text: L.who }), ...buttons);
+    const bar = fixed ? null : h('div', { class: 'pdocfor', role: 'group', 'aria-label': L.who }, h('span', { text: L.who }), ...buttons);
     const draw = () => {
       const other = !fixed && coPick.value === ONE_OFF;
       buttons.forEach((b, i) => b.setAttribute('aria-pressed', String((coPick.value === ONE_OFF) === !!i)));
