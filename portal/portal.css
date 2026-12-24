@@ -883,3 +883,5 @@ html.psigned button.linkbtn{background:none}
 .ptotal{font-size:20px}
 @media(max-width:720px){.pinvfilters{grid-template-columns:1fr}}
 @media print{.pcert canvas{border:0;box-shadow:none;max-width:100%;break-after:page}.pinvextra,.pinvfilters{display:none!important}}
+.pinvfilters label{display:grid;gap:4px;align-content:start;font-size:13px;font-weight:600}
+.pinvfilters input,.pinvfilters select{width:100%;box-sizing:border-box;min-height:42px}
