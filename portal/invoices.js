@@ -1,10 +1,11 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=100';
-import { makeSend } from './send.js?v=100';
-import { makeEmailPick } from './emailpick.js?v=100';
-import { makeReceipts } from './receipts.js?v=100';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=101';
+import { makeSend } from './send.js?v=101';
+import { makeEmailPick } from './emailpick.js?v=101';
+import { makeReceipts } from './receipts.js?v=101';
+import { makeSigning } from './signing.js?v=101';
 
 const STR = {
   en: {
@@ -12,7 +13,7 @@ const STR = {
     status: 'Status', customer: 'Customer', all: 'All', unpaid: 'Unpaid', number: 'Number', issued: 'Issued', due: 'Due', total: 'Total',
     paid: 'Paid', balance: 'Amount due', overdue: 'Overdue', invoiced: 'Invoiced', empty: 'No invoices match.', open: 'Open',
     pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', record: 'Record payment',
-    cancelInv: 'Cancel invoice', restore: 'Restore invoice', del: 'Delete', delAsk: 'Delete this invoice and its payments for good?',
+    cancelInv: 'Cancel invoice', restore: 'Restore invoice', del: 'Delete', delAsk: 'Delete this invoice and its payments?',
     yesDel: 'Yes, delete', no: 'No', cancel: 'Cancel', save: 'Save', saved: 'Saved', remove: 'Remove', removeAsk: 'Remove this payment?',
     payments: 'Payments', noPayments: 'No payments yet.', date: 'Date', method: 'Method', reference: 'Reference', amount: 'Amount',
     currency: 'Currency', project: 'Project (optional)', none: 'None', dueDate: 'Due date (leave empty for none)', issueDate: 'Issue date',
@@ -43,7 +44,7 @@ const STR = {
     status: 'الحالة', customer: 'العميل', all: 'الكل', unpaid: 'غير مسددة', number: 'الرقم', issued: 'تاريخ الإصدار', due: 'الاستحقاق', total: 'الإجمالي',
     paid: 'المدفوع', balance: 'المستحق', overdue: 'متأخر', invoiced: 'إجمالي الفواتير', empty: 'لا توجد فواتير مطابقة.', open: 'فتح',
     pdf: 'تنزيل PDF', edit: 'تعديل', duplicate: 'نسخ', record: 'تسجيل دفعة',
-    cancelInv: 'إلغاء الفاتورة', restore: 'استعادة الفاتورة', del: 'حذف', delAsk: 'حذف هذه الفاتورة ومدفوعاتها نهائيا؟',
+    cancelInv: 'إلغاء الفاتورة', restore: 'استعادة الفاتورة', del: 'حذف', delAsk: 'حذف هذه الفاتورة ومدفوعاتها؟',
     yesDel: 'نعم، احذف', no: 'لا', cancel: 'إلغاء', save: 'حفظ', saved: 'تم الحفظ', remove: 'إزالة', removeAsk: 'إزالة هذه الدفعة؟',
     payments: 'المدفوعات', noPayments: 'لا توجد مدفوعات بعد.', date: 'التاريخ', method: 'طريقة الدفع', reference: 'المرجع', amount: 'القيمة',
     currency: 'العملة', project: 'المشروع (اختياري)', none: 'لا يوجد', dueDate: 'تاريخ الاستحقاق (اتركه فارغا إن لم يوجد)', issueDate: 'تاريخ الإصدار',
@@ -82,6 +83,7 @@ export function makeInvoices(ctx) {
   const sender = makeSend(ctx);
   const emails = makeEmailPick(ctx);
   const receipts = makeReceipts(ctx);
+  const signing = makeSigning(ctx);
 
   async function invoiceInfo() {
     const { data, error } = await sb.from('portal_config').select('invoice_info').maybeSingle();
@@ -291,7 +293,8 @@ export function makeInvoices(ctx) {
       coPick.addEventListener('change', () => { filter.cid = coPick.value; draw(); });
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: L.tab }), readOnly ? pill('due', L.viewOnly) : h('div', { class: 'pcertbar' },
-          btn(`+ ${L.newInv}`, () => edit(null), 'btn red small'), btn(L.prices, () => priceList()), btn(L.settings, () => settings()))),
+          btn(`+ ${L.newInv}`, () => edit(null), 'btn red small'), btn(L.prices, () => priceList()), btn(L.settings, () => settings()),
+          btn(signing.L.deleted, () => signing.deletedList(panel, 'invoice', { nameOf, back: () => list(), reload: reloadTo })))),
         stats,
         h('div', { class: 'pinvfilters' }, field(L.search, search), field(L.status, stPick), field(L.customer, coPick)),
         rowsBox);
@@ -314,11 +317,13 @@ export function makeInvoices(ctx) {
         if (error) return msg(note, L.failed);
         reloadTo(inv.id);
       };
-      const askDelete = () => show(h('p', { class: 'lead', text: L.delAsk }), h('div', { class: 'pcertbar' },
+      const warnings = [pays.length ? signing.L.warnPaid.replace('{c}', pays.length).replace('{a}', money(pays.reduce((a, p) => a + Number(p.amount), 0), inv.currency)) : null,
+        inv.sent_at || inv.notified_at ? signing.L.warnSent : null].filter(Boolean);
+      const askDelete = () => show(h('p', { class: 'lead', text: L.delAsk }), warnings.map(w => h('p', { class: 'pmsg err', text: w })),
+        h('p', { class: 'note', text: signing.L.kept }), h('div', { class: 'pcertbar' },
         btn(L.yesDel, async () => {
           const { error } = await sb.from('invoices').delete().eq('id', inv.id);
           if (error) return msg(note, L.failed);
-          if (inv.file_path) await sb.storage.from('portal').remove([inv.file_path]);
           if (await load()) list();
         }, 'btn red small'), btn(L.no, () => clear(extra))));
 

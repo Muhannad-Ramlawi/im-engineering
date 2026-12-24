@@ -1,8 +1,9 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=100';
-import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=100';
-import { makeEmailPick } from './emailpick.js?v=100';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=101';
+import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=101';
+import { makeEmailPick } from './emailpick.js?v=101';
+import { makeSigning } from './signing.js?v=101';
 
 const STR = {
   en: {
@@ -51,6 +52,7 @@ export function makeDocuments(ctx, inv) {
     getClients, siteLogo, lang, currencies, curLabel } = ctx;
   const L = STR[lang] || STR.en;
   const emails = makeEmailPick(ctx);
+  const signing = makeSigning(ctx);
   const fill = (s, o) => s.replace(/\{(\w)\}/g, (m, k) => (o[k] != null ? o[k] : m));
   const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
   const later = (date, days) => { const t = new Date(`${date}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + days); return t.toISOString().slice(0, 10); };
@@ -101,19 +103,29 @@ export function makeDocuments(ctx, inv) {
 
   function preview(rec) {
     const box = h('div', { class: 'pcert' }, h('p', { class: 'note', text: L.loading }));
-    const pages = drawDocument({ win, rec, logoSrc: siteLogo() });
-    pages.then(list => clear(box).append(...list.map((cv, i) => {
-      cv.setAttribute('role', 'img');
-      cv.setAttribute('aria-label', `${docTitle(rec.kind)} ${rec.doc_no}, ${i + 1}`);
-      return cv;
-    })), () => clear(box).append(h('p', { class: 'pmsg err', text: L.failed })));
-    return { box, pages };
+    const view = { box, pages: null };
+    view.redraw = () => {
+      const pages = view.pages = drawDocument({ win, rec, logoSrc: siteLogo() });
+      pages.then(list => { if (view.pages === pages) clear(box).append(...list.map((cv, i) => {
+        cv.setAttribute('role', 'img');
+        cv.setAttribute('aria-label', `${docTitle(rec.kind)} ${rec.doc_no}, ${i + 1}`);
+        return cv;
+      })); }, () => clear(box).append(h('p', { class: 'pmsg err', text: L.failed })));
+    };
+    view.redraw();
+    return view;
   }
-  const pdfButton = (rec, pages) => btn(L.pdf, async e => {
+  // the signing box under a document; the page is drawn again when a signature appears
+  const signBox = (rec, view) => signing.panel(rec, sig => {
+    const had = rec.signature || null;
+    rec.signature = sig;
+    if ((had && had.id) !== (sig && sig.id)) view.redraw();
+  });
+  const pdfButton = (rec, view) => btn(L.pdf, async e => {
     const b = e.currentTarget;
     b.disabled = true;
     try {
-      const url = win.URL.createObjectURL(pdfFromPages(win, await pages));
+      const url = win.URL.createObjectURL(pdfFromPages(win, await view.pages));
       const a = h('a', { href: url, download: `${rec.kind === 'contract' ? 'Contract' : 'Quotation'}-${safeName(rec.doc_no)}.pdf`, hidden: true });
       win.document.body.append(a); a.click(); a.remove();
       win.setTimeout(() => win.URL.revokeObjectURL(url), 30000);
@@ -127,7 +139,7 @@ export function makeDocuments(ctx, inv) {
     const onKey = e => { if (e.key === 'Escape') close(); };
     const closeBtn = btn(L.close, close);
     const wrap = h('div', { class: 'pcertover', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target === wrap) close(); } },
-      h('div', { class: 'pcertbox' }, h('div', { class: 'pcertbar' }, pdfButton(rec, view.pages), closeBtn), view.box));
+      h('div', { class: 'pcertbox' }, h('div', { class: 'pcertbar' }, pdfButton(rec, view), closeBtn), signBox(rec, view), view.box));
     win.document.addEventListener('keydown', onKey);
     win.document.body.append(wrap);
     closeBtn.focus();
@@ -137,10 +149,13 @@ export function makeDocuments(ctx, inv) {
   function clientList() {
     const box = h('div');
     (async () => {
-      const { data, error } = await sb.from('billing_docs').select('*').order('doc_date', { ascending: false });
+      const [{ data, error }, sigs] = await Promise.all([sb.from('billing_docs').select('*').order('doc_date', { ascending: false }),
+        sb.from('doc_signatures').select('doc_id')]);
       if (error || !data || !data.length) return;
+      const signed = new Set(((sigs && sigs.data) || []).map(x => x.doc_id));
       clear(box).append(section(L.mine, table([L.number, L.date, L.total, ''], data.map(rec => h('tr', null,
-        h('td', null, h('b', { dir: 'ltr', text: rec.doc_no }), h('div', { class: 'note', text: rec.project || docTitle(rec.kind) })),
+        h('td', null, h('b', { dir: 'ltr', text: rec.doc_no }), h('div', { class: 'note', text: rec.project || docTitle(rec.kind) }),
+          signed.has(rec.id) ? pill('paid', signing.L.signedPill) : null),
         h('td', { text: fmtDate(rec.doc_date) }),
         h('td', { class: 'num', dir: 'ltr', text: money(rec.amount, rec.currency) }),
         h('td', { class: 'acts' }, btn(L.view, () => openDocument(rec))))), L.empty)));
@@ -154,18 +169,20 @@ export function makeDocuments(ctx, inv) {
     async function load() {
       clear(panel).append(loadingEl());
       try {
-        const [clients, d, t, pl, cfg, pr, cc, qt] = await Promise.all([getClients(),
+        const [clients, d, t, pl, cfg, pr, cc, qt, sg] = await Promise.all([getClients(),
           sb.from('billing_docs').select('*').order('doc_date', { ascending: false }),
           sb.from('doc_templates').select('*'),
           sb.from('price_items').select('*').order('sort', { ascending: true }),
           sb.from('portal_config').select('invoice_info').maybeSingle(),
           sb.from('projects').select('*'),
           sb.from('client_contacts').select('*'),
-          sb.from('quote_templates').select('*').order('sort', { ascending: true })]);
+          sb.from('quote_templates').select('*').order('sort', { ascending: true }),
+          sb.from('doc_signatures').select('doc_id, signer_name, signed_at')]);
         if (d.error || t.error) throw d.error || t.error;
         data = { clients, docs: d.data || [], tpl: Object.fromEntries((t.data || []).map(x => [x.kind, x.body])),
           prices: (!pl.error && pl.data) || [], info: (!cfg.error && cfg.data && cfg.data.invoice_info) || {},
-          projects: (!pr.error && pr.data) || [], contacts: (!cc.error && cc.data) || [], services: (!qt.error && qt.data) || [] };
+          projects: (!pr.error && pr.data) || [], contacts: (!cc.error && cc.data) || [], services: (!qt.error && qt.data) || [],
+          signed: new Map(((sg && !sg.error && sg.data) || []).map(x => [x.doc_id, x])) };
         return true;
       } catch (e) {
         clear(panel).append(h('p', { class: 'pmsg err', text: L.failed }));
@@ -198,12 +215,13 @@ export function makeDocuments(ctx, inv) {
         h('td', { text: nameOf(rec.client_id) }),
         h('td', { text: fmtDate(rec.doc_date) }),
         h('td', { class: 'num', dir: 'ltr', text: money(rec.amount, rec.currency) }),
-        h('td', null, pill(rec.shared_at ? 'paid' : 'due', rec.shared_at ? L.sent : L.draft)),
+        h('td', null, data.signed.has(rec.id) ? pill('paid', signing.L.signedPill) : pill(rec.shared_at ? 'paid' : 'due', rec.shared_at ? L.sent : L.draft)),
         h('td', { class: 'acts' }, btn(L.open, () => detail(rec)))));
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: L[kind] }), h('div', { class: 'pcertbar' },
           btn(`+ ${contract ? L.newContract : L.newQuote}`, () => edit(null), 'btn red small'),
-          contract ? null : btn(L.svcTpls, () => services()), btn(L.template, () => templates()))),
+          contract ? null : btn(L.svcTpls, () => services()), btn(L.template, () => templates()),
+          btn(signing.L.deleted, () => signing.deletedList(panel, kind, { nameOf, back: () => list(), reload: reloadTo })))),
         table([L.number, L.customer, L.date, L.total, L.status, ''], rows, L.empty));
     }
 
@@ -217,7 +235,11 @@ export function makeDocuments(ctx, inv) {
         subject: fill(L.subject, { t, n: rec.doc_no }),
         message: contract ? L.msgContract : fill(L.msgQuote, { d: fmtDate(rec.valid_until) }),
         onSent: r => { if (r.emailed || r.notified) rec.shared_at = new Date().toISOString(); } }));
-      const askDelete = () => show(h('p', { class: 'lead', text: L.delAsk }), h('div', { class: 'pcertbar' },
+      const signed = data.signed.get(rec.id);
+      const warnings = [signed ? signing.L.warnSigned.replace('{n}', signed.signer_name) : null,
+        rec.shared_at || rec.sent_at ? signing.L.warnSent : null].filter(Boolean);
+      const askDelete = () => show(h('p', { class: 'lead', text: L.delAsk }), warnings.map(w => h('p', { class: 'pmsg err', text: w })),
+        h('p', { class: 'note', text: signing.L.kept }), h('div', { class: 'pcertbar' },
         btn(L.yesDel, async () => {
           const { error } = await sb.from('billing_docs').delete().eq('id', rec.id);
           if (error) return msg(note, L.failed);
@@ -227,14 +249,14 @@ export function makeDocuments(ctx, inv) {
         h('div', { class: 'ptitlebar' }, h('h2', { dir: 'ltr', text: `${rec.doc_no} · ${money(rec.amount, rec.currency)}` }), back()),
         h('p', { class: 'note' }, pill(rec.shared_at ? 'paid' : 'due', rec.shared_at ? L.sent : L.draft), ' ', nameOf(rec.client_id)),
         h('div', { class: 'pcertbar pnoprint' },
-          pdfButton(rec, view.pages),
+          pdfButton(rec, view),
           btn(inv.sender.label, send),
-          btn(L.edit, () => edit(rec)),
+          signed ? null : btn(L.edit, () => edit(rec)),
           btn(L.duplicate, () => edit(rec, true)),
           contract ? null : btn(L.toContract, () => edit(rec, true, 'contract')),
           contract ? null : btn(L.saveAsTpl, () => serviceEdit({ ...rec, id: null, name: (rec.items && rec.items[0] && rec.items[0].name) || '', section: '', ...(rec.data || {}) })),
           btn(L.del, askDelete, 'linkbtn danger')),
-        inv.sender.linkControl(rec.kind, rec.id), note, extra, view.box);
+        inv.sender.linkControl(rec.kind, rec.id), note, extra, signBox(rec, view), view.box);
     }
 
     // the next number after the highest one used so far
@@ -307,6 +329,7 @@ export function makeDocuments(ctx, inv) {
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: isNew ? (isContract ? L.newContract : L.newQuote) : `${L.edit} ${rec.doc_no}` }), back()),
+        !isNew && (rec.shared_at || rec.sent_at) ? h('p', { class: 'pmsg err', text: signing.L.editSent }) : null,
         h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
           e.preventDefault();
           const { items, amount, discount_kind, discount_value } = editor.values();

@@ -1,8 +1,8 @@
 // The payment receipt: when the admin records a payment, the client can get an email with the receipt as a
 // PDF and a portal notification, showing what was paid and what is still due. It goes only for a payment
 // recorded just now, only if the tick on the form stays on, and only while receipts are on in Settings.
-import { pdfFromPages, invoiceRound, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=100';
-import { makeEmailPick } from './emailpick.js?v=100';
+import { pdfFromPages, invoiceRound, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=101';
+import { makeEmailPick } from './emailpick.js?v=101';
 
 const STR = {
   en: {

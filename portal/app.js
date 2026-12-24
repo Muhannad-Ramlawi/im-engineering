@@ -2,10 +2,10 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=100';
-import { makeInvoices } from './invoices.js?v=100';
-import { makeReceipts } from './receipts.js?v=100';
-import { makeDocuments } from './documents.js?v=100';
+import { STR } from './strings.js?v=101';
+import { makeInvoices } from './invoices.js?v=101';
+import { makeReceipts } from './receipts.js?v=101';
+import { makeDocuments } from './documents.js?v=101';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -2229,10 +2229,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             });
           }), pick, h('button', { class: 'linkbtn', type: 'button', text: i.file_path ? T.invFileReplace : T.invFileAttach, onclick: () => pick.click() })];
         })(), h('button', { class: 'linkbtn danger', type: 'button', text: T.remove, onclick: async () => {
-          if (!win.confirm(T.confirmRemove)) return;
+          if (!win.confirm(T.invRemoveAsk)) return;
           const { error } = await sb.from('invoices').delete().eq('id', i.id);
           if (error) return win.alert(T.failed);
-          if (i.file_path) await sb.storage.from(BUCKET).remove([i.file_path]);
           reload();
         } })) : null);
       return row;
@@ -4048,6 +4047,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(data, 'client', reloadClient))
               : h('p', { class: 'pempty', text: T.drClientEmpty }))]
         : current === 'contract' ? [
+          documents().clientList(),
           section(T.tabContract, table(docHeads, docRows(contracts, false, reloadClient, data.comments), T.contractEmpty))]
         : current === 'files' ? [
           section(T.docsTitle, h('div', { class: 'pgrid' },

@@ -1,7 +1,7 @@
 // Quotations and contracts: one drawing for the screen, the PDF download and the email attachment.
 // The wording comes from a template kept in the database. A line starting "# " is a heading, "- " a point,
 // and [parties], [services], [payments] and [signatures] stand for those blocks.
-import { invoiceRound, invoiceLines, lineTotal, invoiceDiscount, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=100';
+import { invoiceRound, invoiceLines, lineTotal, invoiceDiscount, TAX_NOTE, TAX_NOTE_AR } from './certificate.js?v=101';
 
 const W = 1240;
 const H = 1754;
@@ -68,7 +68,11 @@ export function paymentRows(rec) {
 
 export async function drawDocument({ win, rec, logoSrc }) {
   const doc = win.document;
+  // the client's electronic signature, when there is one
+  const sig = rec.signature || null;
+  const signedOn = sig ? `${new Date(sig.signed_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })} (Cairo)` : '';
   const logo = await loadImg(win, logoSrc);
+  const drawn = sig && sig.image ? await loadImg(win, sig.image) : null;
   if (doc.fonts && doc.fonts.ready) await doc.fonts.ready;
   const d = rec.data || {};
   const contract = rec.kind === 'contract';
@@ -237,8 +241,9 @@ export async function drawDocument({ win, rec, logoSrc }) {
   const signatures = () => {
     const w = (W - 2 * M - 220) / 2;
     const cols = [{ w: 220, head: '' }, { w, head: 'FOR IM ENGINEERING' }, { w, head: AR.test(client) ? 'FOR THE CLIENT' : `FOR ${client.toUpperCase()}`.slice(0, 40) }];
-    const rows = [['Name', d.signer || '', d.rep_name || ''], ['Title', d.signer_title || 'CEO', d.rep_title || ''],
-      ...(contract ? [['National ID no.', '', '']] : []), ['Signature', '', ''], ...(contract ? [['Company stamp', '', '']] : []), ['Date', '', '']];
+    const rows = [['Name', d.signer || '', sig ? sig.signer_name : d.rep_name || ''], ['Title', d.signer_title || 'CEO', d.rep_title || ''],
+      ...(contract ? [['National ID no.', '', '']] : []), ['Signature', '', sig ? 'Signed electronically, see below' : ''],
+      ...(contract ? [['Company stamp', '', '']] : []), ['Date', '', sig ? signedOn : '']];
     const heights = rows.map(r => (r[0] === 'Signature' || r[0] === 'Company stamp' ? 100 : 56));
     room(heights.reduce((a, b) => a + b, 70));
     grid(cols, rows, { heights, bold: [0] });
@@ -294,6 +299,17 @@ export async function drawDocument({ win, rec, logoSrc }) {
     y += 6;
   });
   if (rec.note) { y += 14; room(80); text('NOTES', M, y, { size: 18, weight: 700, color: SOFT }); y += 32; para(rec.note, { size: 21 }); }
+  if (sig) {
+    y += 24; room(380);
+    g.fillStyle = RED; g.fillRect(M, y, W - 2 * M, 4); y += 24;
+    text('ELECTRONIC SIGNATURE', M, y, { size: 20, weight: 800, color: RED }); y += 36;
+    para(`Signed by ${sig.signer_name}${sig.signer_email ? ` (${sig.signer_email})` : ''} on ${signedOn}.`, { size: 21 });
+    y += 8;
+    if (drawn) { const h0 = 150; g.drawImage(drawn, M, y, h0 * drawn.naturalWidth / drawn.naturalHeight, h0); y += h0 + 8; }
+    else if (sig.method === 'typed') { g.font = 'italic 600 54px "Segoe Script", "Brush Script MT", cursive'; g.fillStyle = INK; g.textAlign = 'left'; g.direction = AR.test(sig.signer_name) ? 'rtl' : 'ltr'; g.fillText(sig.signer_name, M, y + 8); y += 84; }
+    if (sig.consent) para(sig.consent, { size: 18 });
+    if (sig.fingerprint) para(`Document fingerprint: ${sig.fingerprint.slice(0, 32)}`, { size: 17 });
+  }
 
   pages.forEach((cv, i) => {
     g = cv.getContext('2d');
@@ -301,7 +317,8 @@ export async function drawDocument({ win, rec, logoSrc }) {
     g.fillStyle = LINE; g.fillRect(M, H - 96, W - 2 * M, 2);
     text('IM Engineering  ·  imengineering.net  ·  info@imengineering.net', M, H - 76, { size: 18, color: SOFT });
     text(`${docTitle(rec.kind)} ${rec.doc_no}  ·  Page ${i + 1} of ${pages.length}`, W - M, H - 76, { size: 18, color: SOFT, align: 'right' });
-    if (contract) text('Initials:  IM Engineering ________      Client ________', W / 2, H - 46, { size: 18, color: SOFT, align: 'center' });
+    if (contract && !sig) text('Initials:  IM Engineering ________      Client ________', W / 2, H - 46, { size: 18, color: SOFT, align: 'center' });
+    if (contract && sig) text(`Signed electronically by the client on ${signedOn}`, W / 2, H - 46, { size: 18, color: SOFT, align: 'center' });
   });
   return pages;
 }

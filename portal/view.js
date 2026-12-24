@@ -2,8 +2,8 @@
 // random key in the link and no sign-in. The database returns only what is printed on that document.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { PORTAL_CONFIG } from './config.js';
-import { drawCertificate, pdfFromPages } from './certificate.js?v=100';
-import { drawDocument } from './docpdf.js?v=100';
+import { drawCertificate, pdfFromPages } from './certificate.js?v=101';
+import { drawDocument } from './docpdf.js?v=101';
 
 export async function show({ win, client }) {
   const doc = win.document;
@@ -29,7 +29,7 @@ export async function show({ win, client }) {
     label = `Payment certificate ${data.inv.invoice_no}`;
     name = `Payment-Certificate-${data.inv.invoice_no}`;
   } else {
-    pages = await drawDocument({ win, rec: data.rec, logoSrc });
+    pages = await drawDocument({ win, rec: data.signed ? { ...data.rec, signature: { signer_name: data.signed.name, signed_at: data.signed.at, method: 'public' } } : data.rec, logoSrc });
     label = `${data.kind === 'contract' ? 'Services agreement' : 'Quotation'} ${data.rec.doc_no}`;
     name = `${data.kind === 'contract' ? 'Contract' : 'Quotation'}-${data.rec.doc_no}`;
   }
@@ -47,6 +47,14 @@ export async function show({ win, client }) {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.textContent = 'Pay with InstaPay';
+    box.append(a);
+  }
+  // signing needs the client's own sign-in, so the button leads into the portal
+  if (data.kind !== 'invoice' && data.id && !data.signed) {
+    const a = doc.createElement('a');
+    a.className = 'vpay';
+    a.href = `./?doc=${data.kind}-${encodeURIComponent(data.id)}`;
+    a.textContent = data.kind === 'contract' ? 'Sign this contract (portal sign-in)' : 'Sign this quotation (portal sign-in)';
     box.append(a);
   }
   button.hidden = false;

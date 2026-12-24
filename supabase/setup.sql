@@ -3627,7 +3627,8 @@ begin
   end if;
   select * into d from public.billing_docs where id = l.doc_id and kind = l.kind;
   if not found then return null; end if;
-  return jsonb_build_object('kind', d.kind,
+  return jsonb_build_object('kind', d.kind, 'id', d.id,
+    'signed', (select jsonb_build_object('name', s.signer_name, 'at', s.signed_at) from public.doc_signatures s where s.doc_id = d.id and s.method <> 'upload'),
     'rec', jsonb_build_object('kind', d.kind, 'doc_no', d.doc_no, 'doc_date', d.doc_date, 'valid_until', d.valid_until, 'project', d.project,
       'currency', d.currency, 'items', d.items, 'discount_kind', d.discount_kind, 'discount_value', d.discount_value, 'amount', d.amount,
       'bill_to', d.bill_to, 'bill_email', d.bill_email, 'note', d.note, 'data', d.data));
@@ -3986,3 +3987,262 @@ begin
 end $$;
 revoke all on function public.portal_send_receipt(uuid, text[], text) from public, anon;
 grant execute on function public.portal_send_receipt(uuid, text[], text) to authenticated;
+
+-- Signing, signed copies, and recoverable delete (Dec 2026) ----------------------------------------------
+-- A client signs a quotation or contract sent to them, after signing in. The signature keeps a locked copy of
+-- the document as it was. A signed document cannot be changed or signed over; duplicate it instead.
+alter table public.billing_docs add column if not exists revision integer not null default 1;
+
+create table if not exists public.doc_signatures (
+  id           uuid primary key default gen_random_uuid(),
+  doc_id       uuid not null references public.billing_docs (id) on delete cascade,
+  client_id    uuid not null,
+  method       text not null check (method in ('drawn', 'typed', 'upload')),
+  by_role      text not null check (by_role in ('client', 'admin')),
+  signer_name  text not null,
+  signer_email text not null,
+  signed_at    timestamptz not null default now(),
+  consent      text,
+  image        text,
+  file_path    text,
+  snapshot     jsonb not null,
+  fingerprint  text not null
+);
+create index if not exists doc_signatures_doc_idx on public.doc_signatures (doc_id);
+-- one electronic signature per document
+create unique index if not exists doc_signatures_one on public.doc_signatures (doc_id) where method <> 'upload';
+alter table public.doc_signatures enable row level security;
+revoke all on public.doc_signatures from anon, authenticated;
+grant select on public.doc_signatures to authenticated;
+drop policy if exists doc_signatures_read on public.doc_signatures;
+create policy doc_signatures_read on public.doc_signatures for select to authenticated
+  using (public.is_admin() or client_id = public.my_client_id());
+
+create or replace function public.portal_doc_guard()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare skip text[] := array['shared_at', 'sent_at', 'notified_at', 'bill_email', 'revision'];
+begin
+  if (to_jsonb(new) - skip) is distinct from (to_jsonb(old) - skip) then
+    if exists (select 1 from public.doc_signatures s where s.doc_id = old.id) then
+      raise exception 'This document is signed and cannot be changed. Duplicate it to make a new version.';
+    end if;
+    new.revision := old.revision + 1;
+  end if;
+  return new;
+end $$;
+drop trigger if exists billing_docs_guard on public.billing_docs;
+create trigger billing_docs_guard before update on public.billing_docs
+  for each row execute function public.portal_doc_guard();
+
+-- what the signed-in person may do with one document, and the signatures on it
+create or replace function public.portal_sign_state(p_doc uuid)
+returns jsonb language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  d public.billing_docs;
+  boss boolean := coalesce(public.is_admin(), false);
+  mine boolean;
+  who text;
+begin
+  select * into d from public.billing_docs where id = p_doc;
+  if not found then return null; end if;
+  mine := coalesce(d.shared_at is not null and d.client_id = public.my_client_id(), false);
+  if not (boss or mine) then return null; end if;
+  select a.full_name into who from public.portal_access a where a.email = lower(auth.jwt() ->> 'email');
+  return jsonb_build_object(
+    'admin', boss, 'name', who, 'revision', d.revision, 'client_id', d.client_id,
+    'can_sign', mine and not boss
+      and not exists (select 1 from public.doc_signatures s where s.doc_id = d.id)
+      and (d.kind <> 'quote' or d.valid_until is null or d.valid_until >= current_date),
+    'can_upload', boss or mine,
+    'signatures', coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'method', s.method, 'by_role', s.by_role,
+        'signer_name', s.signer_name, 'signer_email', s.signer_email, 'signed_at', s.signed_at, 'image', s.image,
+        'file_path', s.file_path, 'fingerprint', s.fingerprint, 'consent', s.consent) order by s.signed_at)
+      from public.doc_signatures s where s.doc_id = d.id), '[]'::jsonb));
+end $$;
+revoke all on function public.portal_sign_state(uuid) from public, anon;
+grant execute on function public.portal_sign_state(uuid) to authenticated;
+
+-- who hears that something was signed: the admin, in the portal (and by email only if portal emails are on)
+create or replace function public.portal_tell_signed(d public.billing_docs, who text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare admins text[];
+  label text := case d.kind when 'quote' then 'Quotation' else 'Contract' end;
+begin
+  select coalesce(array_agg(a.email), '{}') into admins from public.portal_access a where a.role = 'admin' and a.active;
+  if cardinality(admins) = 0 then return; end if;
+  perform set_config('portal.cid', d.client_id::text, true);
+  perform set_config('portal.sec', case d.kind when 'quote' then 'quotes' else 'contracts' end, true);
+  perform set_config('portal.ref', 'doc:' || d.kind || '-' || d.id::text, true);
+  perform public.portal_email(admins, label || ' ' || d.doc_no || ' signed', who || ' signed it in the portal.', who || ' signed it.');
+  perform set_config('portal.ref', '', true);
+end $$;
+revoke all on function public.portal_tell_signed(public.billing_docs, text) from public, anon, authenticated;
+
+-- the client's own signature; the team, the admin included, cannot sign for them
+create or replace function public.portal_sign_document(p_doc uuid, p_revision integer, p_name text, p_method text, p_image text, p_consent boolean)
+returns uuid language plpgsql security definer set search_path = ''
+as $$
+declare
+  d public.billing_docs;
+  me text := lower(auth.jwt() ->> 'email');
+  snap jsonb;
+  made uuid;
+begin
+  select * into d from public.billing_docs where id = p_doc for update;
+  if not found or me is null or coalesce(public.is_admin(), false) or d.shared_at is null
+     or d.client_id is distinct from public.my_client_id() then
+    raise exception 'You cannot sign this document';
+  end if;
+  if exists (select 1 from public.doc_signatures s where s.doc_id = d.id) then raise exception 'This document is already signed'; end if;
+  if d.kind = 'quote' and d.valid_until is not null and d.valid_until < current_date then raise exception 'This quotation is no longer valid'; end if;
+  if d.revision is distinct from p_revision then raise exception 'The document changed. Open it again before signing'; end if;
+  if p_consent is not true then raise exception 'Tick the agreement box first'; end if;
+  if length(trim(coalesce(p_name, ''))) not between 3 and 120 then raise exception 'Write your full name'; end if;
+  if p_method not in ('drawn', 'typed') then raise exception 'Unknown signature type'; end if;
+  if p_method = 'drawn' and (length(coalesce(p_image, '')) not between 200 and 400000
+      or p_image !~ '^data:image/png;base64,[A-Za-z0-9+/=]+$') then raise exception 'Draw your signature first'; end if;
+  snap := to_jsonb(d) - array['shared_at', 'sent_at', 'notified_at', 'bill_email'];
+  insert into public.doc_signatures (doc_id, client_id, method, by_role, signer_name, signer_email, consent, image, snapshot, fingerprint)
+  values (d.id, d.client_id, p_method, 'client', trim(p_name), me,
+    'I have read this document and I agree to it. My electronic signature counts as my own signature.',
+    case when p_method = 'drawn' then p_image end, snap, encode(sha256(convert_to(snap::text, 'UTF8')), 'hex'))
+  returning id into made;
+  perform public.portal_tell_signed(d, trim(p_name));
+  return made;
+end $$;
+revoke all on function public.portal_sign_document(uuid, integer, text, text, text, boolean) from public, anon;
+grant execute on function public.portal_sign_document(uuid, integer, text, text, text, boolean) to authenticated;
+
+-- a signed copy uploaded as a file, by the client or the admin
+create or replace function public.portal_add_signed_copy(p_doc uuid, p_path text)
+returns uuid language plpgsql security definer set search_path = ''
+as $$
+declare
+  d public.billing_docs;
+  me text := lower(auth.jwt() ->> 'email');
+  boss boolean := coalesce(public.is_admin(), false);
+  who text;
+  snap jsonb;
+  made uuid;
+begin
+  select * into d from public.billing_docs where id = p_doc for update;
+  if not found or me is null or not (boss or (d.shared_at is not null and d.client_id = public.my_client_id())) then
+    raise exception 'You cannot upload to this document';
+  end if;
+  if coalesce(p_path, '') not like 'clients/' || d.client_id || '/signed/' || d.id || '-%'
+     or not exists (select 1 from storage.objects o where o.bucket_id = 'portal' and o.name = p_path) then
+    raise exception 'The file was not found';
+  end if;
+  if (select count(*) from public.doc_signatures s where s.doc_id = d.id) >= 10 then raise exception 'Too many copies'; end if;
+  select coalesce(nullif(trim(a.full_name), ''), me) into who from public.portal_access a where a.email = me;
+  snap := to_jsonb(d) - array['shared_at', 'sent_at', 'notified_at', 'bill_email'];
+  insert into public.doc_signatures (doc_id, client_id, method, by_role, signer_name, signer_email, file_path, snapshot, fingerprint)
+  values (d.id, d.client_id, 'upload', case when boss then 'admin' else 'client' end, coalesce(who, me), me, p_path,
+    snap, encode(sha256(convert_to(snap::text, 'UTF8')), 'hex'))
+  returning id into made;
+  if not boss then perform public.portal_tell_signed(d, coalesce(who, me)); end if;
+  return made;
+end $$;
+revoke all on function public.portal_add_signed_copy(uuid, text) from public, anon;
+grant execute on function public.portal_add_signed_copy(uuid, text) to authenticated;
+
+-- signed files are for the admin and that client only
+drop policy if exists portal_files_signed_add on storage.objects;
+create policy portal_files_signed_add on storage.objects for insert to authenticated
+  with check (bucket_id = 'portal' and (storage.foldername(name))[1] = 'clients' and (storage.foldername(name))[3] = 'signed'
+    and (public.is_admin() or (storage.foldername(name))[2] = public.my_client_id()::text));
+drop policy if exists portal_files_signed_only on storage.objects;
+create policy portal_files_signed_only on storage.objects as restrictive for all to authenticated
+  using (bucket_id <> 'portal' or (storage.foldername(name))[3] is distinct from 'signed'
+    or public.is_admin() or (storage.foldername(name))[2] = public.my_client_id()::text)
+  with check (bucket_id <> 'portal' or (storage.foldername(name))[3] is distinct from 'signed'
+    or public.is_admin() or (storage.foldername(name))[2] = public.my_client_id()::text);
+
+-- Deleted invoices, quotations and contracts are kept here and can be restored by the admin.
+create table if not exists public.deleted_records (
+  id         uuid primary key default gen_random_uuid(),
+  kind       text not null check (kind in ('invoice', 'quote', 'contract')),
+  doc_id     uuid not null,
+  client_id  uuid,
+  label      text,
+  amount     numeric(14,2),
+  currency   text,
+  data       jsonb not null,
+  deleted_at timestamptz not null default now(),
+  deleted_by text
+);
+alter table public.deleted_records enable row level security;
+revoke all on public.deleted_records from anon, authenticated;
+grant select on public.deleted_records to authenticated;
+drop policy if exists deleted_records_admin on public.deleted_records;
+create policy deleted_records_admin on public.deleted_records for select to authenticated using (public.is_admin());
+
+create or replace function public.portal_keep_invoice()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.deleted_records (kind, doc_id, client_id, label, amount, currency, data, deleted_by)
+  values ('invoice', old.id, old.client_id, old.invoice_no, old.amount, old.currency,
+    jsonb_build_object('row', to_jsonb(old), 'payments',
+      coalesce((select jsonb_agg(to_jsonb(p)) from public.payments p where p.invoice_id = old.id), '[]'::jsonb)),
+    lower(auth.jwt() ->> 'email'));
+  return old;
+end $$;
+drop trigger if exists invoices_keep on public.invoices;
+create trigger invoices_keep before delete on public.invoices for each row execute function public.portal_keep_invoice();
+
+create or replace function public.portal_keep_doc()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.deleted_records (kind, doc_id, client_id, label, amount, currency, data, deleted_by)
+  values (old.kind, old.id, old.client_id, old.doc_no, old.amount, old.currency,
+    jsonb_build_object('row', to_jsonb(old), 'signatures',
+      coalesce((select jsonb_agg(to_jsonb(s)) from public.doc_signatures s where s.doc_id = old.id), '[]'::jsonb)),
+    lower(auth.jwt() ->> 'email'));
+  return old;
+end $$;
+drop trigger if exists billing_docs_keep on public.billing_docs;
+create trigger billing_docs_keep before delete on public.billing_docs for each row execute function public.portal_keep_doc();
+
+create or replace function public.portal_restore_deleted(p_id uuid)
+returns uuid language plpgsql security definer set search_path = ''
+as $$
+declare
+  k public.deleted_records;
+  r jsonb;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can restore'; end if;
+  select * into k from public.deleted_records where id = p_id for update;
+  if not found then raise exception 'Nothing to restore'; end if;
+  r := k.data -> 'row';
+  if not exists (select 1 from public.clients c where c.id = k.client_id) then raise exception 'That company no longer exists'; end if;
+  if k.kind = 'invoice' then
+    -- a work item or project removed since then is left off
+    if not exists (select 1 from public.work_items w where w.id::text = r ->> 'work_item_id') then r := r || '{"work_item_id": null}'; end if;
+    if not exists (select 1 from public.projects p where p.id::text = r ->> 'project_id') then r := r || '{"project_id": null}'; end if;
+    insert into public.invoices select * from jsonb_populate_record(null::public.invoices, r);
+    insert into public.payments select * from jsonb_populate_recordset(null::public.payments, k.data -> 'payments');
+  else
+    insert into public.billing_docs select * from jsonb_populate_record(null::public.billing_docs, r);
+    insert into public.doc_signatures select * from jsonb_populate_recordset(null::public.doc_signatures, k.data -> 'signatures');
+  end if;
+  delete from public.deleted_records where id = p_id;
+  return k.doc_id;
+end $$;
+revoke all on function public.portal_restore_deleted(uuid) from public, anon;
+grant execute on function public.portal_restore_deleted(uuid) to authenticated;
+
+-- a wrongly uploaded copy can be taken off by the admin; an electronic signature cannot
+create or replace function public.portal_remove_signed_copy(p_id uuid)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then raise exception 'Only the admin can remove a copy'; end if;
+  delete from public.doc_signatures where id = p_id and method = 'upload';
+end $$;
+revoke all on function public.portal_remove_signed_copy(uuid) from public, anon;
+grant execute on function public.portal_remove_signed_copy(uuid) to authenticated;
