@@ -375,6 +375,10 @@ td .pprojtag{display:table;margin:.25rem 0 0}
 .ppri.high{background:var(--pink);color:var(--red2)}
 .ppri.medium{background:#fff3d6;color:#7a4b00}
 .pfilters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.pwho{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 14px}
+.pwho span{font-weight:600;flex-basis:100%}
+.pwho button{border:1px solid var(--line);border-radius:999px;padding:10px 16px;font:inherit;font-size:14px;background:#fff;color:inherit;cursor:pointer}
+.pwho button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
 .psearchbox input{width:100%;font-size:18px;padding:14px 16px;border:1px solid var(--line);border-radius:999px}
 .psearch{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
 .psearch li{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:#fff}

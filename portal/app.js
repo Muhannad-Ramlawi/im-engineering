@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=105';
-import { makeInvoices } from './invoices.js?v=105';
-import { makeReceipts } from './receipts.js?v=105';
-import { makeDocuments } from './documents.js?v=105';
-import { makeBusiness } from './business.js?v=105';
-import { makeSigning } from './signing.js?v=105';
-import { ONE_OFF } from './emailpick.js?v=105';
+import { STR } from './strings.js?v=106';
+import { makeInvoices } from './invoices.js?v=106';
+import { makeReceipts } from './receipts.js?v=106';
+import { makeDocuments } from './documents.js?v=106';
+import { makeBusiness } from './business.js?v=106';
+import { makeSigning } from './signing.js?v=106';
+import { ONE_OFF } from './emailpick.js?v=106';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;

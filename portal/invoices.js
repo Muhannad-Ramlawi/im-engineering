@@ -1,11 +1,11 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=105';
-import { makeSend } from './send.js?v=105';
-import { makeEmailPick, ONE_OFF } from './emailpick.js?v=105';
-import { makeReceipts } from './receipts.js?v=105';
-import { makeSigning } from './signing.js?v=105';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=106';
+import { makeSend } from './send.js?v=106';
+import { makeEmailPick, ONE_OFF } from './emailpick.js?v=106';
+import { makeReceipts } from './receipts.js?v=106';
+import { makeSigning } from './signing.js?v=106';
 
 const STR = {
   en: {
@@ -18,7 +18,7 @@ const STR = {
     payments: 'Payments', noPayments: 'No payments yet.', date: 'Date', method: 'Method', reference: 'Reference', amount: 'Amount',
     currency: 'Currency', project: 'Project (optional)', none: 'None', dueDate: 'Due date (leave empty for none)', issueDate: 'Issue date',
     billTo: 'Bill to (leave empty to use the customer name)', billEmail: 'Customer email (optional)', po: 'PO number (optional)',
-    items: 'Items', item: 'Item', detail: 'Description', price: 'Price', qty: 'Quantity', disc: 'Discount %', addLine: 'Add custom item', customItem: 'Custom item (type your own)', oneOff: 'Someone else (no company)', oneOffShort: 'One-off customer', oneOffHint: 'No company is added. Type their name under "Bill to" and their email below.', needName: 'Type their name under "Bill to".',
+    items: 'Items', item: 'Item', detail: 'Description', price: 'Price', qty: 'Quantity', disc: 'Discount %', addLine: 'Add custom item', customItem: 'Custom item (type your own)', oneOff: 'Someone else (no company)', oneOffShort: 'One-off customer', oneOffHint: 'No company is added. Type their name and email.', needName: 'Type their name under "Bill to".',
     note: 'Notes (printed on the certificate)', required: 'Fill in the customer, the number and at least one item with an amount.',
     taken: 'That number is already used for this customer.', failed: 'That did not work. Please try again.',
     to: 'To (separate addresses with commas, up to 5)', subject: 'Subject', message: 'Message', sendNow: 'Send now',
@@ -435,6 +435,7 @@ export function makeInvoices(ctx) {
       const editor = lineEditor({ source: source ? inv : null, cur, prices: data.prices });
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
+      const who = emails.who({ coPick, coField: field(L.customer, coPick), nameField: field(L.billTo, billTo), nameInput: billTo, emailNode: email.node, fixed: !isNew });
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: isNew ? L.newInv : `${L.edit} ${inv.invoice_no}` }), back()),
         h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
@@ -455,10 +456,10 @@ export function makeInvoices(ctx) {
           await email.commit(coPick.value || inv.client_id).catch(() => {});
           reloadTo(row.id);
         } },
-          h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)), oneOffHint, prBox,
+          who.bar, h('div', { class: 'row2' }, who.slot, field(L.number, no)), who.mailSlot, oneOffHint, prBox,
           h('div', { class: 'row2' }, field(L.issueDate, issued), field(L.dueDate, due)),
           h('div', { class: 'row2' }, field(L.currency, cur), field(L.po, po)),
-          field(L.billTo, billTo), email.node,
+          who.nameHome, who.emailHome,
           editor.nodes,
           field(L.note, noteBox), save, note));
     }

@@ -1,9 +1,9 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=105';
-import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=105';
-import { makeEmailPick, ONE_OFF } from './emailpick.js?v=105';
-import { makeSigning } from './signing.js?v=105';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=106';
+import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=106';
+import { makeEmailPick, ONE_OFF } from './emailpick.js?v=106';
+import { makeSigning } from './signing.js?v=106';
 
 const STR = {
   en: {
@@ -12,7 +12,7 @@ const STR = {
     open: 'Open', empty: 'Nothing here yet.', pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', toContract: 'Make a contract from it',
     del: 'Delete', delAsk: 'Delete this for good?', yesDel: 'Yes, delete', no: 'No', save: 'Save', saved: 'Saved', none: 'None',
     failed: 'That did not work. Please try again.', taken: 'That number is already used.',
-    oneOff: 'Someone else (no company)', oneOffShort: 'One-off customer', oneOffHint: 'No company is added. Type their name under "Client name on the document" and their email.', needName: 'Type their name under "Client name on the document".',
+    oneOff: 'Someone else (no company)', oneOffShort: 'One-off customer', oneOffHint: 'No company is added. Type their name and email.', needName: 'Type their name under "Client name on the document".',
     required: 'Fill in the customer, the number and at least one service with an amount.', pcts: 'Give each payment stage a name and a percentage; together they must make 100%.',
     terms: 'Payment terms', stage: 'Stage name', share: '%', addStage: 'Add a stage', drop: 'Remove', sum: 'Total of the stages', monthly: 'Monthly, paid at the start of each month',
     validUntil: 'Valid until', project: 'Title or project (printed under the heading)', currency: 'Currency', pickProject: 'Fill from one of their projects', filled: 'Filled from this client\u2019s portal record. Change anything before you save; an empty field prints as a blank line.', billTo: 'Client name on the document (leave empty to use the customer name)',
@@ -336,6 +336,11 @@ export function makeDocuments(ctx, inv) {
       }
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
+      const filled = h('p', { class: 'note', text: L.filled });
+      const markFilled = () => { filled.hidden = coPick.value === ONE_OFF; };
+      coPick.addEventListener('change', markFilled);
+      markFilled();
+      const who = emails.who({ coPick, coField: field(L.customer, coPick), nameField: field(L.billTo, billTo), nameInput: billTo, emailNode: email.node, fixed: !isNew });
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: isNew ? (isContract ? L.newContract : L.newQuote) : `${L.edit} ${rec.doc_no}` }), back()),
         !isNew && (rec.shared_at || rec.sent_at) ? h('p', { class: 'pmsg err', text: signing.L.editSent }) : null,
@@ -348,15 +353,15 @@ export function makeDocuments(ctx, inv) {
           const stages = terms.values();
           if (!stages) return msg(note, L.pcts);
           const c = client(coPick.value) || {};
-          const who = consultant();
+          const sign = consultant();
           const row = { kind: k, doc_no: no.value.trim(), doc_date: date.value || today(), valid_until: isContract ? null : valid.value || null,
             project: project.value.trim() || null, currency: cur.value, items, amount, discount_kind, discount_value,
             bill_to: billTo.value.trim() || c.name || c.name_ar || null, bill_email: email.value() || null,
             note: noteBox.value.trim() || null,
             data: { client_address: address.value.trim(), rep_name: repName.value.trim(), rep_title: repTitle.value.trim(),
               stages, ...pctsOf(stages), days: n(days), body: body.value,
-              consultant: who, company: data.info.company || 'info@imengineering.net · imengineering.net',
-              signer: who.split(',')[0], signer_title: isContract ? 'CEO, trading as IM Engineering' : 'CEO',
+              consultant: sign, company: data.info.company || 'info@imengineering.net · imengineering.net',
+              signer: sign.split(',')[0], signer_title: isContract ? 'CEO, trading as IM Engineering' : 'CEO',
               ...(coPick.value === ONE_OFF ? { one_off: true } : {}) } };
           save.disabled = true;
           const q = isNew ? sb.from('billing_docs').insert({ client_id: coPick.value, ...row }) : sb.from('billing_docs').update(row).eq('id', rec.id);
@@ -367,12 +372,11 @@ export function makeDocuments(ctx, inv) {
           if (k !== kind) { kind = k; contract = isContract; }
           reloadTo(saved.id);
         } },
-          svcField, h('div', { class: 'row2' }, field(L.customer, coPick), field(L.number, no)),
-          h('p', { class: 'note', text: L.filled }), oneOffHint,
+          who.bar, h('div', { class: 'row2' }, who.slot, field(L.number, no)), who.mailSlot, oneOffHint, filled, svcField,
           h('div', { class: 'row2' }, field(L.date, date), isContract ? field(L.days, days) : field(L.validUntil, valid)),
           prBox, field(L.project, project),
-          field(L.currency, cur), email.node,
-          field(L.billTo, billTo), field(L.address, address),
+          field(L.currency, cur), who.emailHome,
+          who.nameHome, field(L.address, address),
           h('div', { class: 'row2' }, field(L.repName, repName), field(L.repTitle, repTitle)),
           editor.nodes, terms.nodes,
           field(L.body, body, L.bodyHint), field(L.note, noteBox), save, note));

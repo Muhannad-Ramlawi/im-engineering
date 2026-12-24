@@ -6,10 +6,10 @@ export const ONE_OFF = '00000000-0000-4000-8000-0000000000ff';
 const STR = {
   en: { typeIt: 'Type the email to send to.', kept: 'your default', main: 'main contact', used: 'used last time', login: 'portal login', contact: 'contact',
     hint: 'Suggested: {e} ({w}). Change it if you like.', none: 'No email is saved for this customer yet.',
-    keep: 'Always suggest this email for this customer' },
+    keep: 'Always suggest this email for this customer', who: 'Who is it for?', whoCompany: 'A company in the portal', whoOther: 'Anyone else (name and email)' },
   ar: { typeIt: 'اكتب البريد الذي سترسل إليه.', kept: 'العنوان الافتراضي', main: 'المسؤول الرئيسي', used: 'آخر عنوان مستخدم', login: 'حساب دخول', contact: 'جهة اتصال',
     hint: 'المقترح: {e} ({w}). يمكنك تغييره.', none: 'لا يوجد بريد محفوظ لهذا العميل بعد.',
-    keep: 'اقترح هذا البريد دائما لهذا العميل' }
+    keep: 'اقترح هذا البريد دائما لهذا العميل', who: 'لمن المستند؟', whoCompany: 'شركة في البوابة', whoOther: 'أي شخص آخر (اسم وبريد)' }
 };
 const ADDRESS = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/;
 const clean = e => String(e || '').trim().toLowerCase();
@@ -86,5 +86,27 @@ export function makeEmailPick(ctx) {
     const node = h('div', null, field(label, input), options, hint, keepRow);
     return { node, input, setClient, commit, value: () => input.value.trim() };
   }
-  return { known, box };
+  // the first choice on a new document: a company in the portal, or anyone else by name and email.
+  // For anyone else, the name and email boxes move up to where the company was.
+  function who({ coPick, coField, nameField, nameInput, emailNode, fixed }) {
+    const slot = h('div'), mailSlot = h('div'), nameHome = h('div'), emailHome = h('div');
+    const buttons = [false, true].map(other => h('button', { type: 'button', text: other ? L.whoOther : L.whoCompany, onclick: () => {
+      if ((coPick.value === ONE_OFF) === other) return;
+      nameInput.value = '';
+      coPick.value = other ? ONE_OFF : '';
+      coPick.dispatchEvent(new coPick.ownerDocument.defaultView.Event('change'));
+    } }));
+    const bar = fixed ? null : h('div', { class: 'pwho', role: 'group', 'aria-label': L.who }, h('span', { text: L.who }), ...buttons);
+    const draw = () => {
+      const other = !fixed && coPick.value === ONE_OFF;
+      buttons.forEach((b, i) => b.setAttribute('aria-pressed', String((coPick.value === ONE_OFF) === !!i)));
+      slot.replaceChildren(other ? nameField : coField);
+      if (other) mailSlot.replaceChildren(emailNode);
+      else { nameHome.replaceChildren(nameField); emailHome.replaceChildren(emailNode); mailSlot.replaceChildren(); }
+    };
+    coPick.addEventListener('change', draw);
+    draw();
+    return { bar, slot, mailSlot, nameHome, emailHome };
+  }
+  return { known, box, who };
 }
