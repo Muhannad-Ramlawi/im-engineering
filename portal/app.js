@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=111';
-import { makeInvoices } from './invoices.js?v=111';
-import { makeReceipts } from './receipts.js?v=111';
-import { makeDocuments } from './documents.js?v=111';
-import { makeBusiness, categoryName, methodLabel } from './business.js?v=111';
-import { makeSigning } from './signing.js?v=111';
-import { ONE_OFF } from './emailpick.js?v=111';
+import { STR } from './strings.js?v=112';
+import { makeInvoices } from './invoices.js?v=112';
+import { makeReceipts } from './receipts.js?v=112';
+import { makeDocuments } from './documents.js?v=112';
+import { makeBusiness, categoryName, methodLabel } from './business.js?v=112';
+import { makeSigning } from './signing.js?v=112';
+import { ONE_OFF } from './emailpick.js?v=112';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -273,11 +273,25 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     i.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="${ICON_PATHS[k] || ICON_PATHS.files}"/></svg>`;
     return i;
   }
+  // the menu, grouped so each role finds things by what they want to do ('' has no heading, '-' only a gap)
+  const CLIENT_MENU = [['', ['dash', 'notes', 'search']], ['grpProject', ['work', 'updates', 'snags']], ['grpReview', ['submittals', 'variations', 'rfis', 'data']],
+    ['grpMoney', ['invoices', 'pay', 'mypay']], ['grpDocs', ['contract', 'files']], ['grpContact', ['chat', 'teamchat', 'jobs', 'support']], ['-', ['settings']]];
+  const TEAM_MENU = [['', ['dash', 'notes', 'search']], ['grpWork', ['clients', 'teamchat', 'internal', 'enquiries']],
+    ['grpMoney', ['business', 'money', 'invoices', 'mypay']], ['grpManage', ['accounts', 'storage', 'activity']], ['-', ['settings']]];
+  const menuGroups = (tabs, plan) => {
+    const known = plan.flatMap(g => g[1]);
+    const groups = plan.map(([g, keys]) => [g, keys.map(k => tabs.find(t => t[0] === k)).filter(Boolean)]);
+    groups.push(['-', tabs.filter(t => !known.includes(t[0]))]);
+    return groups.filter(([, list]) => list.length);
+  };
+  const groupHead = g => (g === '' ? null : h('div', { class: g === '-' ? 'pgroupgap' : 'pgrouphead', role: 'presentation', text: g === '-' ? '' : T[g] }));
+  const drawMenu = (tabBar, tabs, plan, button) => clear(tabBar).append(...menuGroups(tabs, plan).flatMap(([g, list]) => [groupHead(g), ...list.map(button)]));
   // phones: a bar fixed at the bottom with the main tabs and More; More opens every other tab
   const MORE_ICON = 'M4 6h16M4 12h16M4 18h16';
-  function drawMobileNav(holder, tabs, current, labelOf, pick, primary) {
-    const main = primary.filter(k => tabs.some(t => t[0] === k));
-    const rest = tabs.filter(t => !main.includes(t[0]));
+  function drawMobileNav(holder, tabs, current, labelOf, pick, primary, plan) {
+    const main = primary.filter(k => tabs.some(t => t[0] === k)).slice(0, 4);
+    // Search and Notifications are always in the top bar, so More leaves them out
+    const rest = tabs.filter(t => !main.includes(t[0]) && t[0] !== 'search' && t[0] !== 'notes');
     const restOn = rest.some(t => t[0] === current);
     const dot = label => /\(\d+\)$/.test(label);
     const short = label => label.replace(/\s*\(\d+\)$/, '');
@@ -288,11 +302,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(sheet).append(h('div', { class: 'pmsheetbg', onclick: close }),
       h('div', { class: 'pmsheetbox' },
         h('div', { class: 'pmsheethead' }, h('b', { text: T.navMore }), h('button', { class: 'linkbtn', type: 'button', text: T.cancel, onclick: close })),
-        h('div', { class: 'pmsheetgrid' }, rest.map(([k, t]) => {
+        menuGroups(rest, plan).map(([g, list]) => [groupHead(g), h('div', { class: 'pmsheetgrid' }, list.map(([k, t]) => {
           const label = labelOf(k, t);
           return h('button', { type: 'button', class: 'pmtile' + (k === current ? ' on' : ''), onclick: () => go(k) },
             tabIcon(k), h('span', { text: short(label) }), dot(label) ? h('i', { class: 'pmdot', text: label.match(/\((\d+)\)$/)[1] }) : null);
-        })),
+        }))]),
         h('button', { class: 'btn line pmsignout', type: 'button', text: T.signOut, onclick: () => { close(); signOut(); } })));
     const bar = h('nav', { class: 'pmnav pnoprint', 'aria-label': T.navMain },
       ...main.map(k => {
@@ -1421,29 +1435,31 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         msg(pkNote, T.pkSetupFail);
       } }), pkNote);
     }
-    clear(panel).append(section(T.tabSettings,
-      me.role === 'admin' ? alertBlock() : null,
-      me.role === 'client' ? h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
-        h('p', { class: 'note', text: T.setNotesClient.replace('{e}', me.email) })) : h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
-        h('p', { class: 'note', text: T.setNotesLead }),
-        h('label', { class: 'pswitchrow' }, h('span', { class: 'pswitchtext' }, h('b', { text: T.swEmail }), h('small', { dir: 'ltr', text: me.email })), (box.classList.add('pswitchbox'), box.setAttribute('role', 'switch'), box)),
-        h('p', { class: 'note', text: T.setEmailHint }), emailNote),
-      h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
-        h('p', { class: 'note', text: T.setDeviceLead }), pushControls()),
-      h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart),
-      nameBlock(me),
-      phoneBlock(me),
-      passBlock(),
-      h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
-        h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
-      whatsappBlock(me),
-      instapayBlock(me),
-      autoBlock(me),
-      receiptBlock(me),
-      isManager(me) ? emailSwitchBlock() : null,
-      isManager(me) ? storageBlock() : null,
-      me.role !== 'admin' ? deleteBlock() : null,
-      privacyBlock()));
+    const pages = [['account', T.stAccount, [nameBlock(me), phoneBlock(me), passBlock(), h('div', { class: 'psetblock' }, h('h3', { text: T.setBio }), pkPart),
+        h('div', { class: 'psetblock' }, h('h3', { text: T.tourTitle }), h('p', { class: 'note', text: T.tourLead }),
+          h('button', { class: 'btn line small', type: 'button', text: T.tourAgain, onclick: () => showTour(me) })),
+        me.role !== 'admin' ? deleteBlock() : null, privacyBlock()]],
+      ['alerts', T.setNotesTitle, [me.role === 'client' ? h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
+          h('p', { class: 'note', text: T.setNotesClient.replace('{e}', me.email) })) : h('div', { class: 'psetblock' }, h('h3', { text: T.setNotesTitle }),
+          h('p', { class: 'note', text: T.setNotesLead }),
+          h('label', { class: 'pswitchrow' }, h('span', { class: 'pswitchtext' }, h('b', { text: T.swEmail }), h('small', { dir: 'ltr', text: me.email })), (box.classList.add('pswitchbox'), box.setAttribute('role', 'switch'), box)),
+          h('p', { class: 'note', text: T.setEmailHint }), emailNote),
+        h('div', { class: 'psetblock' }, h('h3', { text: T.setDevice }),
+          h('p', { class: 'note', text: T.setDeviceLead }), pushControls())]],
+      ['company', T.stCompany, [me.role === 'admin' ? alertBlock() : null, whatsappBlock(me), instapayBlock(me), autoBlock(me), receiptBlock(me),
+        isManager(me) ? emailSwitchBlock() : null, isManager(me) ? storageBlock() : null]]]
+      .map(([k, t, blocks]) => [k, t, blocks.filter(Boolean)]).filter(x => x[2].length);
+    let cur = sessionStorageGet('st') || 'account';
+    if (!pages.some(x => x[0] === cur)) cur = 'account';
+    const bodies = pages.map(([k, , blocks]) => h('div', { 'data-st': k }, blocks));
+    const pills = h('div', { class: 'ptabs psubtabs pnoprint', role: 'tablist' });
+    const drawPills = () => {
+      clear(pills).append(...pages.map(([k, t]) => h('button', { type: 'button', role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', text: t,
+        onclick: () => { cur = k; sessionStorageSet('st', k); drawPills(); } })));
+      bodies.forEach(b => { b.hidden = b.dataset.st !== cur; });
+    };
+    drawPills();
+    clear(panel).append(section(T.tabSettings, pills, ...bodies));
     const r = await sb.from('portal_prefs').select('email_alerts').maybeSingle();
     if (r && !r.error && r.data) box.checked = r.data.email_alerts !== false;
     box.disabled = !!(r && r.error);
@@ -1674,29 +1690,27 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   // --- data ------------------------------------------------------------------
   async function loadClientData(clientId) {
     const by = q => (clientId ? q.eq('client_id', clientId) : q);
-    const [work, inv, pay, docs, com, req] = await Promise.all([
+    const [work, inv, pay, docs, com, req, dr, su, sm, vo, sn, wl, pn, pr, ms, rf, mg] = await Promise.all([
       by(sb.from('work_items').select('*')).order('created_at', { ascending: true }),
       by(sb.from('invoices').select('*')).order('issue_date', { ascending: false }),
       by(sb.from('payments').select('*')).order('paid_on', { ascending: false }),
       by(sb.from('documents').select('*').eq('area', 'client')).order('created_at', { ascending: false }),
       by(sb.from('document_comments').select('*')).order('created_at', { ascending: true }),
-      by(sb.from('client_requests').select('*')).order('created_at', { ascending: false })
-    ]);
-    const err = work.error || inv.error || pay.error || docs.error || com.error || req.error;
-    if (err) throw err;
-    const [dr, su, sm] = await Promise.all([
+      by(sb.from('client_requests').select('*')).order('created_at', { ascending: false }),
       by(sb.from('data_requests').select('*')).order('created_at', { ascending: false }),
       by(sb.from('site_updates').select('*')).order('taken_on', { ascending: false }).order('created_at', { ascending: false }),
-      by(sb.from('submittals').select('*')).order('created_at', { ascending: false })]);
-    const [vo, sn] = await Promise.all([by(sb.from('variations').select('*')).order('created_at', { ascending: false }),
-      by(sb.from('snags').select('*')).order('created_at', { ascending: false })]);
-    const wl = await sb.from('rfis').select('work_item_id').limit(1);
-    WORK_DB = !wl.error;
-    const pn = await by(sb.from('payment_notices').select('*')).order('created_at', { ascending: false });
-    const [pr, ms, rf, mg] = await Promise.all([by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
+      by(sb.from('submittals').select('*')).order('created_at', { ascending: false }),
+      by(sb.from('variations').select('*')).order('created_at', { ascending: false }),
+      by(sb.from('snags').select('*')).order('created_at', { ascending: false }),
+      sb.from('rfis').select('work_item_id').limit(1),
+      by(sb.from('payment_notices').select('*')).order('created_at', { ascending: false }),
+      by(sb.from('projects').select('*')).order('created_at', { ascending: true }),
       by(sb.from('milestones').select('*')).order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }),
       by(sb.from('rfis').select('*')).order('created_at', { ascending: false }),
       by(sb.from('messages').select('*')).order('created_at', { ascending: false }).limit(1000)]);
+    const err = work.error || inv.error || pay.error || docs.error || com.error || req.error;
+    if (err) throw err;
+    WORK_DB = !wl.error;
     return { milestones: (ms && !ms.error && ms.data) || [], work: work.data || [], invoices: inv.data || [], payments: pay.data || [], docs: docs.data || [],
       comments: com.data || [], requests: req.data || [], dataRequests: (dr && !dr.error && dr.data) || [],
       updates: (su && !su.error && su.data) || [], submittals: (sm && !sm.error && sm.data) || [],
@@ -1803,16 +1817,15 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return row;
     });
     return h('section', { class: 'psec pnoprint' }, h('h2', { text: T.projTitle }), h('p', { class: 'note', text: T.projLead }),
-      h('div', { class: canEdit ? 'pgrid' : null },
-        table([T.projName, T.projLocation, T.colStatus, canEdit ? '' : null].filter(x => x !== null), rows, T.projEmpty),
-        canEdit ? simpleForm(T.projAdd, projFields({}), async (f, note) => {
-          if (!val(f, 'name')) return msg(note, T.required);
-          const { data: made, error } = await sb.from('projects').insert(Object.assign({ client_id: cid }, projRecord(f))).select('*').single();
-          if (error || !made) return msg(note, T.failed);
-          const cover = f.elements.cover && f.elements.cover.files[0];
-          if (cover) { msg(note, T.uploading, true); const err = await saveCover(made, cover); if (err) { msg(note, err); return false; } }
-          reload(); return true;
-        }) : null));
+      canEdit ? opener(`+ ${T.projAdd}`, simpleForm(T.projAdd, projFields({}), async (f, note) => {
+        if (!val(f, 'name')) return msg(note, T.required);
+        const { data: made, error } = await sb.from('projects').insert(Object.assign({ client_id: cid }, projRecord(f))).select('*').single();
+        if (error || !made) return msg(note, T.failed);
+        const cover = f.elements.cover && f.elements.cover.files[0];
+        if (cover) { msg(note, T.uploading, true); const err = await saveCover(made, cover); if (err) { msg(note, err); return false; } }
+        reload(); return true;
+      })) : null,
+      table([T.projName, T.projLocation, T.colStatus, canEdit ? '' : null].filter(x => x !== null), rows, T.projEmpty));
   }
   const projFields = p => [
     field(T.projName, h('input', { name: 'name', required: true, maxlength: '200', value: p.name || '' })),
@@ -1950,14 +1963,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     return h('section', { class: 'psec' },
       h('h2', { text: T.msTitle }), h('p', { class: 'note', text: T.msLeadTasks }),
-      h('div', { class: canEdit ? 'pgrid' : null },
-        groups.length ? h('div', { class: 'ptltasks' }, groups.map(([w, ms]) => card(w, ms))) : h('p', { class: 'pempty', text: T.msEmpty }),
-        canEdit ? simpleForm(T.msAdd, msFields({}, work), async (f, note) => {
-          if (!val(f, 'title')) return msg(note, T.required);
-          const { error } = await sb.from('milestones').insert(Object.assign({ client_id: cid }, msRecord(f, work)));
-          if (error) return msg(note, T.failed);
-          reload(); return true;
-        }) : null));
+      canEdit ? opener(`+ ${T.msAdd}`, simpleForm(T.msAdd, msFields({}, work), async (f, note) => {
+        if (!val(f, 'title')) return msg(note, T.required);
+        const { error } = await sb.from('milestones').insert(Object.assign({ client_id: cid }, msRecord(f, work)));
+        if (error) return msg(note, T.failed);
+        reload(); return true;
+      })) : null,
+      groups.length ? h('div', { class: 'ptltasks' }, groups.map(([w, ms]) => card(w, ms))) : h('p', { class: 'pempty', text: T.msEmpty }));
   }
   const msFields = (m, work) => [
     (work || []).length ? field(T.msTask, select('work_item_id', [['', T.msGeneral], ...work.map(w => [w.id, w.title])], m.work_item_id || '')) : null,
@@ -2351,7 +2363,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     return out;
   }
   // Pay tab (clients): the full balance or an amount they choose, through InstaPay, then the screenshot
-  async function tabPay(panel, data, me, reload) {
+  async function tabPay(panel, data, me, reload, openSupport) {
     clear(panel).append(loadingEl());
     const c = await instapay();
     const owed = balances(data);
@@ -2421,7 +2433,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     sync();
     const sent = data.payNotices.slice(0, 10);
     clear(panel).append(section(T.tabPay,
-      !c.instapay_link && !c.instapay_address && !c.instapay_qr ? h('p', { class: 'note', text: T.payNotReady }) : form,
+      !c.instapay_link && !c.instapay_address && !c.instapay_qr ? [h('p', { class: 'note', text: T.payNotReady }),
+        openSupport ? h('button', { class: 'btn line small', type: 'button', text: T.tabSupport, onclick: openSupport }) : null] : form,
       sent.length ? h('div', { class: 'ppaysent' }, h('h3', { text: T.paySentTitle }),
         table([T.colAdded, T.payAmount, T.colStatus], sent.map(n => h('tr', null, h('td', { text: fmtDate(n.created_at) }),
           h('td', { class: 'num', dir: 'ltr', text: money(n.amount, n.currency) }),
@@ -2922,9 +2935,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
   const updatesSection = (data, editable, reload, cid, emptyText) => h('section', { class: 'psec' },
     h('h2', { text: T.updatesTitle }), h('p', { class: 'note', text: T.updatesLead }),
-    h('div', { class: editable ? 'pgrid' : null },
-      data.updates.length ? h('div', { class: 'pupdlist' }, updateCards(data, editable, reload)) : h('p', { class: 'pempty', text: emptyText }),
-      editable ? updateForm(cid, data, reload) : null));
+    editable ? opener(`+ ${T.updAdd}`, updateForm(cid, data, reload)) : null,
+    data.updates.length ? h('div', { class: 'pupdlist' }, updateCards(data, editable, reload)) : h('p', { class: 'pempty', text: emptyText }));
 
   // --- work submittals: sent to the client for approval ---------------------------
   const SB_KINDS = ['drawing', 'material', 'method', 'report', 'other'];
@@ -4004,35 +4016,46 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         h('p', { class: 'note', text: T.supNote }))));
   }
 
-  async function viewClient(me) {
+  let clientDraw = 0;
+  async function viewClient(me, again) {
+    // if the person signs out or a newer redraw starts while this one is loading, this one is dropped
+    const at = routeId, mineDraw = ++clientDraw;
+    const stale = () => at !== routeId || mineDraw !== clientDraw;
     isClientView = true;
     doc.documentElement.classList.add('psigned');
     doc.documentElement.classList.remove('pteamview');
-    const reloadClient = () => viewClient(me);
+    const reloadClient = () => viewClient(me, true);
     refreshView = reloadClient;
     const company = (AR && me.client_name_ar) || me.client_name || '';
     const body = h('div');
-    const co = await sb.from('clients').select('logo_path').eq('id', me.client_id).maybeSingle();
+    const logo = sb.from('clients').select('logo_path').eq('id', me.client_id).maybeSingle();
+    const loading = Promise.all([loadClientData(null), sb.from('team_messages').select('id', { count: 'exact', head: true }).then(r => r, () => null), myPayments()]);
+    loading.catch(() => {});
+    const co = await logo;
+    if (stale()) return;
     const logoPath = co && co.data ? co.data.logo_path : null;
-    clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' },
+    const frame = h('section', { class: 'band' }, h('div', { class: 'wrap' },
       bar(me), printHead(company, logoPath),
       h('div', { class: 'phead pnoprint' }, greeting(me),
         h('div', { class: 'pco' }, logoImg(logoPath, company), h('div', null, h('span', { class: 'kicker', text: T.yourCompany }), h('b', { text: company })))),
-      body)));
-    body.append(loadingEl());
-    let all;
-    try { all = await loadClientData(null); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      body));
+    // the first time, the page frame and a loading outline show at once; after that the old page stays until the new one is ready
+    if (!again) { body.append(loadingEl()); clear(root).append(frame); }
+    let all, dm, mine;
+    try { [all, dm, mine] = await loading; } catch (e) { if (stale()) return; clear(root).append(frame); return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+    if (stale()) return;
+    const keep = win.scrollY;
+    if (again) clear(root).append(frame);
     setProjects(all.projects, 'cp');
     let data = scopeData(all, PROJ.cur);
     let waiting = 0;
     let toReview = 0;
-    let hasDm = false;
-    try { const r = await sb.from('team_messages').select('id', { count: 'exact', head: true }); hasDm = !r.error && r.count > 0; } catch (e) { /* none */ }
+    const hasDm = !!(dm && !dm.error && dm.count > 0);
     const tabs = [['dash', T.tabDash], ['invoices', T.invTitle], ['work', T.tabWork], ['pay', T.tabPay], ['updates', T.tabUpdates],
       ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ['variations', T.voTitle], ['snags', T.snTitle], ['data', T.drTab],
       ['contract', T.tabContract], ['files', T.docsTitle], ['jobs', T.reqTitle], ['chat', T.tabChat], ...(hasDm ? [['teamchat', T.tabPrivate]] : []), ['search', T.tabSearch], ['notes', T.tabNotes], ['support', T.tabSupport], ['settings', T.tabSettings]];
     const addMyPay = () => { if (!tabs.some(t => t[0] === 'mypay')) tabs.splice(tabs.findIndex(t => t[0] === 'notes'), 0, ['mypay', T.tabMyPay]); };
-    if ((await myPayments()).length) addMyPay();
+    if (mine.length) addMyPay();
     let rfiWait = 0, voWait = 0, snWait = 0;
     const counted = (k, t) => (k === 'submittals' && toReview ? `${t} (${toReview})` : k === 'data' && waiting ? `${t} (${waiting})`
       : k === 'rfis' && rfiWait ? `${t} (${rfiWait})` : k === 'variations' && voWait ? `${t} (${voWait})`
@@ -4049,8 +4072,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const mnav = h('div', { class: 'pmnavwrap' });
     const clientLabel = (k, t) => (k === 'notes' && unread ? `${t} (${unread})` : counted(k, t));
     const drawBar = () => {
-      clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, clientLabel(k, t), k === current, () => go(k))));
-      drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'invoices', 'chat', 'notes']);
+      drawMenu(tabBar, tabs, CLIENT_MENU, ([k, t]) => tabBtn(k, clientLabel(k, t), k === current, () => go(k)));
+      drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'invoices', 'chat', 'files'], CLIENT_MENU);
     };
     const openClientNote = n => {
       if (String(n.ref || '').startsWith('doc:')) return openRef(n.ref);
@@ -4065,11 +4088,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       snWait = data.snags.filter(x => snWaitsOn(x, 'client')).length;
       drawBar();
       clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
-      if (current === 'notes') return tabNotes(panel, openClientNote, setUnread, null, () => go('settings'));
+      if (current === 'notes') return tabNotes(panel, openClientNote, setUnread, null, () => { sessionStorageSet('st', 'alerts'); go('settings'); });
       if (current === 'settings') return tabSettings(panel, me);
       if (current === 'support') return tabSupport(panel);
       if (current === 'mypay') return tabMyPay(panel);
-      if (current === 'pay') return tabPay(panel, data, me, reloadClient).then(() => { panel.append(documents().clientList()); });
+      if (current === 'pay') return tabPay(panel, data, me, reloadClient, () => go('support')).then(() => { panel.append(documents().clientList()); });
       if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
         sessionStorageSet('cp', '');
@@ -4081,10 +4104,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       const contracts = contractDocs(data);
       clear(panel).append(...(
         current === 'dash' ? [
-          waiting ? h('div', { class: 'pdrnotice pnoprint' }, h('b', { text: `${T.drWaitingYou}: ${waiting}` }),
-            h('button', { class: 'btn red small', type: 'button', text: T.drOpen, onclick: () => go('data') })) : null,
-          toReview ? h('div', { class: 'pdrnotice pnoprint' }, h('b', { text: `${T.sbWaiting}: ${toReview}` }),
-            h('button', { class: 'btn red small', type: 'button', text: T.sbOpenTab, onclick: () => go('submittals') })) : null,
+          todoCard(T.todoYou, [
+            [waiting, T.drWaitingYou, () => go('data')],
+            [toReview, T.sbWaiting, () => go('submittals')],
+            [voWait, T.todoVo, () => go('variations')],
+            [rfiWait, T.todoRfi, () => go('rfis')],
+            [snWait, T.todoSnCheck, () => go('snags')],
+            [data.invoices.filter(i => ['due', 'part', 'overdue'].includes(invoiceState(i, data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0)))).length, T.todoInvoices, () => go('invoices')]]),
           h('section', { class: 'psec' }, h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
             workDashboard(data.work), summary(data)),
           timelineSection(data, false, me.client_id, reloadClient)]
@@ -4108,10 +4134,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           documents().clientList(),
           section(T.tabContract, table(docHeads, docRows(contracts, false, reloadClient, data.comments), T.contractEmpty))]
         : current === 'files' ? [
-          section(T.docsTitle, h('div', { class: 'pgrid' },
-            clientUploadForm(me.client_id, reloadClient), table(docHeads, docRows(others, false, reloadClient, data.comments), T.docsEmpty)))]
-        : [section(T.reqTitle, h('div', { class: 'pgrid' },
-            table(reqHeads(false), requestRows(data, false), T.reqEmpty), requestForm(me.client_id, reloadClient)))]
+          section(T.docsTitle, opener(`+ ${T.cfTitle}`, clientUploadForm(me.client_id, reloadClient)),
+            table(docHeads, docRows(others, false, reloadClient, data.comments), T.docsEmpty))]
+        : [section(T.reqTitle, opener(`+ ${T.reqNew}`, requestForm(me.client_id, reloadClient)),
+            table(reqHeads(false), requestRows(data, false), T.reqEmpty))]
       ).filter(Boolean));
     };
     const picker = projPicker('cp', () => { data = scopeData(all, PROJ.cur); draw(); });
@@ -4119,6 +4145,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[nudgeSlot, picker, coverSlot, panel].filter(Boolean))), mnav);
     pushNudge(nudgeSlot, true);
     draw();
+    if (again) win.scrollTo(0, keep);
     openPending(openClientNote);
     openDocLink();
     maybeTour(me, pushAsk); pushResume();
@@ -4175,9 +4202,11 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     const mnav = h('div', { class: 'pmnavwrap' });
     const staffLabel = (k, t) => (k === 'enquiries' ? enqLabel() : k === 'notes' && unread ? `${t} (${unread})` : t);
     const drawTabs = () => {
-      clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, staffLabel(k, t),
-        k === current, () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); })));
-      drawMobileNav(mnav, tabs, current, staffLabel, k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }, ['dash', 'clients', 'teamchat', 'notes']);
+      drawMenu(tabBar, tabs, TEAM_MENU, ([k, t]) => tabBtn(k, staffLabel(k, t),
+        k === current, () => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }));
+      const main = isAdmin ? ['dash', 'clients', 'business', 'teamchat'] : me.role === 'moderator' ? ['dash', 'clients', 'teamchat', 'enquiries']
+        : ['dash', 'clients', 'teamchat', 'internal', 'invoices', 'mypay', 'settings'];
+      drawMobileNav(mnav, tabs, current, staffLabel, k => { current = k; sessionStorageSet('pt', k); drawTabs(); show(); }, main, TEAM_MENU);
     };
     const goTab = k => {
       if (inBusiness(k)) { part = k === 'money' ? 'owes' : k; k = 'business'; }
@@ -4220,7 +4249,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     };
     const notes = async () => {
       try { coNames = new Map((await getClients()).map(c => [c.id, (AR && c.name_ar) || c.name])); } catch (e) { /* names are optional */ }
-      return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
+      return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => { sessionStorageSet('st', 'alerts'); goTab('settings'); });
     };
     const show = () => (current === 'notes' ? notes() : current === 'mypay' ? tabMyPay(panel) : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
       : current === 'business' ? business().tab(panel, part && [part, part = null][0]) : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'quotes' ? documents().tab(panel, 'quote') : current === 'contracts' ? documents().tab(panel, 'contract') : current === 'money' ? tabMoney(panel, goTab)
@@ -4249,17 +4278,31 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }
   }
 
+  // what waits on the person looking, each line opening the place to do it; nothing shows when nothing waits
+  function todoCard(title, rows) {
+    const list = rows.filter(r => r[0] > 0);
+    if (!list.length) return null;
+    return h('section', { class: 'psec ptodo pnoprint' }, h('h2', { text: title }),
+      h('ul', null, list.map(([n, label, go]) => h('li', null, h('button', { type: 'button', onclick: go },
+        h('b', { class: 'ptodon', text: String(n) }), h('span', { text: label }), h('i', { class: 'ptodogo', 'aria-hidden': 'true' }))))));
+  }
+
   // the team's dashboard: every company this person works on, with the progress of its work
   async function tabDash(panel, me, goTab) {
     clear(panel).append(loadingEl());
-    let clients, work, reqs, drs;
+    let clients, work, reqs, drs, sbs, rfis, snags;
     try {
-      const [c, w, r, d] = await Promise.all([getClients(),
+      const soft = q => q.then(r => (r && !r.error && r.data) || [], () => []);
+      const [c, w, r, d, su, rf, sn] = await Promise.all([getClients(),
         sb.from('work_items').select('*').order('created_at', { ascending: true }),
         sb.from('client_requests').select('id, client_id, status'),
-        sb.from('data_requests').select('id, client_id, status')]);
+        sb.from('data_requests').select('id, client_id, status'),
+        soft(sb.from('submittals').select('client_id, status')),
+        soft(sb.from('rfis').select('client_id, status, from_client')),
+        soft(sb.from('snags').select('client_id, status'))]);
       if (w.error || r.error) throw w.error || r.error;
       clients = c; work = w.data || []; reqs = r.data || []; drs = (d && !d.error && d.data) || [];
+      sbs = su; rfis = rf; snags = sn;
     } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
     if (!clients.length) return clear(panel).append(h('p', { class: 'pempty', text: T.noCompanies }));
     const all = progressOf(work);
@@ -4276,7 +4319,21 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           h('button', { class: 'linkbtn pnoprint', type: 'button', text: T.openCompany, onclick: () => { sessionStorageSet('pc', c.id); goTab('clients'); } })),
         workDashboard(cw, { limit: 6 }));
     });
+    // one line per company and kind of thing, opening that company's page on that section
+    const todo = [];
+    clients.forEach(c => {
+      const name = (AR && c.name_ar) || c.name;
+      const open = sec => () => { sessionStorageSet('pc', c.id); sessionStorageSet(`pp:${c.id}`, ''); sessionStorageSet('pcs', sec); goTab('clients'); };
+      const count = (list, test) => list.filter(x => x.client_id === c.id && test(x)).length;
+      [[count(reqs, x => x.status === 'new'), T.newRequests, 'jobs'],
+        [count(drs, x => x.status === 'submitted'), T.drNewData, 'data'],
+        [count(sbs, x => x.status === 'revise' || x.status === 'rejected'), T.todoSbBack, 'submittals'],
+        [count(rfis, x => rfiWaitsOn(x, 'team')), T.todoRfi, 'rfis'],
+        [count(snags, x => snWaitsOn(x, 'team')), T.todoSnFix, 'snags']]
+        .forEach(([n, label, sec]) => todo.push([n, `${name}: ${label}`, open(sec)]));
+    });
     clear(panel).append(
+      todoCard(T.todoTeam, todo),
       printHead(isManager(me) || me.all_clients ? T.allClients : T.yourCompanies, null),
       h('div', { class: 'ptitlebar' }, h('h2', { text: T.dashTitle }), printBtn()),
       h('div', { class: 'pstats' },
@@ -4284,8 +4341,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           [T.newRequests, String(newReqs), newReqs > 0]]
           .map(([k, v, red]) => h('div', { class: red ? 'due' : null }, h('span', { text: k }), h('b', { dir: 'ltr', text: v })))),
       me.role === 'admin' ? visitsBlock() : null,
-      isManager(me) ? storageBlock(true) : null,
-      ...cards);
+      ...cards,
+      isManager(me) ? storageBlock(true) : null);
   }
 
   // Where the person was (tab, company, project) is kept on the device, so reopening the app returns them there
@@ -4390,20 +4447,26 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     pick.addEventListener('change', () => { cid = pick.value; sessionStorageSet('pc', cid); load(); });
     clear(panel).append(h('div', { class: 'ppick' }, field(T.pickCompany, pick)), body);
 
+    let shown = null;
     async function load() {
-      clear(body).append(loadingEl());
-      let all;
-      try { all = await loadClientData(cid); } catch (e) { return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
-      const cr = can.contacts ? await sb.from('client_contacts').select('*').eq('client_id', cid).order('created_at', { ascending: true }) : null;
+      const asked = cid;
+      if (shown !== asked) clear(body).append(loadingEl());
+      let all, cr;
+      try {
+        [all, cr] = await Promise.all([loadClientData(asked),
+          can.contacts ? sb.from('client_contacts').select('*').eq('client_id', asked).order('created_at', { ascending: true }) : null]);
+      } catch (e) { shown = null; return clear(body).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
+      if (asked !== cid) return; // another company was picked meanwhile
+      shown = asked;
       const contacts = (cr && !cr.error && cr.data) || [];
       const c = clients.find(x => x.id === cid) || {};
       const name = (AR && c.name_ar) || c.name || '';
       setProjects(all.projects, `pp:${cid}`);
       let data = scopeData(all, PROJ.cur);
       const sub = h('div', { class: 'ppanel' });
-      const subs = [['overview', T.subOverview], ['projects', T.projTitle], ['work', T.tabWorkPay], ['updates', T.tabUpdates], ['submittals', T.tabSubmittals],
-        ['rfis', T.tabRfis], ...(can.money ? [['variations', T.voTitle]] : []), ['snags', T.snTitle],
-        ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle], ['chat', T.tabChat]];
+      const subs = [['overview', T.subOverview], ['chat', T.tabChat], ['work', T.tabWorkPay], ['projects', T.projTitle], ['updates', T.tabUpdates],
+        ['submittals', T.tabSubmittals], ['rfis', T.tabRfis], ...(can.money ? [['variations', T.voTitle]] : []), ['snags', T.snTitle],
+        ['data', T.drTab], ['files', T.subFiles], ['jobs', T.reqTitle]];
       let cur = sessionStorageGet('pcs') || 'overview';
       if (!subs.some(x => x[0] === cur)) cur = 'overview';
       const subBar = h('div', { class: 'ptabs psubtabs pnoprint', role: 'tablist' });
@@ -4433,20 +4496,18 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             workDashboard(data.work),
             can.money ? summary(data) : null,
             timelineSection(data, can.work, cid, load),
-            can.contacts ? h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }), h('div', { class: 'pgrid' },
-              table(contactHeads(true), contactRows(contacts, true, load), T.contactsEmpty),
-              contactForm(cid, load))) : null]
+            can.contacts ? h('section', { class: 'psec pnoprint' }, h('h2', { text: T.contactsTitle }),
+              opener(`+ ${T.addContact}`, contactForm(cid, load)),
+              table(contactHeads(true), contactRows(contacts, true, load), T.contactsEmpty)) : null]
           : cur === 'projects' ? [projectsSection(cid, can.work, load)]
           : cur === 'work' ? [
             can.money ? h('div', { class: 'ptitlebar pnoprint' }, h('span'), statementBtn(() => statementView(sub, data, name, c.logo_path, drawSub))) : null,
-            section(T.workTitle, h('div', { class: 'pgrid' },
-              table(workHeads(can.work, !can.money), workRows(data, can.work, load, !can.money), T.workEmpty), can.work ? workForm(cid, load, !can.money) : null)),
-            can.money ? section(T.invTitle, h('div', { class: 'pgrid' },
-              table(invHeads(isAdm), invoiceRows(data, isAdm, load), T.invEmpty),
-              isAdm ? invoiceForm(cid, data, load) : h('p', { class: 'note', text: T.financeAdminOnly }))) : null,
-            can.money ? section(T.payTitle, h('div', { class: 'pgrid' },
-              table(payHeads(isAdm), paymentRows(data, isAdm, load), T.payEmpty),
-              isAdm && data.invoices.length ? paymentForm(cid, data, load) : null)) : null,
+            section(T.workTitle, can.work ? opener(`+ ${T.addWork}`, workForm(cid, load, !can.money)) : null,
+              table(workHeads(can.work, !can.money), workRows(data, can.work, load, !can.money), T.workEmpty)),
+            can.money ? section(T.invTitle, isAdm ? opener(`+ ${T.addInvoice}`, invoiceForm(cid, data, load)) : h('p', { class: 'note', text: T.financeAdminOnly }),
+              table(invHeads(isAdm), invoiceRows(data, isAdm, load), T.invEmpty)) : null,
+            can.money ? section(T.payTitle, isAdm && data.invoices.length ? opener(`+ ${T.addPayment}`, paymentForm(cid, data, load)) : null,
+              table(payHeads(isAdm), paymentRows(data, isAdm, load), T.payEmpty)) : null,
             can.money && data.payNotices.length ? payNoticesSection(data, load) : null]
           : cur === 'updates' ? [updatesSection(data, can.work, load, cid, T.updatesEmpty)]
           : cur === 'submittals' ? [submittalsSection(data, 'team', load, cid, can.work)]
@@ -4455,18 +4516,16 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           : cur === 'snags' ? [snagSection(data, 'team', load, cid, can.work)]
           : cur === 'chat' ? [chatSection(data, 'team', cid, load)]
           : cur === 'data' ? [
-            section(T.drTitle, h('div', { class: 'pgrid' },
+            section(T.drTitle, can.requests ? opener(`+ ${T.drNew}`, dataRequestForm(cid, load)) : null,
               data.dataRequests.length ? h('div', { class: 'pdrlist' }, dataRequestCards(Object.assign({}, data, { canEdit: can.requests }), 'team', load))
-                : h('p', { class: 'pempty', text: T.drEmpty }),
-              can.requests ? dataRequestForm(cid, load) : null))]
+                : h('p', { class: 'pempty', text: T.drEmpty }))]
           : cur === 'files' ? [
             can.files ? opener(`+ ${T.postTitle}`, uploadForm('client', cid, load)) : null,
             section(T.docsTitle, table(docHeads, docRows(data.docs, can.files, load, data.comments), T.docsEmpty)),
             section(T.tabContract, h('p', { class: 'note', text: T.contractHint }),
               table(docHeads, docRows(contractDocs(data), can.files, load, data.comments), T.contractEmptyTeam))]
-          : [section(T.reqTitle, h('div', { class: 'pgrid' },
-              table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty),
-              can.requests ? requestForm(cid, load) : null))]
+          : [section(T.reqTitle, can.requests ? opener(`+ ${T.reqNew}`, requestForm(cid, load)) : null,
+              table(reqHeads(can.requests), requestRows(data, can.requests, load), T.reqEmpty))]
         ).filter(Boolean));
       };
       clear(body).append(...[head, picker, subBar, sub].filter(Boolean));
@@ -4568,11 +4627,13 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   }
 
   async function tabInternal(panel) {
+    let drawn = null;
     const load = async () => {
-      clear(panel).append(loadingEl());
+      if (!drawn || !panel.contains(drawn)) clear(panel).append(loadingEl());
       const { data, error } = await sb.from('documents').select('*').eq('area', 'internal').order('created_at', { ascending: false });
       if (error) return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail }));
-      clear(panel).append(h('p', { class: 'lead', text: T.internalLead }),
+      drawn = h('p', { class: 'lead', text: T.internalLead });
+      clear(panel).append(drawn,
         opener(`+ ${T.postTitle}`, uploadForm('internal', null, load)),
         section(T.docsTitle, table(docHeads, docRows(data || [], true, load, null), T.docsEmpty)));
     };
@@ -4602,23 +4663,23 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
 
   async function tabAccounts(panel, goTab, myAdminEmail) {
     let loginFlash = '';
+    let drawn = null;
     const load = async () => {
       const flash = loginFlash; loginFlash = '';
-      clear(panel).append(loadingEl());
+      if (!drawn || !panel.contains(drawn)) clear(panel).append(loadingEl());
       let clients, people, allProjects = [], nameReqs = [], accReqs = [];
       try {
-        clients = await getClients();
-        const r = await sb.rpc('portal_access_list');
+        let r, ci, pr, nq, aq;
+        [clients, r, ci, pr, nq, aq] = await Promise.all([getClients(), sb.rpc('portal_access_list'), sb.from('portal_access').select('email, can_invoices'),
+          sb.from('projects').select('id, client_id, name, name_ar').order('created_at', { ascending: true }),
+          sb.from('name_requests').select('*').eq('status', 'pending').order('created_at', { ascending: true }),
+          sb.from('access_requests').select('*').order('created_at', { ascending: true })]);
         if (r.error) throw r.error;
         people = r.data || [];
-        const ci = await sb.from('portal_access').select('email, can_invoices');
         const invOnly = new Set(((!ci.error && ci.data) || []).filter(x => x.can_invoices).map(x => x.email));
         people.forEach(p => { p.can_invoices = invOnly.has(p.email); });
-        const pr = await sb.from('projects').select('id, client_id, name, name_ar').order('created_at', { ascending: true });
         allProjects = (!pr.error && pr.data) || [];
-        const nq = await sb.from('name_requests').select('*').eq('status', 'pending').order('created_at', { ascending: true });
         nameReqs = (!nq.error && nq.data) || [];
-        const aq = await sb.from('access_requests').select('*').order('created_at', { ascending: true });
         accReqs = (!aq.error && aq.data) || [];
       } catch (e) { return clear(panel).append(h('p', { class: 'pmsg err', text: T.loadFail })); }
       const coName = id => { const c = clients.find(x => x.id === id); return c ? (AR && c.name_ar) || c.name : ''; };
@@ -4741,6 +4802,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
         coBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.staff_client_ids || []).includes(i.value); });
         projBoxes.forEach(b => { const i = b.querySelector('input'); i.checked = (p.project_ids || []).includes(i.value); });
         sync();
+        const box = personForm.closest('details');
+        if (box) box.open = true;
         personForm.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       };
 
@@ -4856,8 +4919,9 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
           p.active && p.email !== myAdminEmail ? h('button', { class: 'btn red small', type: 'button', text: T.tcMessage, onclick: () => {
             sessionStorageSet('tc', p.email); goTab('teamchat');
           } }) : null,
-          ...phoneActs(p),
-          h('button', { class: 'btn line small', type: 'button', text: T.edit, onclick: () => fillForm(p) }),
+          // a number waiting to be confirmed stays in sight; the rarer actions sit under More
+          ...(phone => [phone.wait, h('button', { class: 'btn line small', type: 'button', text: T.edit, onclick: () => fillForm(p) }),
+            h('details', { class: 'pmore' }, h('summary', { class: 'linkbtn', text: T.navMore }), h('div', { class: 'pmorebox' }, ...phone.rest,
           h('button', { class: 'linkbtn', type: 'button', text: p.active ? T.pause : T.resume, onclick: async () => {
             const { error } = await sb.from('portal_access').update({ active: !p.active }).eq('email', p.email);
             if (error) return win.alert(T.failed);
@@ -4868,7 +4932,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
             const { error } = await sb.from('portal_access').delete().eq('email', p.email);
             if (error) return win.alert(T.failed);
             load();
-          } }))));
+          } })))])((acts => {
+            const wait = p.phone && !p.phone_verified ? acts.find(b => b.textContent === T.phConfirm) : null;
+            return { wait: wait || null, rest: acts.filter(b => b !== wait) };
+          })(phoneActs(p))))));
 
       const logoRows = clients.map(c => {
         const name = (AR && c.name_ar) || c.name;
@@ -5082,17 +5149,17 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
                 load();
               } })))), '-')) : null,
           h('p', { class: 'note pnote', text: T.accountsNote }),
-          section(T.tabAccounts, ...byCompany(heads => table(heads, [], '-'), [T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows)),
-          h('div', { class: 'pforms' }, personForm)]
+          section(T.tabAccounts, opener(`+ ${T.addPerson}`, personForm),
+            ...byCompany(heads => table(heads, [], '-'), [T.colEmail, T.colRole, T.perms, T.colLogin, T.colStatus, ''], rows))]
           : cur === 'logins' ? [
             flash ? h('p', { class: 'pmsg ok', text: flash }) : null,
             section(T.subLogins, h('p', { class: 'note', text: T.luLead }),
               ...byCompany(null, [T.colEmail, T.colRole, T.colLogin, ''], loginRows))].filter(Boolean)
-          : [section(T.companiesTitle, h('p', { class: 'note', text: T.logoHint }),
-              table([T.colLogo, T.company, ''], logoRows, T.noCompanies)),
-            h('div', { class: 'pforms' }, companyForm)]));
+          : [section(T.companiesTitle, h('p', { class: 'note', text: T.logoHint }), opener(`+ ${T.addCompany}`, companyForm),
+              table([T.colLogo, T.company, ''], logoRows, T.noCompanies))]));
       };
       clear(panel).append(subBar, sub);
+      drawn = sub;
       drawSub();
     };
     load();

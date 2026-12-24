@@ -934,3 +934,47 @@ html.psigned button.linkbtn{background:none}
 
 /* no pinch or double-tap zoom in the app (nozoom.js adds the class); zero weight, so the signature pad keeps its own rule */
 :where(html.nozoom, html.nozoom *){touch-action:pan-x pan-y}
+
+/* grouped menus (Dec 2026): a small heading over each group */
+.pgrouphead{display:none}
+.pgroupgap{display:none}
+html.psigned .pmsheet .pgrouphead{display:block;margin:14px 4px 8px;font-size:13px;font-weight:700;color:#65676b}
+html.psigned .pmsheet .pgroupgap{display:block;height:12px}
+@media(min-width:980px){
+  html.psigned .playout>.ptabs .pgrouphead{display:block;flex:none;padding:12px 10px 4px;font-size:13px;font-weight:700;color:#65676b}
+  html.psigned .playout>.ptabs .pgroupgap{display:block;flex:none;height:1px;margin:8px 10px;background:#d9dbe0}
+  html.psigned .playout>.ptabs button{padding-block:5px}
+  html.psigned .playout>.ptabs button .ptabicon{width:32px;height:32px}
+  /* all of a company's sections are in view, no sideways scrolling */
+  html.psigned .psubtabs{flex-wrap:wrap;overflow:visible}
+}
+/* signed in, the website's menu and footer step aside; the logo and the language button stay */
+html.psigned header nav a:not(.lang),html.psigned footer{display:none}
+html.psigned header nav{width:auto;overflow:visible}
+html.psigned header .wrap{flex-wrap:nowrap;padding-block:8px}
+/* what waits on you */
+.ptodo{font-size:15px}
+.ptodo ul{list-style:none;margin:6px 0 0;padding:0}
+html.psigned .pmain .ppanel>.ptodo{margin:0 0 16px}
+/* pill rows inside a white card (Settings) sit plainly */
+html.psigned .pmain .psec>.psubtabs{position:static;background:transparent;box-shadow:none;margin:4px 0 16px;padding:0}
+html.psigned .pmain .psec>.psubtabs button{background:#f0f2f5;box-shadow:none}
+html.psigned .pmain .psec>.psubtabs button[aria-selected=true]{background:var(--red)}
+.ptodo li+li{border-top:1px solid var(--line)}
+.ptodo li button{display:flex;align-items:center;gap:12px;width:100%;padding:11px 2px;background:none;border:0;font:inherit;text-align:start;color:var(--ink);cursor:pointer}
+.ptodon{flex:none;min-width:30px;height:30px;padding:0 6px;border-radius:15px;background:var(--pink);color:var(--red);display:inline-flex;align-items:center;justify-content:center;font-size:14px}
+.ptodo li button span{flex:1;min-width:0;overflow-wrap:anywhere}
+.ptodogo{flex:none;width:8px;height:8px;border-top:2px solid #999;border-inline-end:2px solid #999;transform:rotate(45deg)}
+[dir=rtl] .ptodogo{transform:rotate(-45deg)}
+/* a row's rarer actions */
+.pmore{display:inline-block;vertical-align:middle}
+.pmore>summary{list-style:none;cursor:pointer;display:inline-block}
+.pmore>summary::-webkit-details-marker{display:none}
+.pmorebox{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:6px 0}
+/* the button that opens an add form already names it */
+.pnew>.pform>h3{display:none}
+/* phones: a work card starts with its name, then its progress bar */
+@media (max-width:640px){
+  .ptable tbody tr:has(> td.ptdprog)>td:first-child{order:-2}
+  html.psigned .ptitlebar .pco h2{display:none}
+}
