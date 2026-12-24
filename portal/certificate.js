@@ -10,8 +10,8 @@ const SOFT = '#66686e';
 const LINE = '#dcdde0';
 const AR = /[\u0600-\u06FF]/;
 // printed on every certificate
-const TAX_NOTE = 'Prices exclude VAT and any applicable taxes.';
-const TAX_NOTE_AR = 'الأسعار لا تشمل ضريبة القيمة المضافة وأي ضرائب مطبقة.';
+export const TAX_NOTE = 'Prices exclude VAT and any applicable taxes.';
+export const TAX_NOTE_AR = 'الأسعار لا تشمل ضريبة القيمة المضافة وأي ضرائب مطبقة.';
 
 export const invoiceRound = n => Math.round((Number(n) || 0) * 100) / 100;
 export const lineTotal = l => invoiceRound((Number(l.price) || 0) * (Number(l.qty) || 0) * (1 - (Number(l.disc) || 0) / 100));

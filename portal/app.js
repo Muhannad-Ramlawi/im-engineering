@@ -2,8 +2,9 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=93';
-import { makeInvoices } from './invoices.js?v=93';
+import { STR } from './strings.js?v=94';
+import { makeInvoices } from './invoices.js?v=94';
+import { makeDocuments } from './documents.js?v=94';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -237,6 +238,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     internal: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     money: 'M3 7h18v12H3zM3 11h18M7 15h3',
     invoices: 'M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8M9 9h2',
+    quotes: 'M6 2h9l5 5v15H6zM14 2v6h6M9 12h8M9 16h5',
+    contracts: 'M6 2h9l5 5v15H6zM14 2v6h6M9 17c2-4 3 1 5-1s2-1 3 0M9 11h7',
     enquiries: 'M4 4h16v12H5.2L4 17.2zM8 9h8M8 12h5',
     accounts: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
     storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
@@ -2103,8 +2106,33 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
   const invFileName = i => `${safeName(i.invoice_no)}.${(i.file_path || '').split('.').pop() || 'pdf'}`;
 
   let invoicing = null;
-  const invoices = () => invoicing || (invoicing = makeInvoices({ win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill,
-    safeName, loadingEl, getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies: CURRENCIES, curLabel }));
+  let documenting = null;
+  const billingCtx = () => ({ win, sb, h, clear, table, section, field, select, msg, money, fmtDate, today, pill,
+    safeName, loadingEl, getClients, instapay, siteLogo, invoiceState, sums, showSums, lang, currencies: CURRENCIES, curLabel });
+  const invoices = () => invoicing || (invoicing = makeInvoices(billingCtx()));
+  const documents = () => documenting || (documenting = makeDocuments(billingCtx(), invoices()));
+  // open an invoice, quotation or contract from a notification or an email link; row rules decide who may
+  const openRef = async ref => {
+    const m = /^(?:doc:)?(invoice|quote|contract)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(ref || '');
+    if (!m) return false;
+    const { data: row } = await sb.from(m[1] === 'invoice' ? 'invoices' : 'documents').select('*').eq('id', m[2]).maybeSingle();
+    if (!row) return false;
+    if (m[1] !== 'invoice') { documents().openDocument(row); return true; }
+    const [p, c] = await Promise.all([sb.from('payments').select('*').eq('invoice_id', row.id),
+      sb.from('clients').select('*').eq('id', row.client_id).maybeSingle()]);
+    invoices().openCertificate(row, (p && p.data) || [], c && c.data);
+    return true;
+  };
+  const openDocLink = () => {
+    try {
+      const u = new URL(win.location.href);
+      const ref = u.searchParams.get('doc');
+      if (!ref) return;
+      u.searchParams.delete('doc');
+      win.history.replaceState(null, '', u.pathname + u.search + u.hash);
+      openRef(ref).catch(() => {});
+    } catch (e) { /* a broken link just opens the portal */ }
+  };
   function invoiceRows(data, editable, reload) {
     return data.invoices.map(i => {
       const paid = data.payments.filter(p => p.invoice_id === i.id).reduce((a, p) => a + Number(p.amount), 0);
@@ -3916,6 +3944,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(tabBar).append(...tabs.map(([k, t]) => tabBtn(k, clientLabel(k, t), k === current, () => go(k))));
       drawMobileNav(mnav, tabs, current, clientLabel, go, ['dash', 'work', 'chat', 'notes']);
     };
+    const openClientNote = n => (String(n.ref || '').startsWith('doc:') ? openRef(n.ref)
+      : go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
     const draw = () => {
       waiting = data.dataRequests.filter(r => r.status === 'open').length;
       toReview = data.submittals.filter(x => x.status === 'submitted').length;
@@ -3924,10 +3954,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       snWait = data.snags.filter(x => snWaitsOn(x, 'client')).length;
       drawBar();
       clear(coverSlot).append(...[coverBanner(company, logoPath)].filter(Boolean));
-      if (current === 'notes') return tabNotes(panel, n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'), setUnread, null, () => go('settings'));
+      if (current === 'notes') return tabNotes(panel, openClientNote, setUnread, null, () => go('settings'));
       if (current === 'settings') return tabSettings(panel, me);
       if (current === 'support') return tabSupport(panel);
-      if (current === 'pay') return tabPay(panel, data, me, reloadClient);
+      if (current === 'pay') return tabPay(panel, data, me, reloadClient).then(() => { panel.append(documents().clientList()); });
       if (current === 'teamchat') return tabClientPrivate(panel, me);
       if (current === 'search') return tabSearch(panel, r => {
         sessionStorageSet('cp', '');
@@ -3975,7 +4005,8 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     clear(body).append(h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, ...[nudgeSlot, picker, coverSlot, panel].filter(Boolean))), mnav);
     pushNudge(nudgeSlot);
     draw();
-    openPending(n => go(tabs.some(t => t[0] === n.section) ? n.section : 'dash'));
+    openPending(openClientNote);
+    openDocLink();
     maybeTour(me); pushResume();
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
   }
@@ -3990,7 +4021,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     tabs.push(['teamchat', T.tabTeamChat], ['search', T.tabSearch]);
     if (me.can_internal) tabs.push(['internal', T.tabInternal]);
     // a moderator sees what the admin sees, except the accounts
-    if (isAdmin) tabs.push(['invoices', invoices().label]);
+    if (isAdmin) tabs.push(['invoices', invoices().label], ['quotes', documents().labels.quote], ['contracts', documents().labels.contract]);
     if (isMgr) tabs.push(['money', T.tabMoney], ['enquiries', T.tabEnquiries]);
     if (isAdmin) tabs.push(['accounts', T.tabAccounts]);
     if (isMgr) tabs.push(['storage', T.tabStorage], ['activity', T.tabActivity]);
@@ -4016,6 +4047,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     let coNames = new Map();
     const nudgeSlot = h('div');
     const openNote = n => {
+      if (String(n.ref || '').startsWith('doc:')) return openRef(n.ref);
       if (n.section === 'enquiries') return goTab(tabs.some(t => t[0] === 'enquiries') ? 'enquiries' : 'dash');
       if (n.section === 'teamchat') {
         // a private message opens the chat with whoever wrote; older notifications carry no sender,
@@ -4045,7 +4077,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       return tabNotes(panel, openNote, setUnread, id => coNames.get(id) || '', () => goTab('settings'));
     };
     const show = () => (current === 'notes' ? notes() : current === 'settings' ? tabSettings(panel, me) : current === 'dash' ? tabDash(panel, me, goTab) : current === 'clients' ? tabClients(panel, me)
-      : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'money' ? tabMoney(panel, goTab)
+      : current === 'internal' ? tabInternal(panel) : current === 'invoices' ? invoices().tab(panel, { readOnly: !isAdmin }) : current === 'quotes' ? documents().tab(panel, 'quote') : current === 'contracts' ? documents().tab(panel, 'contract') : current === 'money' ? tabMoney(panel, goTab)
       : current === 'enquiries' ? tabEnquiries(panel, setEnq) : current === 'activity' ? tabActivity(panel) : current === 'teamchat' ? tabTeamChat(panel, me) : current === 'search' ? searchStaff() : current === 'storage' ? tabStorage(panel) : tabAccounts(panel, goTab, (me.email || '').toLowerCase()));
     clear(root).append(h('section', { class: 'band' }, h('div', { class: 'wrap' }, bar(me),
       h('div', { class: 'phead pnoprint' }, greeting(me)), h('div', { class: 'playout' }, tabBar, h('div', { class: 'pmain' }, nudgeSlot, panel)), mnav)));
@@ -4062,6 +4094,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
     }
     refreshView = () => show();
     openPending(openNote);
+    openDocLink();
     maybeTour(me); pushResume();
     if (current !== 'notes') unreadCount().then(setUnread, () => {});
     if (isMgr && current !== 'enquiries') {

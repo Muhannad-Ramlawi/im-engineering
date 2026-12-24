@@ -1,14 +1,15 @@
 // The admin's Invoices section, and the certificate view clients open from their own invoices.
 // Only the admin can create, change, record, send or notify (the database enforces it).
 // Nothing is emailed or notified unless the admin presses the button for it.
-import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=93';
+import { drawCertificate, pdfFromPages, invoiceLines, lineTotal, invoiceRound, invoiceDiscount } from './certificate.js?v=94';
+import { makeSend } from './send.js?v=94';
 
 const STR = {
   en: {
     tab: 'Invoices', back: 'All invoices', newInv: 'New invoice', settings: 'Invoice settings', search: 'Search number, customer or item',
     status: 'Status', customer: 'Customer', all: 'All', unpaid: 'Unpaid', number: 'Number', issued: 'Issued', due: 'Due', total: 'Total',
     paid: 'Paid', balance: 'Amount due', overdue: 'Overdue', invoiced: 'Invoiced', empty: 'No invoices match.', open: 'Open',
-    pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', record: 'Record payment', email: 'Send email', notify: 'Send notification',
+    pdf: 'Download PDF', edit: 'Edit', duplicate: 'Duplicate', record: 'Record payment',
     cancelInv: 'Cancel invoice', restore: 'Restore invoice', del: 'Delete', delAsk: 'Delete this invoice and its payments for good?',
     yesDel: 'Yes, delete', no: 'No', cancel: 'Cancel', save: 'Save', saved: 'Saved', remove: 'Remove', removeAsk: 'Remove this payment?',
     payments: 'Payments', noPayments: 'No payments yet.', date: 'Date', method: 'Method', reference: 'Reference', amount: 'Amount',
@@ -39,7 +40,7 @@ const STR = {
     tab: 'الفواتير', back: 'كل الفواتير', newInv: 'فاتورة جديدة', settings: 'إعدادات الفواتير', search: 'ابحث برقم الفاتورة أو العميل أو البند',
     status: 'الحالة', customer: 'العميل', all: 'الكل', unpaid: 'غير مسددة', number: 'الرقم', issued: 'تاريخ الإصدار', due: 'الاستحقاق', total: 'الإجمالي',
     paid: 'المدفوع', balance: 'المستحق', overdue: 'متأخر', invoiced: 'إجمالي الفواتير', empty: 'لا توجد فواتير مطابقة.', open: 'فتح',
-    pdf: 'تنزيل PDF', edit: 'تعديل', duplicate: 'نسخ', record: 'تسجيل دفعة', email: 'إرسال بالبريد', notify: 'إرسال إشعار',
+    pdf: 'تنزيل PDF', edit: 'تعديل', duplicate: 'نسخ', record: 'تسجيل دفعة',
     cancelInv: 'إلغاء الفاتورة', restore: 'استعادة الفاتورة', del: 'حذف', delAsk: 'حذف هذه الفاتورة ومدفوعاتها نهائيا؟',
     yesDel: 'نعم، احذف', no: 'لا', cancel: 'إلغاء', save: 'حفظ', saved: 'تم الحفظ', remove: 'إزالة', removeAsk: 'إزالة هذه الدفعة؟',
     payments: 'المدفوعات', noPayments: 'لا توجد مدفوعات بعد.', date: 'التاريخ', method: 'طريقة الدفع', reference: 'المرجع', amount: 'القيمة',
@@ -76,6 +77,7 @@ export function makeInvoices(ctx) {
   const paidOn = (pays, inv) => invoiceRound(pays.filter(p => p.invoice_id === inv.id).reduce((a, p) => a + Number(p.amount || 0), 0));
   const balanceOf = (pays, inv) => (inv.cancelled ? 0 : Math.max(0, invoiceRound(Number(inv.amount) - paidOn(pays, inv))));
   const btn = (text, onclick, cls = 'btn line small') => h('button', { class: cls, type: 'button', text, onclick });
+  const sender = makeSend(ctx);
 
   async function invoiceInfo() {
     const { data, error } = await sb.from('portal_config').select('invoice_info').maybeSingle();
@@ -126,6 +128,87 @@ export function makeInvoices(ctx) {
     win.document.addEventListener('keydown', onKey);
     win.document.body.append(wrap);
     closeBtn.focus();
+  }
+
+  // line items, the price list picker and the discount on the whole document
+  function lineEditor({ source, cur, prices }) {
+    const inv = source || {};
+    const linesBox = h('div', { class: 'plines' });
+    const totalOut = h('b', { dir: 'ltr' });
+    const subOut = h('p', { class: 'note', hidden: true });
+    const discValue = h('input', { name: 'discount_value', inputmode: 'decimal', dir: 'ltr', value: Number(inv.discount_value) > 0 ? String(Number(inv.discount_value)) : '' });
+    const discKind = select('discount_kind', [['percent', L.percent], ['amount', L.fixed]], inv.discount_kind || 'percent');
+    const discountNow = () => Number(String(discValue.value).replace(/,/g, '')) || 0;
+    const rows = [];
+    const read = () => rows.map(r => ({ name: r.name.value.trim(), detail: r.detail.value.trim(),
+      price: Number(String(r.price.value).replace(/,/g, '')) || 0, qty: Number(r.qty.value) || 0,
+      disc: Math.min(100, Math.max(0, Number(r.disc.value) || 0)) }));
+    const sum = () => invoiceRound(read().reduce((a, l) => a + lineTotal(l), 0));
+    const recalc = () => {
+      const s = sum();
+      const off = invoiceDiscount(discKind.value, discountNow(), s);
+      subOut.hidden = !(off > 0);
+      subOut.textContent = off > 0 ? `${L.subtotal}: ${money(s, cur.value)} · ${L.discountLine}: -${money(off, cur.value)}` : '';
+      totalOut.textContent = money(invoiceRound(s - off), cur.value);
+    };
+    discValue.addEventListener('input', recalc);
+    discKind.addEventListener('change', recalc);
+    const addRow = l => {
+      const r = {
+        name: h('input', { value: l.name || '', maxlength: '200' }),
+        detail: h('textarea', { rows: '2', maxlength: '1000', value: l.detail || '' }),
+        price: h('input', { inputmode: 'decimal', dir: 'ltr', value: l.price ? String(l.price) : '' }),
+        qty: h('input', { inputmode: 'decimal', dir: 'ltr', value: String(l.qty || 1) }),
+        disc: h('input', { inputmode: 'decimal', dir: 'ltr', value: l.disc ? String(l.disc) : '' })
+      };
+      const el = h('div', { class: 'pline' }, field(L.item, r.name), field(L.detail, r.detail),
+        h('div', { class: 'plinenums' }, field(L.price, r.price), field(L.qty, r.qty), field(L.disc, r.disc)),
+        h('button', { class: 'linkbtn danger', type: 'button', text: L.remove, onclick: () => {
+          if (rows.length < 2) return;
+          rows.splice(rows.indexOf(r), 1); el.remove(); recalc();
+        } }));
+      el.addEventListener('input', recalc);
+      rows.push(r);
+      linesBox.append(el);
+    };
+    (source ? invoiceLines(inv) : [{ qty: 1 }]).forEach(addRow);
+    // pick from the price list, in the document's currency
+    const pickBox = h('div');
+    const drawPick = () => {
+      const list = prices.filter(x => x.currency === cur.value);
+      if (!list.length) return clear(pickBox);
+      const pick = h('select', { name: 'from_list' }, h('option', { value: '', text: L.choose }));
+      [...new Set(list.map(x => x.section || ''))].forEach(sec => {
+        const opts = list.filter(x => (x.section || '') === sec).map(x => h('option', { value: x.id,
+          text: `${x.name} · ${money(x.price, x.currency)}${x.unit ? ` ${x.unit}` : ''}${x.suggested ? ` (${L.suggestedTag})` : ''}` }));
+        pick.append(...(sec ? [h('optgroup', { label: sec }, opts)] : opts));
+      });
+      pick.addEventListener('change', () => {
+        const x = list.find(p => p.id === pick.value);
+        if (!x) return;
+        // an untouched empty line makes way for the picked one
+        const blank = rows.length === 1 && !rows[0].name.value.trim() && !rows[0].price.value.trim() ? rows.pop() : null;
+        if (blank) linesBox.firstChild.remove();
+        addRow({ name: x.name, detail: x.unit || '', price: Number(x.price), qty: 1 });
+        pick.value = '';
+        recalc();
+      });
+      clear(pickBox).append(field(L.fromList, pick));
+    };
+    cur.addEventListener('change', () => { recalc(); drawPick(); });
+    drawPick();
+    recalc();
+    const values = () => {
+      const items = read().filter(l => l.name || l.price);
+      const subtotal = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
+      const off = invoiceDiscount(discKind.value, discountNow(), subtotal);
+      return { items, amount: invoiceRound(subtotal - off), discount_kind: discKind.value, discount_value: off > 0 ? discountNow() : 0 };
+    };
+    const nodes = h('div', null, h('h3', { text: L.items }), pickBox, linesBox,
+      btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
+      h('div', { class: 'row2' }, field(L.discount, discValue), field(L.discountKind, discKind)),
+      subOut, h('p', { class: 'ptotal' }, `${L.total}: `, totalOut));
+    return { nodes, values };
   }
 
   async function tab(panel, { readOnly = false } = {}) {
@@ -245,8 +328,7 @@ export function makeInvoices(ctx) {
           btn(L.edit, () => edit(inv)),
           btn(L.duplicate, () => edit(inv, true)),
           inv.cancelled || !(bal > 0) ? null : btn(L.record, () => payForm(inv, bal, show)),
-          inv.cancelled ? null : btn(L.email, () => emailForm(inv, view.pages, show)),
-          inv.cancelled ? null : btn(L.notify, () => notifyAsk(inv, show)),
+          inv.cancelled ? null : btn(sender.label, () => sendForm(inv, view.pages, show)),
           btn(inv.cancelled ? L.restore : L.cancelInv, () => setCancelled(!inv.cancelled)),
           btn(L.del, askDelete, 'linkbtn danger')]),
         note, extra,
@@ -276,64 +358,12 @@ export function makeInvoices(ctx) {
       h('div', { class: 'row2' }, field(L.method, method), field(L.reference, ref)), save, note));
     }
 
-    async function logins(inv) {
-      const { data: rows, error } = await sb.from('portal_access').select('email').eq('client_id', inv.client_id).eq('role', 'client').eq('active', true);
-      return error ? [] : (rows || []).map(r => r.email);
-    }
-
-    async function emailForm(inv, pages, show) {
-      const who = inv.bill_email ? [inv.bill_email] : await logins(inv);
+    function sendForm(inv, pages, show) {
       const bal = balanceOf(data.payments, inv);
-      const to = h('input', { name: 'to', dir: 'ltr', value: who.join(', ') });
-      const subject = h('input', { name: 'subject', value: fill(L.subjectText, { n: inv.invoice_no }) });
-      const message = h('textarea', { name: 'message', rows: '4', value: bal > 0 ? fill(L.thanks, { a: money(bal, inv.currency) }) : L.thanksPaid });
-      const note = h('p', { class: 'pmsg' });
-      const send = h('button', { class: 'btn red small', type: 'submit', text: L.sendNow });
-      show(h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
-        e.preventDefault();
-        const addresses = to.value.split(/[,;\s]+/).filter(Boolean);
-        if (!addresses.length || addresses.length > 5 || addresses.some(a => !/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(a))) return msg(note, L.badTo);
-        send.disabled = true; msg(note, L.sending, true);
-        try {
-          const blob = pdfFromPages(win, await pages);
-          const b64 = await new Promise((ok, bad) => {
-            const r = new win.FileReader();
-            r.onload = () => ok(String(r.result).split(',')[1]);
-            r.onerror = bad;
-            r.readAsDataURL(blob);
-          });
-          const { data: req, error } = await sb.rpc('portal_invoice_email', { p_invoice: inv.id, p_to: addresses,
-            p_subject: subject.value.trim(), p_message: message.value.trim(), p_pdf: b64 });
-          if (error) { send.disabled = false; return msg(note, L.failed); }
-          if (req == null) { send.disabled = false; return msg(note, L.noKey); }
-          let code = null;
-          for (let n = 0; n < 8 && code == null; n++) {
-            await new Promise(ok => win.setTimeout(ok, 1500));
-            const s = await sb.rpc('portal_invoice_email_status', { p_invoice: inv.id, p_request: req });
-            if (!s.error) code = s.data;
-          }
-          if (code == null) return msg(note, L.pending, true);
-          if (code < 200 || code > 299) { send.disabled = false; return msg(note, fill(L.refused, { c: code })); }
-          inv.sent_at = new Date().toISOString();
-          msg(note, fill(L.sent, { a: addresses.join(', ') }), true);
-        } catch (err) { send.disabled = false; msg(note, L.failed); }
-      } }, h('h3', { text: L.email }), field(L.to, to), field(L.subject, subject), field(L.message, message), send, note));
-    }
-
-    async function notifyAsk(inv, show) {
-      const who = await logins(inv);
-      if (!who.length) return show(h('p', { class: 'pmsg err', text: L.noLogins }));
-      const note = h('p', { class: 'pmsg' });
-      const yes = btn(L.yesNotify, async () => {
-        yes.disabled = true;
-        const { data: n, error } = await sb.rpc('portal_invoice_alert', { p_invoice: inv.id });
-        if (error) { yes.disabled = false; return msg(note, L.failed); }
-        if (!n) return msg(note, L.noLogins);
-        inv.notified_at = new Date().toISOString();
-        msg(note, fill(L.notified, { n }), true);
-      }, 'btn red small');
-      show(h('p', { class: 'lead', text: fill(L.notifyAsk, { a: who.join(', ') }) }),
-        h('div', { class: 'pcertbar' }, yes, btn(L.cancel, e => clear(e.currentTarget.closest('.pinvextra')))), note);
+      show(sender.sendBox({ kind: 'invoice', id: inv.id, clientId: inv.client_id, billEmail: inv.bill_email, pages,
+        subject: fill(L.subjectText, { n: inv.invoice_no }),
+        message: bal > 0 ? fill(L.thanks, { a: money(bal, inv.currency) }) : L.thanksPaid,
+        onSent: r => { if (r.emailed) inv.sent_at = new Date().toISOString(); if (r.notified) inv.notified_at = new Date().toISOString(); } }));
     }
 
     // the next number after the highest one used so far
@@ -360,85 +390,18 @@ export function makeInvoices(ctx) {
       const billEmail = h('input', { type: 'email', dir: 'ltr', maxlength: '200', value: inv.bill_email || '' });
       const po = h('input', { dir: 'ltr', maxlength: '80', value: inv.po_number || '' });
       const noteBox = h('textarea', { rows: '3', maxlength: '2000', value: inv.note || '' });
-      const linesBox = h('div', { class: 'plines' });
-      const totalOut = h('b', { dir: 'ltr' });
-      const subOut = h('p', { class: 'note', hidden: true });
-      const discValue = h('input', { name: 'discount_value', inputmode: 'decimal', dir: 'ltr', value: Number(inv.discount_value) > 0 ? String(Number(inv.discount_value)) : '' });
-      const discKind = select('discount_kind', [['percent', L.percent], ['amount', L.fixed]], inv.discount_kind || 'percent');
-      const discountNow = () => Number(String(discValue.value).replace(/,/g, '')) || 0;
-      const rows = [];
-      const read = () => rows.map(r => ({ name: r.name.value.trim(), detail: r.detail.value.trim(),
-        price: Number(String(r.price.value).replace(/,/g, '')) || 0, qty: Number(r.qty.value) || 0,
-        disc: Math.min(100, Math.max(0, Number(r.disc.value) || 0)) }));
-      const sum = () => invoiceRound(read().reduce((a, l) => a + lineTotal(l), 0));
-      const recalc = () => {
-        const s = sum();
-        const off = invoiceDiscount(discKind.value, discountNow(), s);
-        subOut.hidden = !(off > 0);
-        subOut.textContent = off > 0 ? `${L.subtotal}: ${money(s, cur.value)} · ${L.discountLine}: -${money(off, cur.value)}` : '';
-        totalOut.textContent = money(invoiceRound(s - off), cur.value);
-      };
-      discValue.addEventListener('input', recalc);
-      discKind.addEventListener('change', recalc);
-      const addRow = l => {
-        const r = {
-          name: h('input', { value: l.name || '', maxlength: '200' }),
-          detail: h('textarea', { rows: '2', maxlength: '1000', value: l.detail || '' }),
-          price: h('input', { inputmode: 'decimal', dir: 'ltr', value: l.price ? String(l.price) : '' }),
-          qty: h('input', { inputmode: 'decimal', dir: 'ltr', value: String(l.qty || 1) }),
-          disc: h('input', { inputmode: 'decimal', dir: 'ltr', value: l.disc ? String(l.disc) : '' })
-        };
-        const el = h('div', { class: 'pline' }, field(L.item, r.name), field(L.detail, r.detail),
-          h('div', { class: 'plinenums' }, field(L.price, r.price), field(L.qty, r.qty), field(L.disc, r.disc)),
-          h('button', { class: 'linkbtn danger', type: 'button', text: L.remove, onclick: () => {
-            if (rows.length < 2) return;
-            rows.splice(rows.indexOf(r), 1); el.remove(); recalc();
-          } }));
-        el.addEventListener('input', recalc);
-        rows.push(r);
-        linesBox.append(el);
-      };
-      (source ? invoiceLines(inv) : [{ qty: 1 }]).forEach(addRow);
-      // pick from the price list, in the invoice's currency
-      const pickBox = h('div');
-      const drawPick = () => {
-        const list = data.prices.filter(x => x.currency === cur.value);
-        if (!list.length) return clear(pickBox);
-        const pick = h('select', { name: 'from_list' }, h('option', { value: '', text: L.choose }));
-        [...new Set(list.map(x => x.section || ''))].forEach(sec => {
-          const opts = list.filter(x => (x.section || '') === sec).map(x => h('option', { value: x.id,
-            text: `${x.name} · ${money(x.price, x.currency)}${x.unit ? ` ${x.unit}` : ''}${x.suggested ? ` (${L.suggestedTag})` : ''}` }));
-          pick.append(...(sec ? [h('optgroup', { label: sec }, opts)] : opts));
-        });
-        pick.addEventListener('change', () => {
-          const x = list.find(p => p.id === pick.value);
-          if (!x) return;
-          // an untouched empty line makes way for the picked one
-          const blank = rows.length === 1 && !rows[0].name.value.trim() && !rows[0].price.value.trim() ? rows.pop() : null;
-          if (blank) linesBox.firstChild.remove();
-          addRow({ name: x.name, detail: x.unit || '', price: Number(x.price), qty: 1 });
-          pick.value = '';
-          recalc();
-        });
-        clear(pickBox).append(field(L.fromList, pick));
-      };
-      cur.addEventListener('change', () => { recalc(); drawPick(); });
-      drawPick();
-      recalc();
+      const editor = lineEditor({ source: source ? inv : null, cur, prices: data.prices });
       const note = h('p', { class: 'pmsg' });
       const save = h('button', { class: 'btn red', type: 'submit', text: L.save });
       clear(panel).append(
         h('div', { class: 'ptitlebar' }, h('h2', { text: isNew ? L.newInv : `${L.edit} ${inv.invoice_no}` }), back()),
         h('form', { class: 'pform pnodraft', novalidate: true, onsubmit: async e => {
           e.preventDefault();
-          const items = read().filter(l => l.name || l.price);
-          const subtotal = invoiceRound(items.reduce((a, l) => a + lineTotal(l), 0));
-          const off = invoiceDiscount(discKind.value, discountNow(), subtotal);
-          const amount = invoiceRound(subtotal - off);
+          const { items, amount, discount_kind, discount_value } = editor.values();
           if (!coPick.value || !no.value.trim() || !items.length || !(amount > 0)) return msg(note, L.required);
           const pick = prBox.querySelector('select');
           const rec = { invoice_no: no.value.trim(), issue_date: issued.value || today(), due_date: due.value || null,
-            amount, currency: cur.value, items, discount_kind: discKind.value, discount_value: off > 0 ? discountNow() : 0, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
+            amount, currency: cur.value, items, discount_kind, discount_value, description: items.map(l => l.name).filter(Boolean).join(', ').slice(0, 300) || null,
             bill_to: billTo.value.trim() || null, bill_email: billEmail.value.trim() || null, po_number: po.value.trim() || null,
             note: noteBox.value.trim() || null, project_id: pick ? pick.value || null : (isNew ? null : inv.project_id || null) };
           save.disabled = true;
@@ -452,10 +415,7 @@ export function makeInvoices(ctx) {
           h('div', { class: 'row2' }, field(L.issueDate, issued), field(L.dueDate, due)),
           h('div', { class: 'row2' }, field(L.currency, cur), field(L.po, po)),
           field(L.billTo, billTo), field(L.billEmail, billEmail),
-          h('h3', { text: L.items }), pickBox, linesBox,
-          btn(`+ ${L.addLine}`, () => { addRow({ qty: 1 }); recalc(); }),
-          h('div', { class: 'row2' }, field(L.discount, discValue), field(L.discountKind, discKind)),
-          subOut, h('p', { class: 'ptotal' }, `${L.total}: `, totalOut),
+          editor.nodes,
           field(L.note, noteBox), save, note));
     }
 
@@ -530,5 +490,5 @@ export function makeInvoices(ctx) {
     if (await load()) list();
   }
 
-  return { tab, openCertificate, label: L.tab, viewLabel: L.view };
+  return { tab, openCertificate, label: L.tab, viewLabel: L.view, lineEditor, sender };
 }

@@ -885,3 +885,9 @@ html.psigned button.linkbtn{background:none}
 @media print{.pcert canvas{border:0;box-shadow:none;max-width:100%;break-after:page}.pinvextra,.pinvfilters{display:none!important}}
 .pinvfilters label{display:grid;gap:4px;align-content:start;font-size:13px;font-weight:600}
 .pinvfilters input,.pinvfilters select{width:100%;box-sizing:border-box;min-height:42px}
+
+/* the Send dialog: who gets the email and the app notification */
+.psendlist{list-style:none;margin:0 0 14px;padding:0}
+.psendlist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:8px 0;border-bottom:1px solid rgba(127,127,127,.25)}
+.psendlist b{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.psendlist label.pcheck{margin:0;flex-direction:row}

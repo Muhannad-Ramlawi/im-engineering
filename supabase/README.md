@@ -62,3 +62,7 @@ Free projects pause after 7 days without activity. The workflow
 ## Free plan limits
 
 500 MB database, 1 GB files, 50 MB per file, 50,000 monthly active users.
+
+## Quotations, contracts and sending
+
+The last section of `setup.sql` adds the `documents` and `doc_templates` tables (admin only; a client reads what was sent to their company) and `portal_send`, the one Send for invoices, quotations and contracts: a portal notification to the ticked logins and, when `resend_api_key` is in Vault, an email with the PDF. The wording of quotations and contracts is kept in `doc_templates`, edited in the portal, and is not in this repository.

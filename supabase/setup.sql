@@ -3528,3 +3528,204 @@ grant execute on function public.portal_can_invoices() to authenticated;
 -- A discount on the whole invoice (a percentage or an amount); item discounts are kept with the items.
 alter table public.invoices add column if not exists discount_kind text not null default 'amount' check (discount_kind in ('amount', 'percent'));
 alter table public.invoices add column if not exists discount_value numeric(14,2) not null default 0 check (discount_value >= 0);
+
+-- Quotations and contracts (Dec 2026). Only the admin writes them; a client sees the ones sent to their company.
+-- Their wording lives in doc_templates, in the database only.
+create table if not exists public.documents (
+  id             uuid primary key default gen_random_uuid(),
+  kind           text not null check (kind in ('quote', 'contract')),
+  doc_no         text not null check (length(trim(doc_no)) between 1 and 40),
+  client_id      uuid not null references public.clients (id) on delete cascade,
+  doc_date       date not null default current_date,
+  valid_until    date,
+  project        text,
+  currency       text not null default 'EGP',
+  items          jsonb not null default '[]'::jsonb,
+  discount_kind  text not null default 'amount' check (discount_kind in ('amount', 'percent')),
+  discount_value numeric(14,2) not null default 0 check (discount_value >= 0),
+  amount         numeric(14,2) not null check (amount >= 0),
+  bill_to        text,
+  bill_email     text,
+  note           text,
+  data           jsonb not null default '{}'::jsonb,
+  shared_at      timestamptz,
+  sent_at        timestamptz,
+  notified_at    timestamptz,
+  created_at     timestamptz not null default now(),
+  unique (kind, doc_no)
+);
+alter table public.documents enable row level security;
+revoke all on public.documents from anon, authenticated;
+grant select, insert, update, delete on public.documents to authenticated;
+drop policy if exists documents_admin on public.documents;
+create policy documents_admin on public.documents for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+drop policy if exists documents_client on public.documents;
+create policy documents_client on public.documents for select to authenticated
+  using (shared_at is not null and client_id = public.my_client_id());
+
+create table if not exists public.doc_templates (
+  kind text primary key check (kind in ('quote', 'contract', 'consultant')),
+  body text not null
+);
+alter table public.doc_templates enable row level security;
+revoke all on public.doc_templates from anon, authenticated;
+grant select, insert, update on public.doc_templates to authenticated;
+drop policy if exists doc_templates_admin on public.doc_templates;
+create policy doc_templates_admin on public.doc_templates for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- One send for an invoice, quotation or contract: a portal notification to the ticked logins and an email
+-- with the PDF to the ticked addresses. Works with automatic alert emails on or off.
+create or replace function public.portal_send(p_kind text, p_id uuid, p_email text[], p_notify text[],
+  p_subject text, p_message text, p_pdf text)
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare
+  d record;
+  t_name text;
+  paid numeric := 0;
+  due numeric;
+  logins text[];
+  who text[];
+  tos text[];
+  api_key text;
+  sub numeric;
+  off numeric;
+  rows_html text;
+  sums text;
+  link text;
+  html text;
+  req bigint;
+  said text;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can send'; end if;
+  if p_kind = 'invoice' then
+    select i.client_id, i.project_id, i.invoice_no as no, i.amount, i.currency, i.issue_date as day, i.due_date as due,
+      i.items, i.discount_kind, i.discount_value, i.description as title
+      into d from public.invoices i where i.id = p_id and not coalesce(i.cancelled, false);
+    t_name := 'Payment Certificate';
+  elsif p_kind in ('quote', 'contract') then
+    select x.client_id, null::uuid as project_id, x.doc_no as no, x.amount, x.currency, x.doc_date as day, x.valid_until as due,
+      x.items, x.discount_kind, x.discount_value, x.project as title
+      into d from public.documents x where x.id = p_id and x.kind = p_kind;
+    t_name := case p_kind when 'quote' then 'Quotation' else 'Services Agreement' end;
+  end if;
+  if t_name is null or d.client_id is null then raise exception 'No such document'; end if;
+  if p_kind = 'invoice' then
+    select coalesce(sum(p.amount), 0) into paid from public.payments p where p.invoice_id = p_id;
+  end if;
+  due := greatest(d.amount - paid, 0);
+
+  select coalesce(array_agg(lower(x)), '{}') into logins from unnest(public.client_emails(d.client_id, d.project_id)) x;
+  select coalesce(array_agg(distinct lower(trim(x))), '{}') into who
+    from unnest(coalesce(p_notify, '{}')) x where lower(trim(x)) = any(logins);
+  select coalesce(array_agg(distinct lower(trim(x))), '{}') into tos from unnest(coalesce(p_email, '{}')) x
+    where trim(x) ~ '^[^@[:space:],;<>]+@[^@[:space:],;<>]+[.][^@[:space:],;<>]+$';
+  if cardinality(tos) > 6 then raise exception 'Too many email addresses'; end if;
+  if cardinality(tos) = 0 and cardinality(who) = 0 then raise exception 'Nobody to send to'; end if;
+
+  said := d.currency || ' ' || to_char(case when p_kind = 'invoice' and due > 0 then due else d.amount end, 'FM999,999,999,990.00')
+    || case when p_kind = 'invoice' and due <= 0 then ', paid'
+            when d.due is not null then case p_kind when 'quote' then ', valid until ' else ', due ' end || to_char(d.due, 'DD Mon YYYY')
+            else '' end;
+
+  if cardinality(who) > 0 then
+    perform set_config('portal.cid', d.client_id::text, true);
+    perform set_config('portal.sec', 'pay', true);
+    perform set_config('portal.ref', 'doc:' || p_kind || '-' || p_id::text, true);
+    perform set_config('portal.noemail', 'on', true);
+    perform public.portal_email(who, t_name || ' ' || d.no || ' from IM Engineering', 'Open it in the portal.', said);
+    perform set_config('portal.noemail', 'off', true);
+    perform set_config('portal.ref', '', true);
+  end if;
+
+  if cardinality(tos) > 0 then
+    if length(coalesce(p_pdf, '')) not between 100 and 8000000 then raise exception 'The PDF is missing or too large'; end if;
+    select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
+  end if;
+
+  if api_key is not null then
+    select coalesce(sum(round(coalesce((l ->> 'price')::numeric, 0) * coalesce((l ->> 'qty')::numeric, 0)
+        * (1 - coalesce((l ->> 'disc')::numeric, 0) / 100), 2)), 0),
+      string_agg('<tr><td style="padding:8px 0;border-bottom:1px solid #e5e5e5">' || public.html_text(coalesce(l ->> 'name', ''))
+        || case when coalesce(l ->> 'detail', '') <> '' then '<br><span style="color:#777;font-size:13px">' || public.html_text(l ->> 'detail') || '</span>' else '' end
+        || '</td><td align="right" valign="top" style="padding:8px 6px;border-bottom:1px solid #e5e5e5">' || public.html_text(coalesce(l ->> 'qty', '1'))
+        || '</td><td align="right" valign="top" style="padding:8px 0;border-bottom:1px solid #e5e5e5;white-space:nowrap">'
+        || to_char(round(coalesce((l ->> 'price')::numeric, 0) * coalesce((l ->> 'qty')::numeric, 0) * (1 - coalesce((l ->> 'disc')::numeric, 0) / 100), 2), 'FM999,999,999,990.00')
+        || '</td></tr>', '' order by n)
+      into sub, rows_html
+      from jsonb_array_elements(coalesce(d.items, '[]'::jsonb)) with ordinality as t(l, n);
+    off := case when d.discount_kind = 'percent' then round(sub * least(coalesce(d.discount_value, 0), 100) / 100, 2)
+                else least(sub, coalesce(d.discount_value, 0)) end;
+    -- invoices saved without items, or edited since, show as one line so the figures always add up
+    if rows_html is null or abs(sub - off - d.amount) >= 0.01 then
+      rows_html := '<tr><td style="padding:8px 0;border-bottom:1px solid #e5e5e5">' || public.html_text(coalesce(d.title, t_name || ' ' || d.no))
+        || '</td><td align="right" style="padding:8px 6px;border-bottom:1px solid #e5e5e5">1</td><td align="right" style="padding:8px 0;border-bottom:1px solid #e5e5e5">'
+        || to_char(d.amount, 'FM999,999,999,990.00') || '</td></tr>';
+      sub := d.amount; off := 0;
+    end if;
+    sums := case when off > 0 then '<tr><td colspan="2" align="right" style="padding:6px">Subtotal</td><td align="right">' || to_char(sub, 'FM999,999,999,990.00')
+                   || '</td></tr><tr><td colspan="2" align="right" style="padding:6px">Discount</td><td align="right">-' || to_char(off, 'FM999,999,999,990.00') || '</td></tr>' else '' end
+      || '<tr><td colspan="2" align="right" style="padding:6px"><b>Total (' || public.html_text(d.currency) || ')</b></td><td align="right"><b>' || to_char(d.amount, 'FM999,999,999,990.00') || '</b></td></tr>'
+      || case when paid > 0 then '<tr><td colspan="2" align="right" style="padding:6px">Paid</td><td align="right">-' || to_char(paid, 'FM999,999,999,990.00')
+                   || '</td></tr><tr><td colspan="2" align="right" style="padding:6px"><b>Amount due</b></td><td align="right"><b>' || to_char(due, 'FM999,999,999,990.00') || '</b></td></tr>' else '' end;
+    -- the button needs a portal login, so it shows only when one of the addresses has one
+    link := case when tos && logins then '<p style="margin:24px 0"><a href="https://imengineering.net/portal/?doc=' || p_kind || '-' || p_id::text
+      || '" style="background:#D62027;color:#fff;padding:14px 22px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">View this '
+      || t_name || '</a></p>' else '' end;
+    html := '<div style="font-family:Arial,sans-serif;font-size:15px;color:#1a1a1a;max-width:560px">'
+      || '<img src="https://imengineering.net/assets/logo-square.png" width="170" alt="IM Engineering" style="display:block;background:#fff">'
+      || '<p style="text-align:right;color:#777;margin:12px 0 28px">' || to_char(d.day, 'Mon DD, YYYY') || '<br>' || t_name || ' #' || public.html_text(d.no) || '</p>'
+      || '<p style="font-size:30px;line-height:1.3;font-weight:bold;margin:0 0 24px">' || t_name || ' from IM Engineering</p>'
+      || '<p style="font-size:32px;font-weight:bold;margin:0 0 10px">' || public.html_text(d.currency) || ' '
+      || to_char(case when p_kind = 'invoice' and due > 0 then due else d.amount end, 'FM999,999,999,990.00') || '</p>'
+      || case when p_kind = 'invoice' and due <= 0 then '<p>Paid in full</p>'
+              when p_kind <> 'contract' and d.due is not null then '<p>' || case p_kind when 'quote' then 'Valid until: ' else 'Due: ' end || to_char(d.due, 'Mon DD, YYYY') || '</p>'
+              else '' end
+      || link
+      || case when coalesce(trim(p_message), '') <> '' then '<p>' || replace(public.html_text(left(p_message, 2000)), chr(10), '<br>') || '</p>' else '' end
+      || '<table width="100%" cellspacing="0" style="border-collapse:collapse;margin-top:18px"><tr style="color:#777;font-size:12px"><td>ITEM</td><td align="right">QTY</td><td align="right">AMOUNT</td></tr>'
+      || rows_html || sums || '</table>'
+      || '<p style="color:#777;font-size:13px">Prices exclude VAT and any applicable taxes.</p>'
+      || '<p style="color:#777;font-size:13px">The ' || lower(t_name) || ' is attached as a PDF.</p></div>';
+    select net.http_post(
+      url := 'https://api.resend.com/emails',
+      headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
+      body := jsonb_build_object('from', 'IM Engineering <portal@imengineering.net>', 'reply_to', 'info@imengineering.net',
+        'to', to_jsonb(tos),
+        'subject', left(coalesce(nullif(trim(p_subject), ''), t_name || ' ' || d.no || ' from IM Engineering'), 150),
+        'html', html,
+        'attachments', jsonb_build_array(jsonb_build_object(
+          'filename', replace(t_name, ' ', '') || '#' || regexp_replace(d.no, '[^A-Za-z0-9._-]+', '-', 'g') || '.pdf',
+          'content', p_pdf))),
+      timeout_milliseconds := 15000) into req;
+  end if;
+
+  if p_kind = 'invoice' then
+    if cardinality(who) > 0 then update public.invoices set notified_at = now() where id = p_id; end if;
+  elsif cardinality(who) > 0 or req is not null then
+    update public.documents set shared_at = coalesce(shared_at, now()),
+      notified_at = case when cardinality(who) > 0 then now() else notified_at end where id = p_id;
+  end if;
+  return jsonb_build_object('notified', cardinality(who), 'request', req);
+end $$;
+revoke all on function public.portal_send(text, uuid, text[], text[], text, text, text) from public, anon;
+grant execute on function public.portal_send(text, uuid, text[], text[], text, text, text) to authenticated;
+
+-- what the mail service answered; marked sent only when it accepted it
+create or replace function public.portal_send_status(p_kind text, p_id uuid, p_request bigint)
+returns integer language plpgsql security definer set search_path = ''
+as $$
+declare code integer;
+begin
+  if not public.is_admin() then raise exception 'Only the admin can see this'; end if;
+  select r.status_code into code from net._http_response r where r.id = p_request;
+  if code between 200 and 299 then
+    if p_kind = 'invoice' then update public.invoices set sent_at = now() where id = p_id;
+    else update public.documents set sent_at = now() where id = p_id; end if;
+  end if;
+  return code;
+end $$;
+revoke all on function public.portal_send_status(text, uuid, bigint) from public, anon;
+grant execute on function public.portal_send_status(text, uuid, bigint) to authenticated;
