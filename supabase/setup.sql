@@ -1656,7 +1656,7 @@ alter table public.portal_config enable row level security;
 revoke all on public.portal_config from anon, authenticated;
 grant select on public.portal_config to authenticated;
 drop policy if exists config_read on public.portal_config;
-create policy config_read on public.portal_config for select to authenticated using (true);
+create policy config_read on public.portal_config for select to authenticated using (exists (select 1 from public.my_access()));
 
 create or replace function public.portal_set_config(p_email_alerts boolean)
 returns void language plpgsql security definer set search_path = ''
@@ -2865,6 +2865,10 @@ revoke all on public.access_requests from anon, authenticated;
 grant select on public.access_requests to authenticated;
 drop policy if exists req_admin_read on public.access_requests;
 create policy req_admin_read on public.access_requests for select to authenticated using (public.is_admin());
+-- "Request access" can't create a login with a team address (the admin still adds those in Accounts)
+alter table public.access_requests drop constraint if exists access_requests_not_team;
+alter table public.access_requests add constraint access_requests_not_team
+  check (email not like '%@imengineering.net') not valid;
 
 -- the signed-in person's own waiting request, for the screen they see before approval
 create or replace function public.portal_my_request()
@@ -4123,7 +4127,7 @@ declare
   made uuid;
 begin
   select * into d from public.billing_docs where id = p_doc for update;
-  if not found or me is null or not (boss or (d.shared_at is not null and d.client_id = public.my_client_id())) then
+  if not found or me is null or not coalesce(boss or (d.shared_at is not null and d.client_id = public.my_client_id()), false) then
     raise exception 'You cannot upload to this document';
   end if;
   if coalesce(p_path, '') not like 'clients/' || d.client_id || '/signed/' || d.id || '-%'
