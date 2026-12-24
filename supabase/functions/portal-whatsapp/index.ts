@@ -10,7 +10,8 @@
 // GET  answers Meta's one-time webhook check.
 // POST receives WhatsApp messages sent to the company number. When a message holds the 6-digit
 //      portal code of a person whose saved phone number is the number it came from, that number is
-//      confirmed. Anything else is ignored, and the admin can still confirm by hand in Accounts.
+//      confirmed. A right code from another number (or with no number, as with WhatsApp usernames)
+//      is never confirmed: the admin gets a notification saying why, and can confirm by hand.
 import postgres from "npm:postgres@3.4.5";
 
 const D = (globalThis as any).Deno;
@@ -40,6 +41,33 @@ async function reply(phoneId: string, to: string, text: string) {
   } catch (_) { /* the confirmation stands even if the reply fails */ }
 }
 
+// A code that could not confirm anyone: say why, to the log and to the admin.
+async function tellAdmin(sql: any, f: { from: string; code: string }) {
+  const waiting = await sql`
+    select email, full_name, phone from public.portal_access
+     where phone_code = ${f.code} and phone is not null and not phone_verified and active`;
+  if (!waiting.length) {
+    console.log("whatsapp check: no account is waiting for this code");
+    return;
+  }
+  for (const w of waiting) {
+    const who = w.full_name || w.email;
+    console.log(f.from
+      ? `whatsapp check: right code, other number (sender ends ${f.from.slice(-4)}, saved ends ${w.phone.slice(-4)})`
+      : "whatsapp check: right code, but WhatsApp sent no phone number");
+    const why = f.from
+      ? `${who} sent the code from +${f.from}, but typed ${w.phone} in the portal.`
+      : `${who} sent the code, but WhatsApp hid the number (username), so ${w.phone} could not be checked.`;
+    await sql.begin(async (tx: any) => {
+      await tx`select set_config('portal.noemail', 'on', true), set_config('portal.cid', '', true),
+                      set_config('portal.sec', 'accounts', true)`;
+      await tx`select public.portal_email(
+        (select array_agg(email) from public.portal_access where role = 'admin' and active),
+        'Phone number not confirmed', ${why}, ${why})`;
+    });
+  }
+}
+
 D.serve(async (req: Request) => {
   const url = new URL(req.url);
   if (req.method === "GET") {
@@ -66,9 +94,12 @@ D.serve(async (req: Request) => {
       const phoneId = v?.metadata?.phone_number_id || "";
       for (const m of v?.messages || []) {
         const text = m?.type === "text" ? String(m?.text?.body || "") : "";
-        const code = (text.match(/\b(\d{6})\b/) || [])[1];
+        // digits typed on an Arabic keyboard count the same as 0-9
+        const plain = text.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d: string) => String(d.charCodeAt(0) % 16));
+        const code = (plain.match(/\b(\d{6})\b/) || [])[1];
         const from = String(m?.from || "").replace(/\D/g, "");
-        if (code && from) found.push({ from, code, phoneId });
+        if (code) found.push({ from, code, phoneId });
+        else console.log(`whatsapp check: a ${m?.type || "unknown"} message without a 6-digit code`);
       }
     }
   }
@@ -77,7 +108,7 @@ D.serve(async (req: Request) => {
   const sql = postgres(D.env.get("SUPABASE_DB_URL"), { prepare: false, max: 1 });
   try {
     for (const f of found) {
-      const rows = await sql`
+      const rows = !f.from ? [] : await sql`
         update public.portal_access
            set phone_verified = true
          where phone_code = ${f.code}
@@ -86,8 +117,11 @@ D.serve(async (req: Request) => {
            and active
         returning email`;
       if (rows.length) {
+        console.log("whatsapp check: number confirmed");
         await reply(f.phoneId, f.from, "IM Engineering: your phone number is confirmed. You can open the IM Portal now.\nتم تأكيد رقم هاتفك. يمكنك فتح بوابة IM الآن.");
+        continue;
       }
+      await tellAdmin(sql, f);
     }
   } catch (e) {
     console.error("whatsapp check failed", e);
