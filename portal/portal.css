@@ -931,3 +931,6 @@ html.psigned button.linkbtn{background:none}
 .pstage label:nth-of-type(2){flex:0 0 90px}
 .pstage b{min-width:110px;padding-bottom:12px}
 .pstage .linkbtn{padding-bottom:12px}
+
+/* no pinch or double-tap zoom in the app (nozoom.js adds the class); zero weight, so the signature pad keeps its own rule */
+:where(html.nozoom, html.nozoom *){touch-action:pan-x pan-y}
