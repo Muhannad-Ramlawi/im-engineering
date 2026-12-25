@@ -2,8 +2,8 @@
 // random key in the link and no sign-in. The database returns only what is printed on that document.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { PORTAL_CONFIG } from './config.js';
-import { drawCertificate, pdfFromPages } from './certificate.js?v=112';
-import { drawDocument } from './docpdf.js?v=112';
+import { drawCertificate, pdfFromPages } from './certificate.js?v=113';
+import { drawDocument } from './docpdf.js?v=113';
 
 export async function show({ win, client }) {
   const doc = win.document;

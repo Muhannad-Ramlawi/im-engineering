@@ -1,9 +1,9 @@
 // Quotations and contracts. Only the admin writes and sends them; a client sees the ones sent to their company.
 // The wording lives in the database (table doc_templates), never in this public file.
-import { pdfFromPages, invoiceRound } from './certificate.js?v=112';
-import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=112';
-import { makeEmailPick, ONE_OFF } from './emailpick.js?v=112';
-import { makeSigning } from './signing.js?v=112';
+import { pdfFromPages, invoiceRound } from './certificate.js?v=113';
+import { drawDocument, docTitle, stagesOf } from './docpdf.js?v=113';
+import { makeEmailPick, ONE_OFF } from './emailpick.js?v=113';
+import { makeSigning } from './signing.js?v=113';
 
 const STR = {
   en: {

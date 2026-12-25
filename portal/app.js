@@ -2,13 +2,13 @@
 // All access rules live in the database (supabase/setup.sql). This page only shows
 // what the database lets the signed-in person read, so hiding a button here is never
 // the thing that keeps data safe.
-import { STR } from './strings.js?v=112';
-import { makeInvoices } from './invoices.js?v=112';
-import { makeReceipts } from './receipts.js?v=112';
-import { makeDocuments } from './documents.js?v=112';
-import { makeBusiness, categoryName, methodLabel } from './business.js?v=112';
-import { makeSigning } from './signing.js?v=112';
-import { ONE_OFF } from './emailpick.js?v=112';
+import { STR } from './strings.js?v=113';
+import { makeInvoices } from './invoices.js?v=113';
+import { makeReceipts } from './receipts.js?v=113';
+import { makeDocuments } from './documents.js?v=113';
+import { makeBusiness, categoryName, methodLabel } from './business.js?v=113';
+import { makeSigning } from './signing.js?v=113';
+import { ONE_OFF } from './emailpick.js?v=113';
 
 const BUCKET = 'portal';
 const MAX_FILE = 50 * 1024 * 1024;
@@ -3681,7 +3681,7 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       clear(listBox).append(list.length ? bubbles(list, m => !all3 && m.author_email === myEmail,
         m => `${m.author_name || m.author_email || ''} · ${m.author_role === 'staff' ? posLabel(m.author_position) : teamRole(m.author_role)}${all3 && m.to_email ? ` → ${nameOf(m.to_email)}` : ''}`,
         m => (m.to_email && !toSel.value) || all3 ? h('span', { class: 'ppriv', text: `${T.tcPrivate} · ` }) : null, highlight)
-        : h('p', { class: 'pempty', text: toSel.value === '*' ? T.tcEmptyAll : toSel.value ? T.tcEmptyOne : T.tcEmpty }));
+        : h('p', { class: 'pempty', text: toSel.value === '*' ? T.tcEmptyAll : toSel.value ? T.tcEmptyOne : `${T.tcEmpty} ${T.tcMentionHint}` }));
       form.hidden = toSel.value === '*';
       if (force || atEnd) listBox.scrollTop = listBox.scrollHeight;
     };
@@ -3693,8 +3693,10 @@ export function start({ createClient, cfg, root, lang = 'en', win = window }) {
       if (!error && data) { all = data.reverse(); paint(false); }
       later(doc.hidden ? 60000 : 15000);
     };
-    toSel.addEventListener('change', () => { sessionStorageSet('tc', toSel.value); text.placeholder = toSel.value ? T.tcPh : `${T.tcPh} · ${T.tcMentionHint}`; paint(true); });
-    text.placeholder = toSel.value ? T.tcPh : `${T.tcPh} · ${T.tcMentionHint}`;
+    // a phone's box only fits the short hint; the @ tip is also shown in the empty chat
+    const setPh = () => { text.placeholder = !toSel.value && win.matchMedia('(min-width:641px)').matches ? `${T.tcPh} · ${T.tcMentionHint}` : T.tcPh; };
+    toSel.addEventListener('change', () => { sessionStorageSet('tc', toSel.value); setPh(); paint(true); });
+    setPh();
     const sugg = h('div', { class: 'pmentions', hidden: true });
     const showSugg = () => {
       if (toSel.value) { sugg.hidden = true; return; }

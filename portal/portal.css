@@ -692,6 +692,19 @@ form.pchatform,html.psigned .pmain form.pchatform{display:flex;flex-wrap:wrap;al
 .pchatform>label textarea:focus{background:#fff;border-color:var(--line)}
 .pchatform>.btn{border-radius:999px;min-height:44px;padding-inline:20px}
 .pchatform>.pmsg{flex-basis:100%;margin:0}
+/* the hint inside the box stays on one line, never cut in half */
+.pchatform>label textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* phones: Send is a round arrow, so the box is wider */
+@media (max-width:640px){
+  .pchatform>label textarea{padding-inline:14px}
+  .pchatform>.btn{flex:none;width:44px;padding:0;font-size:0}
+  .pchatform>.btn::after{content:"";width:22px;height:22px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5.5 11.5 12 5l6.5 6.5'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5.5 11.5 12 5l6.5 6.5'/%3E%3C/svg%3E") center/contain no-repeat}
+}
+/* the narrowest phones: a little less space, so the hint still fits */
+@media (max-width:360px){
+  form.pchatform,html.psigned .pmain form.pchatform{gap:6px}
+  .pchatform>label textarea::placeholder{font-size:14px}
+}
 .pchatform>.pfield,.pchatform>label.pfield{flex-basis:100%}
 .pmentions{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px;box-shadow:0 4px 14px rgba(0,0,0,.08)}
 .pmentions[hidden]{display:none}
